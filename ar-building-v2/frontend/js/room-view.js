@@ -52,8 +52,10 @@
 
         // Der QR-Scanner ruft diesen Callback auf jedem Frame auf,
         // solange der Raum-QR-Code im Bild sichtbar ist.
+        // Er liefert Videopixel – camera.toScreen rechnet sie unter
+        // Berücksichtigung des object-fit-Beschnitts auf den Bildschirm um.
         window.AR.qr.setPositionCallback(markerId, function (box) {
-          window.AR.videoOverlay.updatePosition(box);
+          window.AR.videoOverlay.updatePosition(window.AR.camera.toScreen(box));
         });
       }
 

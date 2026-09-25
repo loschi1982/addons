@@ -2,7 +2,13 @@
 // Cache-First für statische Assets, Network-First für API-Anfragen.
 // Ermöglicht Offline-Betrieb für die App-Shell.
 
-const CACHE_NAME = 'ar-building-v2';
+// WICHTIG: Die Version im Cache-Namen bei JEDER Änderung an den Dateien unten
+// hochzählen. Der activate-Handler löscht alle Caches mit anderem Namen –
+// dadurch werden JS, CSS und HTML nach einem Update neu geladen.
+// Ohne Versionswechsel liefert die Cache-First-Strategie dauerhaft die alten
+// Dateien aus, und ein Update wird auf dem Gerät nie sichtbar.
+const CACHE_VERSION = 'v1.1.16';
+const CACHE_NAME = 'ar-building-v2-' + CACHE_VERSION;
 
 // Statische Dateien die beim Install gecacht werden
 const PRECACHE_URLS = [
@@ -21,6 +27,7 @@ const PRECACHE_URLS = [
   '/js/audio-manager.js',
   '/js/video-overlay.js',
   '/js/stats-tracker.js',
+  '/js/debug-overlay.js',
   '/manifest.json',
   '/assets/icon-192.png',
 ];
@@ -71,10 +78,53 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Alle anderen Anfragen (JS, CSS, HTML, Assets): Cache-First
-  // → schnelles Laden aus dem Cache, Netzwerk nur wenn nicht gecacht
+  // App-Shell (HTML, CSS, JS, Manifest): aus dem Cache ausliefern, aber im
+  // Hintergrund erneuern. Die App startet dadurch weiter sofort, eine neue
+  // Fassung ist aber beim nächsten Start da – auch wenn einmal vergessen
+  // wurde, CACHE_VERSION hochzuzählen.
+  if (isAppShell(url)) {
+    event.respondWith(staleWhileRevalidate(event, event.request));
+    return;
+  }
+
+  // Alles andere (Uploads, Bilder, Modelle): Cache-First.
+  // Diese Dateien haben eindeutige Pfade und sind teils sehr groß – sie
+  // sollen nicht bei jedem Aufruf im Hintergrund neu geladen werden.
   event.respondWith(cacheFirst(event.request));
 });
+
+// Gehört der Pfad zur App-Shell?
+function isAppShell(url) {
+  const p = url.pathname;
+  return p === '/' ||
+         p === '/index.html' ||
+         p === '/manifest.json' ||
+         p.startsWith('/js/') ||
+         p.startsWith('/css/');
+}
+
+// Stale-While-Revalidate: sofort aus dem Cache antworten und parallel die
+// Datei erneuern. event.waitUntil hält den Service Worker am Leben, bis die
+// Hintergrund-Anfrage fertig ist.
+async function staleWhileRevalidate(event, request) {
+  const cache  = await caches.open(CACHE_NAME);
+  const cached = await cache.match(request);
+
+  const update = fetch(request)
+    .then(response => {
+      if (response.ok) cache.put(request, response.clone());
+      return response;
+    })
+    .catch(() => null);
+
+  if (cached) {
+    event.waitUntil(update);
+    return cached;
+  }
+
+  const response = await update;
+  return response || new Response('Offline', { status: 503 });
+}
 
 // Cache-First Strategie: Erst Cache prüfen, dann Netzwerk.
 async function cacheFirst(request) {

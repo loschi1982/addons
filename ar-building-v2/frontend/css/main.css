@@ -625,3 +625,68 @@ html, body {
 }
 
 .logout-btn:active { opacity: 0.7; }
+
+/* ================================================================
+   AR-Diagnose – nur sichtbar wenn ausdrücklich eingeschaltet
+   (?debug=1, langer Druck auf den Abmelden-Knopf, oder
+   window.AR.debug.toggle() in der Konsole).
+   z-index 800: über allen AR-Elementen, aber unter Login (900)
+   und SSL-Hinweis (1000).
+   ================================================================ */
+
+.ar-debug {
+  position: fixed;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 800;
+  max-width: min(17rem, calc(100vw - 1rem));
+  padding: 0.5rem 0.6rem;
+  background: rgba(0, 0, 0, 0.82);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border: 1px solid rgba(74, 158, 255, 0.45);
+  border-radius: 0.5rem;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.66rem;
+  line-height: 1.5;
+  color: #e8eef5;
+  cursor: pointer;
+  /* Tippen schliesst die Anzeige – Klicks müssen ankommen */
+  pointer-events: auto;
+  /* Lange Werte dürfen die Kachel nicht sprengen */
+  overflow-wrap: anywhere;
+}
+
+.ar-debug__title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #4a9eff;
+}
+
+.ar-debug__title span {
+  font-weight: 400;
+  font-size: 0.58rem;
+  color: rgba(232, 238, 245, 0.55);
+}
+
+.ar-debug__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.ar-debug__row > span { color: rgba(232, 238, 245, 0.6); }
+.ar-debug__row > b    { font-weight: 600; text-align: right; }
+
+.ar-debug__sep {
+  height: 1px;
+  margin: 0.3rem 0;
+  background: rgba(255, 255, 255, 0.12);
+}

@@ -29,7 +29,6 @@
     var errorMsg  = document.getElementById('login-error');
     var pinBtn    = document.getElementById('login-pin-btn');
     var loginVideo = document.getElementById('login-video');
-    var loginCanvas = document.getElementById('login-canvas');
 
     screen.classList.remove('hidden');
 
@@ -84,7 +83,9 @@
         showError('Kamera nicht verfügbar – bitte per PIN anmelden.');
         return;
       }
-      window.AR.qr.startQrScanner(loginVideo, loginCanvas, handleQrResult);
+      // Der Scanner bringt sein eigenes Offscreen-Canvas mit – hier wird
+      // nur das Videoelement übergeben.
+      window.AR.qr.startQrScanner(loginVideo, handleQrResult);
     }
 
     function stopQrLogin() {

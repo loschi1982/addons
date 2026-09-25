@@ -1,4 +1,13 @@
 // app.js – Einstiegspunkt. Koordiniert alle Module über window.AR.*.
+//
+// Zeichnen: Dieses Modul ist der einzige Taktgeber für #ar-canvas. Pro Frame
+// wird genau einmal gelöscht und dann alles neu gezeichnet – QR-Markierungen
+// und Objektboxen. Der QR-Scanner und der Detektor liefern nur Daten, kein
+// Modul zeichnet mehr selbst.
+//
+// Einheiten: Detektor und QR-Scanner liefern VIDEOPIXEL. Erst hier werden sie
+// über window.AR.camera in Bildschirmkoordinaten umgerechnet – dort ist die
+// object-fit-Darstellung des Videos bekannt.
 
 (function () {
   'use strict';
@@ -7,12 +16,31 @@
   var cameraVideo = document.getElementById('camera-video');
   var arCanvas    = document.getElementById('ar-canvas');
 
-  var lastDetectTime  = 0;
+  // Erkennung: Mindestabstand zwischen zwei Inferenzen.
+  // Der Renderer läuft unabhängig davon mit voller Bildrate weiter.
   var DETECT_INTERVAL = 200;
+  var lastDetectStart = 0;
 
-  // ONNX-Cache
-  var detectedObjects = {}; // objectId → { obj, box, lastSeen }
+  // ONNX-Cache: objectId → { obj, target, shown, confidence, lastSeen }
+  // target = zuletzt erkannte Box, shown = geglättete Box die gezeichnet wird
+  var detectedObjects = {};
   var OVERLAY_TIMEOUT = 800;
+
+  // Glättung: Anteil, um den sich die gezeichnete Box pro Frame dem Zielwert
+  // annähert. Ohne das springt sie nur alle DETECT_INTERVAL ms und zittert.
+  var SMOOTH_FACTOR = 0.35;
+
+  // Raumwechsel erkennen, um alte Erkennungen zu verwerfen
+  var lastRoomId = null;
+
+  // Diagnose
+  var lastMatched = 0;
+
+  // Nach einem Abmelden und erneuten Anmelden läuft startApp ein zweites Mal.
+  // Ohne diese Merker würde dann ein weiterer Renderloop gestartet (doppeltes
+  // Löschen und Zeichnen pro Frame) und ein weiterer Resize-Listener angehängt.
+  var loopRunning     = false;
+  var listenersBound  = false;
 
   // QR-Overlays: marker_id → { el, obj, timer }
   // Mehrere gleichzeitig möglich – jedes hat sein eigenes DOM-Element und Timer
@@ -59,21 +87,37 @@
       return;
     }
 
+    // Video und Canvas registrieren, damit auch Module ohne eigene
+    // DOM-Referenzen (z.B. room-view.js) umrechnen können.
+    window.AR.camera.bindView(cameraVideo, arCanvas);
     window.AR.camera.resizeCanvas(cameraVideo, arCanvas);
-    window.addEventListener('resize', function () {
-      window.AR.camera.resizeCanvas(cameraVideo, arCanvas);
-    });
+
+    if (!listenersBound) {
+      listenersBound = true;
+      window.addEventListener('resize', onViewChange);
+      window.addEventListener('orientationchange', onViewChange);
+      // Nach einer Drehung liefert das Videoelement neue Maße erst verzögert
+      cameraVideo.addEventListener('loadedmetadata', onViewChange);
+    }
 
     window.AR.qr.resetCooldown();
-    window.AR.qr.startQrScanner(cameraVideo, arCanvas, handleQrResult);
+    window.AR.qr.startQrScanner(cameraVideo, handleQrResult);
 
-    requestAnimationFrame(mainLoop);
+    if (!loopRunning) {
+      loopRunning = true;
+      requestAnimationFrame(mainLoop);
+    }
+  }
+
+  function onViewChange() {
+    window.AR.camera.resizeCanvas(cameraVideo, arCanvas);
   }
 
   // ----------------------------------------------------------------
   // QR-Ergebnis verarbeiten
   // ----------------------------------------------------------------
 
+  // box ist in Videopixeln (vom QR-Scanner)
   function handleQrResult(qrValue, box) {
     var sessionId = window.AR.stats.getSessionId();
 
@@ -150,16 +194,22 @@
     resetOverlayTimer(markerValue);
   }
 
-  function positionQrOverlay(el, box) {
-    if (!el || !box) return;
-    var canvasRect = arCanvas.getBoundingClientRect();
+  // videoBox ist in Videopixeln und wird hier auf den Bildschirm umgerechnet.
+  function positionQrOverlay(el, videoBox) {
+    if (!el || !videoBox) return;
+    var box = window.AR.camera.toScreen(videoBox);
 
-    var left = canvasRect.left + box.x + box.w + 8;
-    var top  = canvasRect.top  + box.y;
+    // Tatsächliche Maße messen statt fester Zahlen – die Kachel wächst
+    // mit der Länge von Name und Kurzbeschreibung.
+    var w = el.offsetWidth  || 180;
+    var h = el.offsetHeight || 80;
 
-    if (left + 188 > window.innerWidth)  left = canvasRect.left + box.x - 188;
-    if (top  + 80  > window.innerHeight) top  = window.innerHeight - 90;
-    if (top < 4) top = 4;
+    // Rechts neben dem Code, bei Platzmangel links davon
+    var left = box.x + box.w + 8;
+    if (left + w > window.innerWidth) left = box.x - w - 8;
+
+    left = Math.max(4, Math.min(window.innerWidth  - w - 4, left));
+    var top = Math.max(4, Math.min(window.innerHeight - h - 4, box.y));
 
     el.style.position = 'absolute';
     el.style.left = left + 'px';
@@ -190,74 +240,171 @@
   }
 
   // ----------------------------------------------------------------
-  // Haupt-Loop: ONNX
+  // Haupt-Loop
   // ----------------------------------------------------------------
 
-  async function mainLoop(timestamp) {
+  function mainLoop(timestamp) {
     requestAnimationFrame(mainLoop);
+    window.AR.debug.frame(timestamp);
+
+    // Raumwechsel: Objekte des alten Raums sofort verwerfen, sonst bleiben
+    // sie bis zum OVERLAY_TIMEOUT stehen und werden weiter gezeichnet.
+    var room   = window.AR.roomView.getCurrentRoom();
+    var roomId = room ? room.id : null;
+    if (roomId !== lastRoomId) {
+      lastRoomId = roomId;
+      detectedObjects = {};
+      window.AR.arOverlay.clearAllOverlays();
+    }
+
+    // Immer zuerst löschen – auch wenn danach abgebrochen wird. Sonst friert
+    // das letzte Bild auf dem Canvas ein und scheint durch den transparenten
+    // oberen Rand des Detail-Panels hindurch.
+    window.AR.arOverlay.clearCanvas();
 
     if (window.AR.objectView.isDetailOpen()) return;
 
-    window.AR.arOverlay.clearCanvas();
+    var t = window.AR.camera.getTransform();
+    if (!t.ok) return;
 
-    if (timestamp - lastDetectTime < DETECT_INTERVAL) {
-      redrawCachedOverlays();
-      return;
+    // 1. Erkannte QR-Codes markieren. Der Scanner zeichnet nicht selbst,
+    //    deshalb bleibt die Markierung jetzt tatsächlich sichtbar.
+    var codes = window.AR.qr.getVisibleCodes();
+    codes.forEach(function (code) {
+      window.AR.arOverlay.drawQrOutline(code.quad.map(function (p) {
+        return window.AR.camera.videoPointToScreen(p.x, p.y, t);
+      }));
+    });
+
+    // 2. Erkennung anstossen – ohne await, damit der Renderer weiterläuft.
+    //    isBusy() verhindert überlappende Inferenzen.
+    if (window.AR.onnx.isModelLoaded() &&
+        timestamp - lastDetectStart >= DETECT_INTERVAL &&
+        !window.AR.onnx.isBusy()) {
+      lastDetectStart = timestamp;
+      runDetection();
     }
-    lastDetectTime = timestamp;
 
-    if (!window.AR.onnx.isModelLoaded()) return;
+    // 3. Objektboxen und Overlays zeichnen
+    renderDetections(t);
+
+    // 4. Diagnose
+    if (window.AR.debug.isEnabled()) {
+      var o = window.AR.onnx.getStats();
+      window.AR.debug.setInfo({
+        room:         room ? room.name : null,
+        classCount:   Object.keys(window.AR.roomView.getClassIdMap()).length,
+        matched:      lastMatched,
+        afterNms:     o.afterNms,
+        qrCount:      codes.length,
+        overlayCount: window.AR.arOverlay.getOverlayCount(),
+      });
+      window.AR.debug.render(false);
+    }
+  }
+
+  // Führt eine Erkennung durch und aktualisiert die Zielboxen.
+  // Läuft nebenläufig zum Renderer – das Ergebnis kommt einige Frames später.
+  async function runDetection() {
+    // Raum merken: die Erkennung läuft nebenläufig, und der Besucher kann
+    // währenddessen einen anderen Raum scannen. Ein spät eintreffendes
+    // Ergebnis darf dann keine Objekte des alten Raums mehr eintragen.
+    var startedInRoom = window.AR.roomView.getCurrentRoom();
+    var startedRoomId = startedInRoom ? startedInRoom.id : null;
 
     var detections = await window.AR.onnx.detect(cameraVideo);
-    var classMap   = window.AR.roomView.getClassIdMap();
-    var room       = window.AR.roomView.getCurrentRoom();
-    var sessionId  = window.AR.stats.getSessionId();
-    var now        = Date.now();
-    var canvasRect = arCanvas.getBoundingClientRect();
+    if (!detections) return;
 
+    var room      = window.AR.roomView.getCurrentRoom();
+    var roomId    = room ? room.id : null;
+    if (roomId !== startedRoomId) return;
+
+    var classMap  = window.AR.roomView.getClassIdMap();
+    var now       = Date.now();
+    var roundSeen = {};
+    var matched   = 0;
+
+    // Die Liste ist nach Konfidenz sortiert (aus der NMS). Pro Objekt wird
+    // deshalb der erste Treffer genommen – der mit dem höchsten Wert.
     detections.forEach(function (det) {
       var obj = classMap[det.classId];
-      if (!obj) return;
+      if (!obj || roundSeen[obj.id]) return;
+      roundSeen[obj.id] = true;
+      matched++;
 
-      var isNew = !detectedObjects[obj.id];
-      detectedObjects[obj.id] = { obj: obj, box: det.box, lastSeen: now };
+      var entry = detectedObjects[obj.id];
+      if (!entry) {
+        detectedObjects[obj.id] = {
+          obj: obj, target: det.box, shown: det.box,
+          confidence: det.confidence, lastSeen: now,
+        };
+        window.AR.stats.trackObjectDetected(obj.id, room ? room.id : null);
+      } else {
+        entry.obj        = obj;
+        entry.target     = det.box;
+        entry.confidence = det.confidence;
+        entry.lastSeen   = now;
+      }
+    });
 
-      if (isNew) window.AR.stats.trackObjectDetected(obj.id, room ? room.id : null);
+    lastMatched = matched;
+  }
 
-      var scaledBox = scaleBox(det.box, canvasRect);
-      window.AR.arOverlay.drawBoundingBox(scaledBox, obj.name);
-      window.AR.arOverlay.upsertObjectOverlay(obj, scaledBox, canvasRect, function (o) {
+  function renderDetections(t) {
+    var now       = Date.now();
+    var sessionId = window.AR.stats.getSessionId();
+    var activeIds = {};
+
+    Object.keys(detectedObjects).forEach(function (id) {
+      var entry = detectedObjects[id];
+
+      if (now - entry.lastSeen > OVERLAY_TIMEOUT) {
+        delete detectedObjects[id];
+        return;
+      }
+      entry.shown = smoothBox(entry.shown, entry.target);
+
+      var screenBox = window.AR.camera.videoBoxToScreen(entry.shown, t);
+
+      // Das Kamerabild wird per object-fit:cover beschnitten – ein erkanntes
+      // Objekt kann also ausserhalb des sichtbaren Bereichs liegen. Dann darf
+      // auch keine Beschriftung erscheinen: sie würde an den Bildschirmrand
+      // geklemmt und auf etwas zeigen, das der Besucher nicht sieht.
+      // Der Eintrag bleibt erhalten, damit das Overlay beim Zurückschwenken
+      // sofort wieder da ist.
+      if (!isOnScreen(screenBox)) return;
+
+      activeIds[parseInt(id, 10)] = true;
+
+      window.AR.arOverlay.drawBoundingBox(screenBox, entry.obj.name, entry.confidence);
+      window.AR.arOverlay.upsertObjectOverlay(entry.obj, screenBox, function (o) {
         window.AR.objectView.openDetailPanel(o, sessionId);
       });
     });
 
-    var activeIds = {};
-    Object.keys(detectedObjects).forEach(function (id) {
-      if (now - detectedObjects[id].lastSeen > OVERLAY_TIMEOUT) {
-        delete detectedObjects[id];
-      } else {
-        activeIds[parseInt(id, 10)] = true;
-      }
-    });
     window.AR.arOverlay.removeStaleOverlays(activeIds);
   }
 
-  function redrawCachedOverlays() {
-    var canvasRect = arCanvas.getBoundingClientRect();
-    Object.keys(detectedObjects).forEach(function (id) {
-      var entry = detectedObjects[id];
-      window.AR.arOverlay.drawBoundingBox(scaleBox(entry.box, canvasRect), entry.obj.name);
-    });
+  // Überschneidet die Box den sichtbaren Bereich?
+  function isOnScreen(box) {
+    return box.x + box.w > 0 && box.x < window.innerWidth &&
+           box.y + box.h > 0 && box.y < window.innerHeight;
   }
 
-  function scaleBox(box, canvasRect) {
-    var vw = cameraVideo.videoWidth  || 1;
-    var vh = cameraVideo.videoHeight || 1;
+  // Bewegt die gezeichnete Box anteilig auf die zuletzt erkannte zu.
+  // Springt das Ziel weiter als eine Boxbreite – etwa weil das Gerät
+  // geschwenkt wurde – wird ohne Gleiten übernommen, sonst würde das
+  // Rechteck sichtbar über das Bild wandern.
+  function smoothBox(shown, target) {
+    var jump = Math.abs(target.x - shown.x) + Math.abs(target.y - shown.y);
+    if (jump > Math.max(target.w, target.h)) return target;
+
+    var f = SMOOTH_FACTOR;
     return {
-      x: box.x * canvasRect.width  / vw,
-      y: box.y * canvasRect.height / vh,
-      w: box.w * canvasRect.width  / vw,
-      h: box.h * canvasRect.height / vh,
+      x: shown.x + (target.x - shown.x) * f,
+      y: shown.y + (target.y - shown.y) * f,
+      w: shown.w + (target.w - shown.w) * f,
+      h: shown.h + (target.h - shown.h) * f,
     };
   }
 
@@ -278,10 +425,14 @@
     window.AR.camera.stopCamera();
     window.AR.audio.stopAllAudio();
     window.AR.arOverlay.clearAllOverlays();
+    window.AR.arOverlay.clearCanvas();
     window.AR.arOverlay.hideRoomOverlay();
     window.AR.roomView.deactivateRoom();
     window.AR.auth.clearSession();
     removeAllQrOverlays();
+
+    detectedObjects = {};
+    lastRoomId      = null;
 
     appEl.classList.add('hidden');
     window.AR.auth.initLoginScreen(function (role) { startApp(role); });
