@@ -6,6 +6,7 @@
 
 import * as api from './api.js';
 import { openModal, closeModal, showConfirm } from './admin-app.js';
+import { renderThumbQR, openQRDialog, printAllQR } from './qr-tools.js';
 
 let quillObj = null;
 let _objSensorIds = new Set(); // aktuell ausgewählte Sensor-Entity-IDs im Objekt-Formular
@@ -511,101 +512,6 @@ export async function openTypeModal(typeId = null) {
       closeModal(); loadObjectTypes();
     } catch (e) { alert('Fehler beim Speichern: ' + e.message); }
   });
-}
-
-// ====================================================
-// QR-CODE
-// ====================================================
-
-function renderThumbQR(containerId, markerValue) {
-  const el = document.getElementById(containerId);
-  if (!el) return;
-  new QRCode(el, { text: markerValue, width: 48, height: 48,
-    colorDark: '#000', colorLight: '#fff', correctLevel: QRCode.CorrectLevel.M });
-}
-
-function generateQRDataUrl(markerValue, sizePx = 300) {
-  return new Promise((resolve, reject) => {
-    const tmp = document.createElement('div');
-    tmp.style.cssText = 'position:absolute;left:-9999px;top:-9999px;';
-    document.body.appendChild(tmp);
-    try {
-      new QRCode(tmp, { text: markerValue, width: sizePx, height: sizePx,
-        colorDark: '#000', colorLight: '#fff', correctLevel: QRCode.CorrectLevel.M });
-      setTimeout(() => {
-        const c = tmp.querySelector('canvas');
-        if (c) resolve(c.toDataURL('image/png'));
-        else reject(new Error('QR-Canvas nicht gefunden'));
-        document.body.removeChild(tmp);
-      }, 60);
-    } catch (e) { document.body.removeChild(tmp); reject(e); }
-  });
-}
-
-function openQRDialog(markerId, name) {
-  openModal(`QR-Code: ${name}`, `
-    <div style="display:flex;flex-direction:column;align-items:center;gap:20px;padding:10px 0;">
-      <div id="qr-dialog-preview" style="background:#fff;padding:12px;border-radius:6px;"></div>
-      <p style="font-size:13px;color:var(--muted);text-align:center;">
-        Marker-ID: <code>${esc(markerId)}</code></p>
-      <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center;">
-        <button class="btn-primary" id="qr-btn-download">⬇ Herunterladen</button>
-        <button class="btn-secondary" id="qr-btn-print">🖨 Drucken</button>
-      </div>
-    </div>`);
-  new QRCode(document.getElementById('qr-dialog-preview'), {
-    text: markerId, width: 200, height: 200,
-    colorDark: '#000', colorLight: '#fff', correctLevel: QRCode.CorrectLevel.M });
-  document.getElementById('qr-btn-download').addEventListener('click', async () => {
-    try {
-      const url = await generateQRDataUrl(markerId);
-      const a = document.createElement('a');
-      a.href = url; a.download = `qr-${markerId.replace(/[^a-zA-Z0-9_-]/g,'_')}.png`; a.click();
-    } catch (e) { alert('Download fehlgeschlagen: ' + e.message); }
-  });
-  document.getElementById('qr-btn-print').addEventListener('click', async () => {
-    try { openPrintWindow([{ markerId, name, dataUrl: await generateQRDataUrl(markerId) }]); }
-    catch (e) { alert('Druckvorbereitung fehlgeschlagen: ' + e.message); }
-  });
-}
-
-async function printAllQR(items) {
-  if (!items.length) return;
-  const entries = await Promise.all(items.map(async o => ({
-    markerId: o.marker_id, name: o.name, dataUrl: await generateQRDataUrl(o.marker_id)
-  })));
-  openPrintWindow(entries);
-}
-
-function openPrintWindow(entries) {
-  const labels = entries.map(e => `
-    <div class="label">
-      <div class="label-text">${escHtml(e.markerId)}</div>
-      <img src="${e.dataUrl}" alt="${escHtml(e.markerId)}" />
-    </div>`).join('');
-  const win = window.open('', '_blank', 'width=800,height=600');
-  win.document.write(`<!DOCTYPE html><html lang="de"><head><meta charset="UTF-8"/>
-<title>QR-Codes drucken</title><style>
-*{box-sizing:border-box;margin:0;padding:0;}
-body{font-family:sans-serif;background:#fff;}
-.toolbar{padding:12px 16px;background:#f5f5f5;border-bottom:1px solid #ddd;display:flex;align-items:center;gap:12px;}
-.toolbar button{padding:8px 18px;background:#1a73e8;color:#fff;border:none;border-radius:5px;font-size:14px;font-weight:600;cursor:pointer;}
-.toolbar button:hover{background:#1558b0;}
-.toolbar span{font-size:13px;color:#555;}
-.grid{display:flex;flex-wrap:wrap;gap:6px;padding:16px;}
-.label{width:2cm;height:2.5cm;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;border:1px dashed #ccc;padding:1px;}
-.label-text{font-size:4pt;font-weight:600;color:#000;text-align:center;word-break:break-all;max-width:100%;line-height:1.2;margin-bottom:1px;flex-shrink:0;}
-.label img{width:100%;flex:1;min-height:0;object-fit:contain;}
-@media print{.toolbar{display:none;}.grid{padding:4mm;gap:2mm;}.label{border:none;page-break-inside:avoid;}}
-</style></head><body>
-<div class="toolbar">
-  <button onclick="window.print()">🖨 Drucken</button>
-  <span>${entries.length} QR-Code${entries.length!==1?'s':''} · 2 × 2,5 cm (B×H) · Marker-ID über dem Code</span>
-</div>
-<div class="grid">${labels}</div>
-<script>setTimeout(()=>window.print(),400);<\/script>
-</body></html>`);
-  win.document.close();
 }
 
 // ====================================================
