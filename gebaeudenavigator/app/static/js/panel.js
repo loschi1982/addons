@@ -34,6 +34,12 @@ export class Panel {
     $('#fab-neu').classList.add('panel-offen');
   }
 
+  // ausblenden, ohne Auswahl/Aktion zu beenden (Handy: Plan frei zum Antippen)
+  verstecke() {
+    this.el.hidden = true;
+    $('#fab-neu').classList.remove('panel-offen');
+  }
+
   schliesse() {
     this.el.hidden = true;
     this.el.classList.remove('gross');
@@ -220,6 +226,7 @@ export class Panel {
     if (!confirm(`Verknüpfung mit ${v.kennung} lösen?`)) return;
     try {
       await api.del(`/api/verknuepfungen/${v.id}`);
+      this.app.ladeVerknuepfungen();
       this.zeigeBauteil(this.b.id);
     } catch (e) { fehler(e); }
   }
@@ -292,6 +299,7 @@ export class Panel {
       try {
         await api.post('/api/verknuepfungen', { ...daten, notiz: notiz.value.trim() });
         toast('Verknüpft.');
+        this.app.ladeVerknuepfungen();
         this.app.beendeAktion();
         this.zeigeBauteil(b.id);
       } catch (e) { fehler(e); }
@@ -433,6 +441,9 @@ export class Panel {
       el('div', { class: 'knoepfe' },
         el('button', { class: 'knopf primaer', type: 'button', disabled: !gesamt, onclick: () => this.app.zeigeAnlageImPlan(id) },
           'Im Plan zeigen'),
+        el('button', { class: 'knopf', type: 'button', disabled: !gesamt, onclick: () => this.app.oeffneSchema(id) }, 'Schema'),
+        this.darf && gesamt ? el('button', { class: 'knopf', type: 'button', onclick: () => this.app.starteStrang(id),
+          title: 'Bauteile im Plan in Fließrichtung nacheinander antippen' }, 'Strang verbinden') : null,
         this.darf ? el('button', { class: 'knopf', type: 'button', onclick: () => this.app.starteSetzen({ anlage_id: id }) }, '+ Bauteil') : null,
         this.darf && baum.tiefe(id) < 7
           ? el('button', { class: 'knopf', type: 'button', onclick: () => this.anlageBearbeiten(null, id) }, '+ Teilanlage') : null,

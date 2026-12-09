@@ -243,6 +243,21 @@ def bauteil_kette(bid: int, richtung: str = "auf"):
 
 # --- Verknüpfungen ---------------------------------------------------------
 
+def verknuepfungen_liste(conn: sqlite3.Connection, gebaeude_id: int) -> list[dict]:
+    """Alle Verknüpfungen zwischen (nicht entfernten) Bauteilen eines Gebäudes – für Schema und Plan."""
+    return [dict(r) for r in conn.execute(
+        """SELECT v.id, v.von_id, v.zu_id, v.art, v.notiz FROM verknuepfungen v
+             JOIN bauteile a ON a.id = v.von_id JOIN bauteile z ON z.id = v.zu_id
+            WHERE a.gebaeude_id = ? AND a.status <> 'entfernt' AND z.status <> 'entfernt'
+            ORDER BY v.id""", (gebaeude_id,))]
+
+
+@router.get("/verknuepfungen")
+def verknuepfungen(gebaeude_id: int):
+    with db.verbindung() as conn:
+        return verknuepfungen_liste(conn, gebaeude_id)
+
+
 @router.post("/verknuepfungen", status_code=201)
 def verknuepfung_neu(daten: models.VerknuepfungNeu, b: Benutzer = Depends(bearbeiter)):
     if daten.von_id == daten.zu_id:

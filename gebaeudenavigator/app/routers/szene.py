@@ -8,7 +8,7 @@ import unicodedata
 from fastapi import APIRouter, HTTPException
 
 from .. import db
-from .bauteile import bauteil_kurz
+from .bauteile import bauteil_kurz, verknuepfungen_liste
 
 router = APIRouter(prefix="/api")
 
@@ -68,9 +68,11 @@ def szene(gebaeude_id: int | None = None):
             )
         ]
         alle_gebaeude = [dict(r) for r in conn.execute("SELECT id, name, kurz FROM gebaeude ORDER BY id")]
+        verknuepfungen = verknuepfungen_liste(conn, gid)
     return {
         "gebaeude": geb, "alle_gebaeude": alle_gebaeude, "geschosse": geschosse,
         "typen": typen, "anlagen": anlagen, "bauteile": bauteile, "raeume": raeume, "tueren": tueren,
+        "verknuepfungen": verknuepfungen,
     }
 
 

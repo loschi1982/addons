@@ -149,6 +149,14 @@ def test_kette_auf_und_ab_mit_zyklus(client):
     assert client.post("/api/verknuepfungen", json={"von_id": hv["id"], "zu_id": hv["id"]}).status_code == 422
     detail = client.get(f"/api/bauteile/{schieber['id']}").json()
     assert {(v["richtung"], v["name"]) for v in detail["verknuepfungen"]} == {("ein", "HV"), ("aus", "WC")}
+    # Gesamtliste fürs Schema (auch in der Szene); entfernte Bauteile fallen heraus
+    gid = g["gebaeude_id"]
+    liste = client.get(f"/api/verknuepfungen?gebaeude_id={gid}").json()
+    assert {(v["von_id"], v["zu_id"], v["art"]) for v in liste} == {
+        (hv["id"], schieber["id"], "versorgt"), (schieber["id"], wc["id"], "versorgt"), (wc["id"], hv["id"], "versorgt")}
+    assert len(client.get("/api/szene").json()["verknuepfungen"]) == 3
+    assert client.delete(f"/api/bauteile/{wc['id']}", params={"version": wc["version"]}).status_code == 200
+    assert len(client.get(f"/api/verknuepfungen?gebaeude_id={gid}").json()) == 1
 
 
 def test_suche_kennung_zuerst_und_umlaute(client):

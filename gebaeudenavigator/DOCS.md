@@ -63,6 +63,24 @@ Anlagen sind gegliedert – Anlage → Teilanlage → … (bis 8 Ebenen), z. B.:
 - Die Suche findet Bauteile auch über den Anlagenpfad („Heizungsanlage“ findet alle
   Bauteile beider Stränge).
 
+## Schema und Fließrichtung
+Grundlage sind die „versorgt“-Verknüpfungen zwischen Bauteilen. Daraus entsteht ohne
+Zeichnen ein Fließschema; im Plan erscheinen dieselben Verbindungen als Pfeile.
+
+- **Strang verbinden** (Anlagen-Karte): im Plan die Bauteile **in Fließrichtung**
+  nacheinander antippen (Übergabe → Schieber → Verteiler …). Jedes Paar wird verbunden.
+  **Rückgängig** löst die letzte Verbindung, **Neuer Abzweig**: nächstes Antippen beginnt
+  einen neuen Ast (z. B. wieder an der Übergabe), **Fertig** beendet.
+  Geht auch über mehrere Geschosse (Geschoss wechseln und weiter antippen).
+- **Schema** (Anlagen-Karte): alle Bauteile der Anlage samt Teilanlagen von links
+  (Quelle) nach rechts. Gestrichelt = Bauteil einer anderen Anlage, das direkt
+  angeschlossen ist. Unverbundene Bauteile stehen unten unter „Noch nicht verbunden“.
+  Ein Rücklauf zur Quelle wird als Linie unter dem Schema zurückgeführt.
+  Bauteil antippen → Karte im Plan. **Verbinden** im Schema: erst das versorgende, dann
+  das versorgte Bauteil antippen (und so weiter); eine Verbindung antippen löscht sie.
+- **Im Plan zeigen** zeichnet die Verbindungen der Anlage als Pfeile in Anlagenfarbe.
+- Die Anordnung im Schema ist automatisch; sie folgt allein den Verbindungen.
+
 ## QR-Etiketten
 - **Verwaltung → Etiketten**: Adresse und Größe wählen (mit geschätzter Lesedistanz),
   Bauteile auswählen, drucken.

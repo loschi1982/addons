@@ -9,6 +9,7 @@ import { Panel } from './panel.js';
 import { oeffneScanner, kennungAusText } from './scanner.js';
 import { oeffneVerwaltung } from './verwaltung.js';
 import { anlagenBaum } from './anlagen.js';
+import { oeffneSchema } from './schema.js';
 
 // --- Zustand ------------------------------------------------------------------
 
@@ -25,6 +26,7 @@ const z = {
   bauteile: new Map(),
   raeume: [],
   tueren: [],
+  verknuepfungen: [],        // [{id, von_id, zu_id, art, notiz}] – Schema und Linien im Plan
   aktivGeschoss: null,
   ebenen: ladeEbenen(),      // 3D: {stapel, ausgeblendet:Set, spreizung}
   auswahl: null,
@@ -62,6 +64,7 @@ const app = {
     z.bauteile = new Map(s.bauteile.map((b) => [b.id, b]));
     z.raeume = s.raeume;
     z.tueren = s.tueren || [];
+    z.verknuepfungen = s.verknuepfungen || [];
     $('#geb-name').textContent = z.gebaeude.name;
     document.title = `Gebäudenavigator – ${z.gebaeude.name}`;
     if (!z.geschossNachId(z.aktivGeschoss)) {
@@ -211,6 +214,65 @@ const app = {
 
   anlagenBaum: () => anlagenBaum(z.anlagen),
 
+  async ladeVerknuepfungen() {
+    try {
+      z.verknuepfungen = await api.get(`/api/verknuepfungen${api.qs({ gebaeude_id: z.gebaeude.id })}`);
+    } catch (e) { fehler(e); }
+    overlay.aktualisiere();
+  },
+
+  oeffneSchema(anlageId) { oeffneSchema(app, anlageId); },
+
+  // Strang verbinden: Bauteile in Fließrichtung antippen, je zwei nacheinander
+  // getippte werden mit „versorgt“ verbunden. „Neuer Abzweig“ beginnt neu.
+  starteStrang(anlageId) {
+    app.zeigeAnlageImPlan(anlageId, { stillBeiLeer: true });
+    if (istHandy()) panel.verstecke();
+    setzeAktion({ art: 'strang', anlageId, folge: [], neu: [] });
+    strangHinweis();
+  },
+
+  async strangTipp(id) {
+    const a = z.aktion;
+    const letzter = a.folge.at(-1);
+    if (letzter === id || a.laeuft) return;
+    a.laeuft = true;
+    try {
+      if (letzter != null) {
+        try {
+          const r = await api.post('/api/verknuepfungen', { von_id: letzter, zu_id: id, art: 'versorgt' });
+          a.neu.push({ id: r.id, zu: id });
+        } catch (e) {
+          if (e.status !== 409) { fehler(e); return; }     // gibt es schon: einfach weiter
+          a.neu.push({ id: null, zu: id });
+        }
+        await app.ladeVerknuepfungen();
+      }
+      a.folge.push(id);
+      z.hervorgehoben?.add(id);
+      z.auswahl = id;
+      strangHinweis();
+      overlay.aktualisiere();
+    } finally { a.laeuft = false; }
+  },
+
+  async strangZurueck() {
+    const a = z.aktion;
+    if (!a?.folge.length) return;
+    const weg = a.folge.pop();
+    const k = a.neu.at(-1);
+    if (k && k.zu === weg && a.folge.length) {
+      a.neu.pop();
+      if (k.id) {
+        try { await api.del(`/api/verknuepfungen/${k.id}`); } catch (e) { fehler(e); }
+        await app.ladeVerknuepfungen();
+      }
+    }
+    z.auswahl = a.folge.at(-1) ?? null;
+    strangHinweis();
+    overlay.aktualisiere();
+  },
+
   async ladeAnlagen() {
     const liste = await api.get(`/api/anlagen${api.qs({ gebaeude_id: z.gebaeude.id })}`);
     z.anlagen = new Map(liste.map((a) => [a.id, a]));
@@ -224,13 +286,18 @@ const app = {
   },
 
   // Alle Bauteile der Anlage samt Teilanlagen hervorheben und ins Bild holen
-  zeigeAnlageImPlan(id) {
+  zeigeAnlageImPlan(id, { stillBeiLeer = false } = {}) {
     const ids = anlagenBaum(z.anlagen).nachkommen(id);
     const liste = [...z.bauteile.values()].filter((b) => ids.has(b.anlage_id));
     z.kette = null;
     z.auswahl = null;
     z.hervorgehoben = new Set(liste.map((b) => b.id));
-    if (!liste.length) { toast('Dieser Anlage sind noch keine Bauteile zugeordnet.'); overlay.aktualisiere(); return; }
+    $('#overlay-linien').style.setProperty('--anlage', z.anlagen.get(id)?.farbe || '#1b5e7b');
+    if (!liste.length) {
+      if (!stillBeiLeer) toast('Dieser Anlage sind noch keine Bauteile zugeordnet.');
+      overlay.aktualisiere();
+      return;
+    }
     const geschosse = [...new Set(liste.map((b) => b.geschoss_id))];
     if (geschosse.length > 1) {
       // über mehrere Geschosse: 3D mit genau diesen Geschossen (sonst verdecken die übrigen alles)
@@ -300,6 +367,7 @@ const panel = new Panel(app);
 app.panel = panel;
 overlay = new Overlay(viewer, z, {
   beiMarker: (id) => {
+    if (z.aktion?.art === 'strang') { app.strangTipp(id); return; }
     if (z.aktion?.art === 'verknuepfen') {
       if (id === z.aktion.bauteil.id) return;
       z.aktion.beiZiel(id);
@@ -451,11 +519,37 @@ function setzeAktion(aktion, text) {
   z.vorschau = null;
   // Beim Setzen/Verschieben/Messen gehen Tipps auf Pins/Raumnummern in den Plan
   // (zwei Schieber direkt nebeneinander sind normal); beim Verknüpfen nicht.
-  $('#overlay').classList.toggle('durchlaessig', aktion.art !== 'verknuepfen');
-  const h = $('#hinweis');
-  setze(h, el('span', { text }), el('button', { type: 'button', onclick: () => app.beendeAktion() }, 'Abbrechen'));
-  h.hidden = false;
+  $('#overlay').classList.toggle('durchlaessig', aktion.art !== 'verknuepfen' && aktion.art !== 'strang');
+  if (text != null) zeigeHinweis(text, [['Abbrechen', () => app.beendeAktion()]]);
   overlay.aktualisiere();
+}
+
+function zeigeHinweis(text, knoepfe) {
+  const h = $('#hinweis');
+  setze(h, el('span', { text }), knoepfe.map(([t, f]) => el('button', { type: 'button', onclick: f }, t)));
+  h.hidden = false;
+}
+
+function strangHinweis() {
+  const a = z.aktion;
+  if (a?.art !== 'strang') return;
+  const anlage = z.anlagen.get(a.anlageId);
+  const k = a.folge.map((id) => z.bauteile.get(id)?.kennung || '?');
+  const text = !k.length
+    ? `${anlage?.name || 'Strang'} verbinden: Bauteile in Fließrichtung antippen (z. B. Übergabe → Schieber → Verteiler).`
+    : `${k.length > 4 ? '… → ' : ''}${k.slice(-4).join(' → ')} → nächstes antippen`;
+  const fertig = () => {
+    app.beendeAktion();
+    z.auswahl = null;
+    overlay.aktualisiere();
+    panel.zeigeAnlage(a.anlageId);
+  };
+  zeigeHinweis(text, [
+    ...(k.length ? [['Rückgängig', () => app.strangZurueck()], ['Neuer Abzweig', () => {
+      a.folge = []; a.neu = []; z.auswahl = null; strangHinweis(); overlay.aktualisiere();
+    }]] : []),
+    ['Fertig', fertig],
+  ]);
 }
 
 function naechsterRaum(geschossId, x, y, maxM = 12) {
@@ -540,11 +634,16 @@ function deepLink() {
 function verdrahte() {
   // Vom Panel verdeckten Bereich an den Viewer melden (Bauteil landet nicht unter dem Sheet)
   const panelEl = $('#panel'), buehne = $('#buehne');
+  // Das Hinweisband bleibt per CSS-Variable im freien Bereich (PC: links vom Panel).
+  const melde = (rechts, unten) => {
+    viewer.setzeVerdeckt(rechts, unten);
+    buehne.style.setProperty('--verdeckt-rechts', `${Math.max(0, Math.round(rechts))}px`);
+  };
   new ResizeObserver(() => {
-    if (panelEl.hidden) { viewer.setzeVerdeckt(0, 0); return; }
+    if (panelEl.hidden) { melde(0, 0); return; }
     const p = panelEl.getBoundingClientRect(), b = buehne.getBoundingClientRect();
-    if (p.width >= b.width * 0.9) viewer.setzeVerdeckt(0, b.bottom - p.top);
-    else viewer.setzeVerdeckt(b.right - p.left, 0);
+    if (p.width >= b.width * 0.9) melde(0, b.bottom - p.top);
+    else melde(b.right - p.left, 0);
   }).observe(panelEl);
 
   let start = null;

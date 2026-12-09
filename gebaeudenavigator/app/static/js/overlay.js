@@ -155,7 +155,15 @@ export class Overlay {
     if (z.kette) {
       for (const [von, zu] of z.kette.kanten) {
         const a = this._punkt(von, positionen), b = this._punkt(zu, positionen);
-        if (a && b) neu.push(linie(a, b));
+        if (a && b) neu.push(...pfeil(a, b, 'kette'));
+      }
+    }
+    // Anlage „im Plan zeigen“: alle Verbindungen ihrer Bauteile, Pfeil = Fließrichtung
+    if (z.hervorgehoben && !z.kette) {
+      for (const v of z.verknuepfungen || []) {
+        if (!z.hervorgehoben.has(v.von_id) && !z.hervorgehoben.has(v.zu_id)) continue;
+        const a = this._punkt(v.von_id, positionen), b = this._punkt(v.zu_id, positionen);
+        if (a && b) neu.push(...pfeil(a, b, v.art === 'versorgt' ? 'fluss' : 'bezug', v.art !== 'siehe_auch'));
       }
     }
     const mess = z.aktion && z.aktion.art === 'messen' ? z.aktion.punkte : null;
@@ -185,11 +193,13 @@ export class Overlay {
     this.linien.replaceChildren(...neu);
   }
 
+  // Bildschirmpunkt eines Bauteils – auch wenn sein Pin gerade ausgeblendet ist
+  // (außerhalb des Bildes), aber nur auf sichtbaren Geschossen
   _punkt(id, positionen) {
     if (positionen.has(id)) return positionen.get(id);
-    const k = this.z.kette.knoten.find((x) => x.id === id);
-    if (!k) return null;
-    return this.viewer.projiziere(k.x, k.y, this.viewer.hoehe(k.geschoss_id) + (k.z || 0));
+    const b = this.z.bauteile.get(id) || this.z.kette?.knoten.find((x) => x.id === id);
+    if (!b || !this.viewer.istSichtbar(b.geschoss_id)) return null;
+    return this.viewer.projiziere(b.x, b.y, this.viewer.hoehe(b.geschoss_id) + (b.z || 0));
   }
 }
 
@@ -199,6 +209,24 @@ function linie(a, b, klasse) {
   l.setAttribute('x2', b.x); l.setAttribute('y2', b.y);
   if (klasse) l.setAttribute('class', klasse);
   return l;
+}
+
+// Linie mit Pfeilspitze in der Mitte (Richtung a -> b)
+function pfeil(a, b, klasse, mitSpitze = true) {
+  const teile = [linie(a, b, klasse)];
+  const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy);
+  if (!mitSpitze || l < 28) return teile;
+  const ux = dx / l, uy = dy / l, s = 9;
+  const mx = a.x + dx * 0.55, my = a.y + dy * 0.55;
+  const spitze = document.createElementNS(SVG, 'polygon');
+  spitze.setAttribute('points', [
+    [mx + ux * s, my + uy * s],
+    [mx - ux * s - uy * s * 0.8, my - uy * s + ux * s * 0.8],
+    [mx - ux * s + uy * s * 0.8, my - uy * s - ux * s * 0.8],
+  ].map((q) => q.map((n) => n.toFixed(1)).join(',')).join(' '));
+  spitze.setAttribute('class', klasse);
+  teile.push(spitze);
+  return teile;
 }
 
 function kreis(p) {

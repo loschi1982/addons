@@ -30,7 +30,7 @@ gebaeudenavigator/
 │   │                  # geometrie_format (roh.npz, GNV1-Ansicht), worker (Unterprozess)
 │   ├── routers/       # system stamm plaene bauteile szene etiketten
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
-│                      #   panel,verwaltung,scanner,foto,druck}.js vendor/
+│                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck}.js vendor/
 └── tests/             # conftest baut synthetische DXF (UTM-Versatz, Bulges, Blöcke, Raumstempel, XREF)
 ```
 
@@ -101,6 +101,21 @@ gebaeudenavigator/
     Trefferliste `anlagen`. „Im Plan zeigen“ (`app.zeigeAnlageImPlan`): `z.hervorgehoben`
     (Pins `.in-anlage`, Rest blass); über mehrere Geschosse → 3D mit `stapel: 'eigene'` nur
     für die betroffenen Geschosse. Formular `anlageFormular` wird von Panel und Verwaltung geteilt.
+14. **Schema / Fließrichtung** (0.4.0, keine Migration): Grundlage sind allein die
+    `versorgt`-Verknüpfungen. Die Szene liefert `verknuepfungen` (ohne entfernte Bauteile,
+    `bauteile.verknuepfungen_liste`), Client hält sie in `z.verknuepfungen`
+    (`app.ladeVerknuepfungen()` nach jeder Änderung). **Kein gezeichnetes Schema**, sondern
+    automatisches Layout (`schema.js lege`): Zyklen per Tiefensuche brechen (Rückkanten),
+    Stufe = längster Weg, Quellen direkt vor ihr erstes Ziel, lange Kanten bekommen
+    Hilfspunkte in den Zwischenspalten (sonst laufen Bypässe durch Kästen), 8 Runden
+    Schwerpunkt-Sortierung. Rückkanten (Rücklauf → Übergabe) auf eigener Spur unter allen
+    Kästen; `gehoert_zu`/`siehe_auch` gestrichelt als Bogen. Bauteile anderer Anlagen mit
+    direkter Verbindung erscheinen gestrichelt („extern“). Zoom in localStorage `schema_zoom`.
+    **Strang verbinden** (`app.starteStrang`, Aktion `strang`): Pins nacheinander antippen →
+    je Paar `versorgt` (409 = gibt es schon, wird übergangen); Band `#hinweis` mit
+    Rückgängig/Neuer Abzweig/Fertig. `#hinweis` rückt per `--verdeckt-rechts` (aus dem
+    ResizeObserver des Panels) neben das Desktop-Panel. Im Plan: `overlay._linien` zeichnet
+    Anlagen-Verbindungen als Pfeile (`fluss`) in `--anlage`-Farbe, nur sichtbare Geschosse.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -122,6 +137,7 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] Backend: Geschosse, Pläne/Umwandlung/Layer-Rollen, Bauteile, Verknüpfungen, Ketten,
       Anhänge, Suche, Vorrat, Etiketten, Diagnose (49 Tests)
 - [x] 0.3.0 Anlagenstruktur (Anlage → Teilanlage → …), Anlagen-Übersicht/-Karte, Baum-Editor
+- [x] 0.4.0 Fließschema je Anlage (automatisch), Strang verbinden im Plan, Pfeile im Plan
 - [x] Frontend: 2D/3D/aufgeklappt, Pins, Räume, Suche + Hinfliegen, Karte/Sheet, Formular,
       Setzen/Verschieben/Messen, Kette, Verknüpfen, Fotos, Scanner, Verwaltung, Diagnose
 - [x] Lokal mit echter EG-DWG im Browser geprüft (PC + Handy-Viewport, Deep-Links)
