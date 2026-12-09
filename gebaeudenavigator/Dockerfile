@@ -1,8 +1,9 @@
 # Gebäudenavigator – zweistufig:
 #  1. LibreDWG aus dem Quelltext bauen (für Alpine nicht als Paket verfügbar),
 #     nur das Programm dwg2dxf wird übernommen.
-#  2. Laufzeit wie beim Vertragsnavigator: Alpine 3.20 (Python 3.12) + FastAPI.
-ARG BUILD_FROM=alpine:3.20
+#  2. Laufzeit: Alpine 3.20 (Python 3.12) + FastAPI.
+# Basis bewusst fest (kein BUILD_FROM): der Supervisor übergibt sonst sein eigenes
+# ghcr.io/home-assistant/base:latest, und HA liefe auf einem anderen Image als die CI.
 
 # ---------------------------------------------------------------------------
 FROM alpine:3.20 AS libredwg
@@ -22,7 +23,7 @@ RUN ./configure --disable-bindings --disable-python --disable-docs --disable-sha
  && ./programs/dwg2dxf --version
 
 # ---------------------------------------------------------------------------
-FROM ${BUILD_FROM}
+FROM alpine:3.20
 RUN apk add --no-cache python3 py3-pip py3-numpy
 COPY --from=libredwg /src/programs/dwg2dxf /usr/local/bin/dwg2dxf
 

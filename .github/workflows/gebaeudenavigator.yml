@@ -35,7 +35,7 @@ jobs:
         # Bei Fehler die letzten Log-Zeilen als Annotation ausgeben (ohne Anmeldung lesbar)
         run: |
           set -o pipefail
-          if ! docker build --progress=plain --build-arg BUILD_FROM=alpine:3.20 -t gebaeudenavigator:ci . 2>&1 | tee build.log; then
+          if ! docker build --progress=plain -t gebaeudenavigator:ci . 2>&1 | tee build.log; then
             msg=$(grep -v '^#[0-9]* sha256:' build.log | tail -n 80 | sed -e 's/%/%25/g' -e 's/\r//g' | awk 'BEGIN{ORS="%0A"}{print}')
             echo "::error title=Docker-Build fehlgeschlagen::${msg}"
             exit 1
@@ -44,3 +44,17 @@ jobs:
         run: |
           docker run --rm --entrypoint dwg2dxf gebaeudenavigator:ci --version
           docker run --rm --entrypoint python3 -w /app gebaeudenavigator:ci -c "import app.main; print('App importierbar')"
+      - name: Start wie auf HA (run.sh, leeres /data, mit Init)
+        run: |
+          mkdir -p ci-daten
+          docker run -d --init --name gn -v "$PWD/ci-daten:/data" gebaeudenavigator:ci
+          for i in $(seq 1 30); do
+            docker logs gn 2>&1 | grep -q "Application startup complete" && break
+            sleep 1
+          done
+          docker logs gn
+          docker logs gn 2>&1 | grep -q "Application startup complete"
+          # sauberes Stoppen: muss deutlich vor dem 10-s-Kill durch sein
+          start=$(date +%s); docker stop -t 10 gn; dauer=$(( $(date +%s) - start ))
+          echo "Stoppen dauerte ${dauer} s"
+          test "$dauer" -lt 8

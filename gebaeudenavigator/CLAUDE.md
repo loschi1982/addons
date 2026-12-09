@@ -15,12 +15,15 @@ Kein BIM: Geschosse übereinander, Wände aus Wand-Layern/Schraffuren hochgezoge
 - **CAD**: LibreDWG 0.15 `dwg2dxf` (im Dockerfile aus Quelltext, statisch) → `ezdxf` 1.4.5 + numpy
 - **Frontend**: Vanilla-JS-Module, three.js r170 + jsQR **vendored** (`app/static/vendor/`, kein CDN)
 - **QR**: `segno` serverseitig (SVG mit Ruhezone)
-- **Container**: Alpine 3.20, nur `amd64` (HAOS-VM)
+- **Container**: Alpine 3.20, nur `amd64` (HAOS-VM). Basis steht **fest** im Dockerfile
+  (kein `build.yaml`/`BUILD_FROM`): sonst baut der Supervisor auf `ghcr.io/home-assistant/base:latest`
+  (s6-Init) statt auf dem in der CI geprüften Image. Ohne s6 → `init` nicht abschalten
+  (Docker-Init vor uvicorn). Build auf HA ≈ 8 min (LibreDWG).
 
 ## Projektstruktur
 ```
 gebaeudenavigator/
-├── config.yaml build.yaml Dockerfile run.sh  (Optionen bearbeiter, qr_basis_url)
+├── config.yaml Dockerfile run.sh  (Optionen bearbeiter, qr_basis_url; Basis fest alpine:3.20)
 ├── app/
 │   ├── main.py        # App, Middleware (Absender-IP, Benutzer, Schreibschutz, CSP-Nonce), index.html
 │   ├── config.py      # Settings aus GN_*-Umgebung (bei jedem Aufruf frisch gelesen)
