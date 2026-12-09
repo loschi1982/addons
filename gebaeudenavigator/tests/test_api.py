@@ -16,8 +16,12 @@ from conftest import warte_auf_plan
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 100
 
 
-def _geschoss(client, kurz="EG", sort=0, hoehe=0.0) -> dict:
-    gid = client.get("/api/gebaeude").json()[0]["id"]
+def _lh(client) -> int:
+    return next(g["id"] for g in client.get("/api/gebaeude").json() if g["kurz"] == "LH")
+
+
+def _geschoss(client, kurz="EG", sort=0, hoehe=0.0, gebaeude_id=None) -> dict:
+    gid = gebaeude_id or _lh(client)
     r = client.post("/api/geschosse", json={"gebaeude_id": gid, "name": kurz, "kurz": kurz,
                                             "sortierung": sort, "hoehe_m": hoehe, "geschosshoehe_m": 4})
     assert r.status_code == 201, r.text
@@ -391,3 +395,73 @@ def test_anlage_loeschen_rueckt_nach_oben_und_suche(client):
     assert client.delete(f"/api/anlagen/{heizung['id']}").status_code == 200
     assert client.get(f"/api/bauteile/{lose['id']}").json()["anlage_id"] is None
     assert _anlagen(client)[0]["eltern_id"] is None
+
+
+# --- Mehrere Gebäude -------------------------------------------------------------
+
+def test_mehrere_gebaeude_getrennt(client):
+    lh = _lh(client)
+    assert client.post("/api/gebaeude", json={"name": "Doppelt", "kurz": "lh"}).status_code == 409
+    ep = client.post("/api/gebaeude", json={"name": "Elbphilharmonie", "kurz": "ep"}).json()
+    assert ep["kurz"] == "EP" and ep["anzahl_bauteile"] == 0 and ep["kurz_fest"] is False
+    assert [g["name"] for g in client.get("/api/gebaeude").json()] == ["Elbphilharmonie", "Laeiszhalle"]
+
+    g_lh, g_ep = _geschoss(client), _geschoss(client, gebaeude_id=ep["id"])
+    a = _bauteil(client, g_lh["id"], name="Schieber Kälte")
+    b = _bauteil(client, g_ep["id"], name="Schieber Kälte Nord")
+    assert (a["kennung"], b["kennung"]) == ("LH-0001", "EP-0001")   # Zähler je Gebäude
+
+    s_lh = client.get("/api/szene", params={"gebaeude_id": lh}).json()
+    s_ep = client.get("/api/szene", params={"gebaeude_id": ep["id"]}).json()
+    assert [x["kennung"] for x in s_lh["bauteile"]] == ["LH-0001"]
+    assert [x["kennung"] for x in s_ep["bauteile"]] == ["EP-0001"]
+    assert [g["kurz"] for g in s_ep["alle_gebaeude"]] == ["EP", "LH"]
+    assert client.get("/api/szene").json()["gebaeude"]["id"] == lh          # ohne Angabe: das erste
+
+    # QR/Deep-Link: Kennung ist eindeutig, die Antwort sagt, in welchem Gebäude sie liegt
+    assert client.get("/api/bauteile/kennung/ep-0001").json()["gebaeude_id"] == ep["id"]
+
+    # Suche: Treffer im eigenen Gebäude, aus den anderen nur die Anzahl
+    erg = client.get("/api/suche", params={"q": "kälte", "gebaeude_id": lh}).json()
+    assert [x["kennung"] for x in erg["bauteile"]] == ["LH-0001"]
+    assert erg["andere_gebaeude"] == [{"id": ep["id"], "name": "Elbphilharmonie", "kurz": "EP", "anzahl": 1}]
+    assert client.get("/api/suche", params={"q": "nord", "gebaeude_id": lh}).json()["bauteile"] == []
+
+    # keine Bezüge quer über Gebäude
+    r = client.post("/api/verknuepfungen", json={"von_id": a["id"], "zu_id": b["id"]})
+    assert r.status_code == 422
+    anlage_ep = client.post("/api/anlagen", json={"gebaeude_id": ep["id"], "name": "Kälte EP"}).json()
+    r = client.patch(f"/api/bauteile/{a['id']}", json={"version": a["version"], "anlage_id": anlage_ep["id"]})
+    assert r.status_code == 422
+    r = client.patch(f"/api/bauteile/{a['id']}", json={"version": a["version"], "geschoss_id": g_ep["id"]})
+    assert r.status_code == 422
+
+
+def test_gebaeude_kuerzel_und_loeschen(client):
+    lh = _lh(client)
+    neu = client.post("/api/gebaeude", json={"name": "Probe", "kurz": "PR"}).json()
+    # Kürzel änderbar, solange keine Kennung vergeben ist
+    r = client.patch(f"/api/gebaeude/{neu['id']}", json={"name": "Probebühne", "kurz": "pb"})
+    assert r.status_code == 200 and r.json()["kurz"] == "PB" and r.json()["name"] == "Probebühne"
+    assert client.patch(f"/api/gebaeude/{neu['id']}", json={"kurz": "LH"}).status_code == 409
+    g = _geschoss(client, gebaeude_id=neu["id"])
+    bt = _bauteil(client, g["id"])
+    assert bt["kennung"] == "PB-0001"
+    r = client.patch(f"/api/gebaeude/{neu['id']}", json={"kurz": "XY"})
+    assert r.status_code == 409 and "bleibt fest" in r.json()["detail"]
+    assert client.patch(f"/api/gebaeude/{neu['id']}", json={"name": "Probenzentrum"}).status_code == 200
+
+    # Löschen nur leer – auch ein entferntes Bauteil hält die Kennung
+    r = client.delete(f"/api/gebaeude/{neu['id']}")
+    assert r.status_code == 409 and "Geschoss" in r.json()["detail"]
+    client.delete(f"/api/bauteile/{bt['id']}")
+    leer = client.post("/api/gebaeude", json={"name": "Leer", "kurz": "LE"}).json()
+    assert client.delete(f"/api/gebaeude/{leer['id']}").status_code == 200
+    assert client.delete(f"/api/gebaeude/{neu['id']}").status_code == 409
+    ids = [x["id"] for x in client.get("/api/gebaeude").json()]
+    assert lh in ids and leer["id"] not in ids
+
+
+def test_letztes_gebaeude_bleibt(client):
+    r = client.delete(f"/api/gebaeude/{_lh(client)}")
+    assert r.status_code == 409 and "letzte" in r.json()["detail"]

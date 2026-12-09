@@ -119,6 +119,17 @@ gebaeudenavigator/
     Rückgängig/Neuer Abzweig/Fertig. `#hinweis` rückt per `--verdeckt-rechts` (aus dem
     ResizeObserver des Panels) neben das Desktop-Panel. Im Plan: `overlay._linien` zeichnet
     Anlagen-Verbindungen als Pfeile (`fluss`) in `--anlage`-Farbe, nur sichtbare Geschosse.
+15. **Mehrere Gebäude** (0.5.0, keine Migration – alle Tabellen hingen schon an
+    `gebaeude_id`): Gebäude anlegen/umbenennen/löschen in Verwaltung → Gebäude. `kurz` ist
+    Präfix der Kennungen und **fest**, sobald `zaehler > 0`, ein Bauteil (auch entfernt) oder
+    Vorrat existiert (`kurz_fest`, 409). Löschen nur leer (keine Geschosse/Bauteile/Anlagen/
+    Vorrat), das letzte nie. Kennungen bleiben **global eindeutig** → QR-Scan/Deep-Link/Suche
+    nach genauer Kennung wechseln über `bauteil.gebaeude_id` bzw. `vorrat.gebaeude_id` ins
+    richtige Gebäude (`app.wechsleGebaeude`: Auswahl/Aktion/Panel zurücksetzen, Szene neu,
+    einpassen). Bauteiltypen gelten für alle Gebäude. Verknüpfungen, Anlagen und Geschosse
+    quer über Gebäude → 422. Suche liefert `andere_gebaeude` (nur Anzahl je Gebäude).
+    Browser merkt `gn.gebaeude` und das Geschoss je Gebäude (`gn.geschoss_<id>`).
+    Kopf: `#btn-gebaeude` (Handy: nur Kürzel). Vorlage Laeiszhalle nur bei `kurz == 'LH'`.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -138,13 +149,14 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 ## Status
 - [x] P0 Machbarkeit: DWG AC1027/AC1032 → DXF < 1 s, EG-Plan 101 × 54 m, 41 Layer, 97 Räume
 - [x] Backend: Geschosse, Pläne/Umwandlung/Layer-Rollen, Bauteile, Verknüpfungen, Ketten,
-      Anhänge, Suche, Vorrat, Etiketten, Diagnose (49 Tests)
+      Anhänge, Suche, Vorrat, Etiketten, Diagnose (52 Tests)
 - [x] 0.3.0 Anlagenstruktur (Anlage → Teilanlage → …), Anlagen-Übersicht/-Karte, Baum-Editor
 - [x] 0.4.0 Fließschema je Anlage (automatisch), Strang verbinden im Plan, Pfeile im Plan
+- [x] 0.4.1 Basisimage fest Alpine 3.20; 0.5.0 mehrere Gebäude
 - [x] Frontend: 2D/3D/aufgeklappt, Pins, Räume, Suche + Hinfliegen, Karte/Sheet, Formular,
       Setzen/Verschieben/Messen, Kette, Verknüpfen, Fotos, Scanner, Verwaltung, Diagnose
 - [x] Lokal mit echter EG-DWG im Browser geprüft (PC + Handy-Viewport, Deep-Links)
-- [ ] Erster Build auf HA (Build-Dauer LibreDWG!), Ingress-Header, `panel_admin: false`
+- [x] Erster Build auf HA (2026-12-09, 0.4.0, ≈ 8 min), Add-on läuft, Panel in der Seitenleiste
 - [ ] Auf HA prüfen: `?b=` übersteht HA-Login-Umweg? Kamera in HA-App (Android/iOS)?
       Upload-Größe durch Ingress? → Diagnose-Reiter
 - [x] Kompletter LH-Plansatz (OneDrive `Laeiszhalle/`, 7 DWG UG3…DG): alle Geschosse

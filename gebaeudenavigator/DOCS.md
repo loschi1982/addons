@@ -12,9 +12,23 @@ miteinander verknüpft werden.
 
 Das Add-on erscheint in der Seitenleiste für **alle** Benutzer (nicht nur Admins).
 
+## Mehrere Gebäude
+- **Gebäudename oben links** (am Handy das Kürzel, z. B. „LH ▾“) antippen → Liste aller
+  Gebäude, eines antippen wechselt. Das zuletzt geöffnete Gebäude merkt sich der Browser.
+- Jedes Gebäude hat eigene Geschosse, Pläne, Anlagen, Bauteile und Etiketten-Vorrat.
+  Die **Bauteiltypen** gelten für alle Gebäude.
+- **⚙ Verwaltung → Gebäude**: neues Gebäude mit Name und **Kürzel** anlegen (danach geht es
+  direkt zu „Geschosse & Pläne“). Das Kürzel steht vor jeder Kennung (EP-0001) und damit
+  auf den Etiketten – es lässt sich nur ändern, solange noch keine Kennung vergeben ist.
+  Löschen geht nur bei leeren Gebäuden.
+- **QR-Etikett oder Kennung** eines anderen Gebäudes (Scan, Link oder Suche nach
+  „EP-0001“) wechselt automatisch dorthin.
+- Die **Suche** zeigt zusätzlich, wie viele Bauteile in anderen Gebäuden passen –
+  antippen wechselt und sucht dort.
+
 ## Erste Schritte (am PC)
-1. **⚙ Verwaltung → Geschosse & Pläne**: Geschosse anlegen – **„Vorlage Laeiszhalle
-   anlegen“** legt UG3 … DG auf einmal an, oder einzeln.
+1. **⚙ Verwaltung → Geschosse & Pläne**: Geschosse anlegen – in der Laeiszhalle legt **„Vorlage Laeiszhalle
+   anlegen“** UG3 … DG auf einmal an, sonst einzeln.
    **Höhe OKFF** und **Geschosshöhe** aus Schnitt/Plankopf eintragen (die Vorlage
    enthält nur Schätzwerte).
 2. Je Geschoss den **Architektur-Grundriss** hochladen (DWG bis 150 MB oder DXF).

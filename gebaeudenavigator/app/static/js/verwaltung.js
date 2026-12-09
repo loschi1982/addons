@@ -1,4 +1,4 @@
-// verwaltung.js – Vollbild-Verwaltung: Geschosse & Pläne (inkl. Layer-Dialog),
+// verwaltung.js – Vollbild-Verwaltung: Gebäude, Geschosse & Pläne (inkl. Layer-Dialog),
 // Bauteiltypen, Anlagen, Etiketten, Diagnose.
 
 import * as api from './api.js';
@@ -25,14 +25,15 @@ export function oeffneVerwaltung(a, start) {
   geaendert = false;
   const darf = !!app.z.info?.darf_bearbeiten;
   const reiterListe = darf
-    ? [['plaene', 'Geschosse & Pläne'], ['typen', 'Bauteiltypen'], ['anlagen', 'Anlagen'], ['etiketten', 'Etiketten'], ['diagnose', 'Diagnose']]
+    ? [['gebaeude', 'Gebäude'], ['plaene', 'Geschosse & Pläne'], ['typen', 'Bauteiltypen'], ['anlagen', 'Anlagen'], ['etiketten', 'Etiketten'], ['diagnose', 'Diagnose']]
     : [['etiketten', 'Etiketten'], ['diagnose', 'Diagnose']];
   const vb = $('#vollbild');
   const leiste = el('div', { class: 'reiter', role: 'tablist' });
   const inhalt = el('div', { class: 'vb-inhalt' });
   setze(vb,
     el('div', { class: 'vb-kopf' },
-      el('h2', { text: 'Verwaltung' }),
+      // Geschosse, Anlagen und Etiketten gelten fürs geöffnete Gebäude → im Kopf zeigen
+      el('h2', { text: `Verwaltung · ${app.z.gebaeude?.name || ''}` }),
       el('span', { class: 'hinweistext', text: `${app.z.info?.benutzer?.anzeige || ''} · v${api.version}` }),
       el('button', { class: 'icon klein', type: 'button', 'aria-label': 'Schließen', onclick: schliessen }, '✕')),
     leiste, inhalt);
@@ -44,7 +45,7 @@ export function oeffneVerwaltung(a, start) {
     for (const b of leiste.children) b.classList.toggle('aktiv', b.dataset.r === schluessel);
     clearTimeout(abfrage);
     setze(inhalt, el('p', { class: 'hinweistext', text: 'Lade …' }));
-    const f = { plaene: zeigePlaene, typen: zeigeTypen, anlagen: zeigeAnlagen, etiketten: zeigeEtiketten, diagnose: zeigeDiagnose }[schluessel];
+    const f = { gebaeude: zeigeGebaeude, plaene: zeigePlaene, typen: zeigeTypen, anlagen: zeigeAnlagen, etiketten: zeigeEtiketten, diagnose: zeigeDiagnose }[schluessel];
     f(inhalt).catch((e) => { fehler(e); setze(inhalt, el('p', { class: 'warnung', text: e.message })); });
   };
   setze(leiste, reiterListe.map(([k, t]) => el('button', { type: 'button', role: 'tab', dataset: { r: k }, onclick: () => zeigeReiter(k) }, t)));
@@ -73,6 +74,73 @@ function knopf(text, onclick, klasse = '') {
 async function mitSperre(knopfEl, f) {
   knopfEl.disabled = true;
   try { return await f(); } finally { knopfEl.disabled = false; }
+}
+
+// --- Gebäude ------------------------------------------------------------------
+
+async function zeigeGebaeude(ziel) {
+  const liste = await api.get('/api/gebaeude');
+  if (reiter !== 'gebaeude') return;
+  const aktiv = app.z.gebaeude?.id;
+  // nach dem Wechsel die Verwaltung fürs neue Gebäude neu aufbauen (Kopf, Reiter)
+  const wechsle = async (id, naechster) => {
+    await app.wechsleGebaeude(id);
+    oeffneVerwaltung(app, naechster);
+  };
+  const zeilen = liste.map((g) => {
+    const name = el('input', { type: 'text', value: g.name, maxlength: 80 });
+    const kurz = el('input', {
+      type: 'text', value: g.kurz, maxlength: 6, size: 6, autocapitalize: 'characters', disabled: g.kurz_fest,
+      title: g.kurz_fest ? 'Steht schon in Kennungen bzw. auf Etiketten – bleibt fest.' : 'Präfix der Kennungen, z. B. LH → LH-0042',
+    });
+    const speichern = knopf('Speichern', async () => mitSperre(speichern, async () => {
+      try {
+        const daten = { name: name.value.trim() };
+        if (!g.kurz_fest) daten.kurz = kurz.value.trim();
+        await api.patch(`/api/gebaeude/${g.id}`, daten);
+        if (g.id === aktiv) geaendert = true;
+        toast(`${daten.name} gespeichert.`);
+        zeigeGebaeude(ziel);
+      } catch (e) { fehler(e); }
+    }));
+    const leer = !g.anzahl_geschosse && !g.anzahl_bauteile && !g.anzahl_anlagen;
+    const loeschen = leer && liste.length > 1 ? knopf('Löschen', async () => {
+      if (!confirm(`Gebäude „${g.name}“ löschen?`)) return;
+      try {
+        await api.del(`/api/gebaeude/${g.id}`);
+        if (g.id === aktiv) await wechsle(liste.find((x) => x.id !== g.id).id, 'gebaeude');
+        else zeigeGebaeude(ziel);
+      } catch (e) { fehler(e); }
+    }, 'gefahr') : null;
+    const oeffnen = g.id === aktiv ? el('span', { class: 'hinweistext', text: 'geöffnet' })
+      : knopf('Öffnen', async (ev) => mitSperre(ev.currentTarget, () => wechsle(g.id, 'gebaeude').catch(fehler)));
+    const n = (zahl1, eins, viele) => `${zahl1} ${zahl1 === 1 ? eins : viele}`;
+    const zahlen = [n(g.anzahl_geschosse, 'Geschoss', 'Geschosse'), n(g.anzahl_bauteile, 'Bauteil', 'Bauteile'),
+      n(g.anzahl_anlagen, 'Anlage', 'Anlagen')].join(' · ');
+    return el('tr', { class: g.id === aktiv ? 'aktiv' : '' },
+      el('td', {}, name), el('td', {}, kurz), el('td', { class: 'hinweistext', text: zahlen }),
+      el('td', {}, el('div', { class: 'knoepfe' }, speichern, oeffnen, loeschen)));
+  });
+
+  const neu = {
+    name: el('input', { type: 'text', placeholder: 'Neues Gebäude', maxlength: 80 }),
+    kurz: el('input', { type: 'text', placeholder: 'Kürzel', maxlength: 6, size: 6, autocapitalize: 'characters' }),
+  };
+  const anlegen = knopf('Anlegen', async () => mitSperre(anlegen, async () => {
+    if (!neu.name.value.trim() || !neu.kurz.value.trim()) { toast('Name und Kürzel angeben.', 'fehler'); return; }
+    try {
+      const g = await api.post('/api/gebaeude', { name: neu.name.value.trim(), kurz: neu.kurz.value.trim() });
+      toast(`${g.name} angelegt – jetzt Geschosse anlegen und Pläne hochladen.`, 'info', 6000);
+      await wechsle(g.id, 'plaene');
+    } catch (e) { fehler(e); }
+  }), 'primaer');
+
+  setze(ziel, abschnitt('Gebäude',
+    el('p', { class: 'hinweistext', text: 'Jedes Gebäude hat eigene Geschosse, Pläne, Anlagen und Bauteile. Das Kürzel steht vor jeder Kennung (LH-0042) und damit auf den QR-Etiketten – es lässt sich nur ändern, solange im Gebäude noch keine Kennung vergeben ist. Bauteiltypen gelten für alle Gebäude.' }),
+    el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle' },
+      el('thead', {}, el('tr', {}, ['Name', 'Kürzel', 'Inhalt', ''].map((t) => el('th', { text: t })))),
+      el('tbody', {}, zeilen,
+        el('tr', {}, el('td', {}, neu.name), el('td', {}, neu.kurz), el('td', {}), el('td', {}, anlegen)))))));
 }
 
 // --- Geschosse & Pläne ---------------------------------------------------------
@@ -131,7 +199,10 @@ async function zeigePlaene(ziel) {
     } catch (e) { fehler(e); }
   }), 'primaer');
 
-  const vorlage = geschosse.length ? null : el('div', { class: 'warnung' },
+  // Vorlage nur für die Laeiszhalle (deren Plansatz); andere Gebäude legen ihre Geschosse selbst an
+  const vorlage = geschosse.length ? null : z.gebaeude.kurz !== 'LH'
+    ? el('div', { class: 'warnung', text: `${z.gebaeude.name}: noch keine Geschosse – unten in der Tabelle anlegen (von unten nach oben).` })
+    : el('div', { class: 'warnung' },
     'Noch keine Geschosse. ',
     knopf('Vorlage Laeiszhalle anlegen (UG 3 … DG)', async (ev) => mitSperre(ev.currentTarget, async () => {
       try {

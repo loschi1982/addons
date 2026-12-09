@@ -27,32 +27,89 @@ def _update(conn, tabelle: str, id_: int, felder: dict) -> None:
 
 # --- Gebäude ---------------------------------------------------------------
 
+# Kennungen und Etiketten tragen das Kürzel (LH-0042) – sobald eine vergeben ist,
+# bleibt das Kürzel fest. Gelöscht werden nur leere Gebäude, das letzte nie.
+_GEBAEUDE_SQL = """
+    SELECT g.*,
+      (SELECT COUNT(*) FROM geschosse x WHERE x.gebaeude_id = g.id) AS anzahl_geschosse,
+      (SELECT COUNT(*) FROM bauteile x WHERE x.gebaeude_id = g.id AND x.status <> 'entfernt') AS anzahl_bauteile,
+      (SELECT COUNT(*) FROM anlagen x WHERE x.gebaeude_id = g.id) AS anzahl_anlagen,
+      (g.zaehler > 0
+        OR EXISTS (SELECT 1 FROM bauteile x WHERE x.gebaeude_id = g.id)
+        OR EXISTS (SELECT 1 FROM vorrat x WHERE x.gebaeude_id = g.id)) AS kurz_fest
+    FROM gebaeude g"""
+
+
+def _gebaeude(conn, gid: int) -> dict:
+    row = conn.execute(_GEBAEUDE_SQL + " WHERE g.id=?", (gid,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Gebäude nicht gefunden.")
+    d = dict(row)
+    d["kurz_fest"] = bool(d["kurz_fest"])
+    return d
+
+
+def _kurz_frei(conn, kurz: str, ausser: int | None = None) -> None:
+    if conn.execute("SELECT 1 FROM gebaeude WHERE kurz=? AND id IS NOT ?", (kurz, ausser)).fetchone():
+        raise HTTPException(409, f"Kürzel {kurz} ist schon vergeben.")
+
+
 @router.get("/gebaeude")
 def gebaeude_liste():
     with db.verbindung() as conn:
-        return [dict(r) for r in conn.execute("SELECT * FROM gebaeude ORDER BY id")]
+        return [_gebaeude(conn, r["id"]) for r in conn.execute("SELECT id FROM gebaeude ORDER BY name, id")]
 
 
 @router.post("/gebaeude", status_code=201)
 def gebaeude_neu(daten: models.GebaeudeNeu, _: Benutzer = Depends(bearbeiter)):
+    kurz = daten.kurz.upper()
     with db.verbindung() as conn:
-        if conn.execute("SELECT 1 FROM gebaeude WHERE kurz=?", (daten.kurz.upper(),)).fetchone():
-            raise HTTPException(409, "Kürzel ist schon vergeben.")
+        _kurz_frei(conn, kurz)
         cur = conn.execute(
             "INSERT INTO gebaeude (name, kurz, erstellt_am) VALUES (?, ?, ?)",
-            (daten.name, daten.kurz.upper(), db.jetzt()),
+            (daten.name.strip(), kurz, db.jetzt()),
         )
-        return dict(conn.execute("SELECT * FROM gebaeude WHERE id=?", (cur.lastrowid,)).fetchone())
+        return _gebaeude(conn, cur.lastrowid)
 
 
 @router.patch("/gebaeude/{gid}")
 def gebaeude_aendern(gid: int, daten: models.GebaeudeAenderung, _: Benutzer = Depends(bearbeiter)):
     with db.verbindung() as conn:
-        _update(conn, "gebaeude", gid, _aenderungen(daten.model_dump()))
-        row = conn.execute("SELECT * FROM gebaeude WHERE id=?", (gid,)).fetchone()
-        if row is None:
-            raise HTTPException(404, "Gebäude nicht gefunden.")
-        return dict(row)
+        alt = _gebaeude(conn, gid)
+        felder = {}
+        if daten.name is not None:
+            felder["name"] = daten.name.strip()
+        if daten.kurz is not None and daten.kurz.upper() != alt["kurz"]:
+            kurz = daten.kurz.upper()
+            if alt["kurz_fest"]:
+                raise HTTPException(
+                    409, f"Kürzel {alt['kurz']} steht schon in Kennungen bzw. auf Etiketten und bleibt fest.")
+            _kurz_frei(conn, kurz, ausser=gid)
+            felder["kurz"] = kurz
+        _update(conn, "gebaeude", gid, felder)
+        return _gebaeude(conn, gid)
+
+
+@router.delete("/gebaeude/{gid}")
+def gebaeude_loeschen(gid: int, _: Benutzer = Depends(bearbeiter)):
+    with db.verbindung() as conn:
+        g = _gebaeude(conn, gid)
+        if conn.execute("SELECT COUNT(*) FROM gebaeude").fetchone()[0] <= 1:
+            raise HTTPException(409, "Das letzte Gebäude kann nicht gelöscht werden.")
+        rest = [
+            f"{n} {wort}" for n, wort in (
+                (g["anzahl_geschosse"], "Geschoss(e)"),
+                (conn.execute("SELECT COUNT(*) FROM bauteile WHERE gebaeude_id=?", (gid,)).fetchone()[0],
+                 "Bauteil(e) (auch entfernte)"),
+                (g["anzahl_anlagen"], "Anlage(n)"),
+                (conn.execute("SELECT COUNT(*) FROM vorrat WHERE gebaeude_id=?", (gid,)).fetchone()[0],
+                 "Etikett(en) im Vorrat"),
+            ) if n
+        ]
+        if rest:
+            raise HTTPException(409, f"Gebäude ist nicht leer: {', '.join(rest)}.")
+        conn.execute("DELETE FROM gebaeude WHERE id=?", (gid,))
+    return {"ok": True}
 
 
 # --- Geschosse -------------------------------------------------------------

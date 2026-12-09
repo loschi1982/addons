@@ -31,6 +31,7 @@ class GebaeudeNeu(BaseModel):
 
 class GebaeudeAenderung(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=80)
+    kurz: Optional[str] = Field(default=None, min_length=1, max_length=6, pattern=r"^[A-Za-z0-9]+$")
 
 
 class GeschossNeu(BaseModel):

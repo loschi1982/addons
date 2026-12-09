@@ -55,8 +55,17 @@ const app = {
   viewer,
 
   async ladeSzene({ einpassen = false } = {}) {
-    const s = await api.get(`/api/szene${api.qs({ gebaeude_id: z.gebaeude?.id })}`);
+    let s;
+    try {
+      s = await api.get(`/api/szene${api.qs({ gebaeude_id: z.gebaeude?.id })}`);
+    } catch (e) {
+      // gemerktes Gebäude gibt es nicht mehr → das erste
+      if (e.status !== 404 || !z.gebaeude) throw e;
+      z.gebaeude = null;
+      s = await api.get('/api/szene');
+    }
     z.gebaeude = s.gebaeude;
+    speicher('gebaeude', String(s.gebaeude.id));
     z.alleGebaeude = s.alle_gebaeude;
     z.geschosse = s.geschosse;
     z.typen = new Map(s.typen.map((t) => [t.id, t]));
@@ -66,9 +75,11 @@ const app = {
     z.tueren = s.tueren || [];
     z.verknuepfungen = s.verknuepfungen || [];
     $('#geb-name').textContent = z.gebaeude.name;
+    $('#geb-kurz').textContent = z.gebaeude.kurz;
+    $('#btn-gebaeude').title = `${z.gebaeude.name} – Gebäude wechseln`;
     document.title = `Gebäudenavigator – ${z.gebaeude.name}`;
     if (!z.geschossNachId(z.aktivGeschoss)) {
-      const gemerkt = Number(speicher('geschoss'));
+      const gemerkt = Number(speicher(`geschoss_${z.gebaeude.id}`) ?? speicher('geschoss'));
       z.aktivGeschoss = z.geschossNachId(gemerkt) ? gemerkt
         : (z.geschosse.find((g) => g.hoehe_m === 0) || z.geschosse[0])?.id ?? null;
     }
@@ -81,9 +92,43 @@ const app = {
     if (einpassen) viewer.einpassen();
   },
 
+  // Anderes Gebäude: alles vom alten vergessen, Szene neu laden und einpassen
+  async wechsleGebaeude(id) {
+    if (id === z.gebaeude?.id) return;
+    app.auswahlAufheben();
+    panel.verstecke();
+    z.gebaeude = { id };
+    z.aktivGeschoss = null;
+    $('#suche').value = '';
+    await app.ladeSzene({ einpassen: true });
+    toast(`Gebäude: ${z.gebaeude.name}`);
+  },
+
+  oeffneVerwaltung(reiter) { oeffneVerwaltung(app, reiter); },
+
+  async suche(q) {
+    if (!q) return;
+    try {
+      const erg = await api.get(`/api/suche${api.qs({ q, gebaeude_id: z.gebaeude.id })}`);
+      const gross = q.toUpperCase();
+      if (erg.bauteile.length && erg.bauteile[0].kennung === gross) app.zeigeBauteil(erg.bauteile[0].id);
+      else if (erg.tueren?.length && erg.tueren[0].nummer === gross && !erg.bauteile.length) app.zeigeTuer(erg.tueren[0].id);
+      // genaue Kennung eines anderen Gebäudes (EP-0042 in der Laeiszhalle gesucht) → hin
+      else if (!erg.bauteile.length && erg.andere_gebaeude?.length && /^[A-Z0-9]+-\d+$/.test(gross)) app.zeigeKennung(gross);
+      else panel.zeigeTreffer(erg, q);
+    } catch (e) { fehler(e); }
+  },
+
+  // Suchtreffer aus einem anderen Gebäude: wechseln und dort dieselbe Suche zeigen
+  async sucheIn(gebaeudeId, q) {
+    try { await app.wechsleGebaeude(gebaeudeId); } catch (e) { fehler(e); return; }
+    $('#suche').value = q;
+    await app.suche(q);
+  },
+
   waehleGeschoss(id, { einpassen = false } = {}) {
     z.aktivGeschoss = id;
-    speicher('geschoss', String(id));
+    speicher(`geschoss_${z.gebaeude.id}`, String(id));
     viewer.setzeAktiv(id);
     zeichneGeschossWahl();
     zeichneEbenen();
@@ -96,6 +141,10 @@ const app = {
     let b = z.bauteile.get(id);
     if (!b) {
       try { b = await api.get(`/api/bauteile/${id}`); } catch (e) { fehler(e); return; }
+      if (b.gebaeude_id !== z.gebaeude.id) {
+        try { await app.wechsleGebaeude(b.gebaeude_id); } catch (e) { fehler(e); return; }
+        b = z.bauteile.get(id) || b;
+      }
     }
     if (b.geschoss_id !== z.aktivGeschoss) app.waehleGeschoss(b.geschoss_id);
     z.auswahl = id;
@@ -108,9 +157,14 @@ const app = {
   async zeigeKennung(k) {
     try {
       const b = await api.get(`/api/bauteile/kennung/${encodeURIComponent(k)}`);
+      // Etikett eines anderen Gebäudes: dorthin wechseln
+      if (b.gebaeude_id !== z.gebaeude.id) await app.wechsleGebaeude(b.gebaeude_id);
       app.zeigeBauteil(b.id);
     } catch (e) {
       if (e.status === 404 && e.daten?.vorrat) {
+        if (e.daten.gebaeude_id && e.daten.gebaeude_id !== z.gebaeude.id) {
+          try { await app.wechsleGebaeude(e.daten.gebaeude_id); } catch (e2) { fehler(e2); return; }
+        }
         if (z.info.darf_bearbeiten) {
           app.starteSetzen({ kennung: k });
         } else {
@@ -661,22 +715,13 @@ function verdrahte() {
 
   const suche = $('#suche');
   let timer = null;
-  const suchen = async () => {
-    const q = suche.value.trim();
-    if (!q) return;
-    try {
-      const erg = await api.get(`/api/suche${api.qs({ q, gebaeude_id: z.gebaeude.id })}`);
-      const gross = q.toUpperCase();
-      if (erg.bauteile.length && erg.bauteile[0].kennung === gross) app.zeigeBauteil(erg.bauteile[0].id);
-      else if (erg.tueren?.length && erg.tueren[0].nummer === gross && !erg.bauteile.length) app.zeigeTuer(erg.tueren[0].id);
-      else panel.zeigeTreffer(erg, q);
-    } catch (e) { fehler(e); }
-  };
+  const suchen = () => app.suche(suche.value.trim());
   suche.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(suchen, 300); });
   suche.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(timer); suchen(); suche.blur(); } });
 
   $('#btn-scan').addEventListener('click', () => oeffneScanner((k) => app.zeigeKennung(k)));
   $('#btn-verwaltung').addEventListener('click', () => oeffneVerwaltung(app));
+  $('#btn-gebaeude').addEventListener('click', () => panel.zeigeGebaeude());
   $('#btn-messen').addEventListener('click', () => {
     if (z.aktion?.art === 'messen') { app.beendeAktion(); return; }
     setzeAktion({ art: 'messen', punkte: [] }, 'Zwei Punkte antippen – Abstand in Metern.');
@@ -739,6 +784,8 @@ async function start() {
   const modus = speicher('modus') || (istHandy() ? '2d' : '3d');
   setzeEbenen({});
   setzeModus(modus);
+  const gemerkt = Number(speicher('gebaeude'));
+  if (gemerkt) z.gebaeude = { id: gemerkt };
   try {
     await app.ladeSzene({ einpassen: true });
   } catch (e) {

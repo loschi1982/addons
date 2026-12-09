@@ -11,6 +11,7 @@ beschrieben und verknüpft werden.
 - Anlagenstruktur: Anlage → Teilanlage → … (z. B. 1 Heizungsanlage, 1.1 Heizungsstrang 1), im Plan hervorheben
 - Verknüpfungen „versorgt“ → *Was sperrt das ab?* / *Was hängt dran?*, Fließschema je Anlage, Pfeile im Plan
 - QR-Etiketten inkl. Vorrat, Scanner, Suche mit Hinfliegen
+- Mehrere Gebäude (je eigenes Kürzel, Wechsel oben links; QR-Scan wechselt automatisch)
 - Anmeldung über Home Assistant, Bearbeiter-Liste
 
 Anleitung: siehe [DOCS.md](DOCS.md).

@@ -63,8 +63,16 @@ export class Panel {
 
   zeigeTreffer(erg, q) {
     const teile = [el('h2', { text: `Suche „${q}“` })];
+    const andere = erg.andere_gebaeude || [];
     if (!erg.bauteile.length && !erg.raeume.length && !erg.tueren?.length && !erg.anlagen?.length) {
-      teile.push(el('p', { class: 'hinweistext', text: 'Nichts gefunden.' }));
+      teile.push(el('p', { class: 'hinweistext', text: andere.length ? `In ${this.z.gebaeude.name} nichts gefunden.` : 'Nichts gefunden.' }));
+    }
+    if (andere.length) {
+      teile.push(el('h3', { text: 'In anderen Gebäuden' }));
+      teile.push(el('ul', { class: 'liste' }, andere.map((g) => el('li', { onclick: () => this.app.sucheIn(g.id, q) },
+        el('span', { class: 'geb-zeichen', text: g.kurz }),
+        el('div', { class: 'haupt' }, el('div', { text: g.name }),
+          el('div', { class: 'neben', text: `${g.anzahl} Bauteil${g.anzahl === 1 ? '' : 'e'} – dorthin wechseln` }))))));
     }
     const gefAnlagen = (erg.anlagen || []).filter((a) => this.z.anlagen.has(a.id));
     if (gefAnlagen.length) {
@@ -401,6 +409,31 @@ export class Panel {
           ? 'Noch keine Anlagen. Lege z. B. „Heizungsanlage“ an und darunter die Teilanlagen „Heizungsstrang 1“, „Heizungsstrang 2“ …'
           : 'Noch keine Anlagen angelegt.' }),
       ohne ? el('p', { class: 'hinweistext', text: `${ohne} Bauteil${ohne === 1 ? '' : 'e'} ohne Anlage.` }) : null,
+    );
+  }
+
+  // --- Gebäude -------------------------------------------------------------
+
+  async zeigeGebaeude() {
+    let liste;
+    try { liste = await api.get('/api/gebaeude'); } catch (e) { fehler(e); return; }
+    const aktiv = this.z.gebaeude?.id;
+    this.zeige(
+      el('h2', { text: 'Gebäude' }),
+      el('ul', { class: 'liste' }, liste.map((g) => el('li', {
+        class: g.id === aktiv ? 'aktiv' : '', 'aria-current': g.id === aktiv ? 'true' : null,
+        onclick: () => { if (g.id === aktiv) this.verstecke(); else this.app.wechsleGebaeude(g.id).catch(fehler); },
+      },
+      el('span', { class: 'geb-zeichen', text: g.kurz }),
+      el('div', { class: 'haupt' },
+        el('div', { text: g.name }),
+        el('div', { class: 'neben', text: [
+          `${g.anzahl_geschosse} Geschoss${g.anzahl_geschosse === 1 ? '' : 'e'}`,
+          `${g.anzahl_bauteile} Bauteil${g.anzahl_bauteile === 1 ? '' : 'e'}`,
+          g.id === aktiv ? 'geöffnet' : null,
+        ].filter(Boolean).join(' · ') }))))),
+      this.darf ? el('div', { class: 'knoepfe' },
+        el('button', { class: 'knopf', type: 'button', onclick: () => this.app.oeffneVerwaltung('gebaeude') }, 'Gebäude verwalten …')) : null,
     );
   }
 
