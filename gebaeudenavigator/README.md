@@ -1,0 +1,15 @@
+# Gebäudenavigator
+
+Home-Assistant-Add-on: 2,5D-Gebäudemodell aus DWG-Grundrissen, in dem Bauteile der
+Haustechnik (Schieber, Unterverteilungen, Pumpen, Zähler …) punktgenau hinterlegt,
+beschrieben und verknüpft werden.
+
+## Funktionen
+- DWG/DXF-Upload je Geschoss, automatische Umwandlung (LibreDWG + ezdxf), Layer-Rollen
+- Ansicht 2D / 3D / aufgeklappt, Raumnummern aus den Raumstempeln
+- Bauteile mit Typ, Zugang, Feldern, Fotos, Historie
+- Verknüpfungen „versorgt“ → *Was sperrt das ab?* / *Was hängt dran?*
+- QR-Etiketten inkl. Vorrat, Scanner, Suche mit Hinfliegen
+- Anmeldung über Home Assistant, Bearbeiter-Liste
+
+Anleitung: siehe [DOCS.md](DOCS.md).

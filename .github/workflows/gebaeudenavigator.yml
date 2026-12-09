@@ -1,0 +1,39 @@
+# Gebäudenavigator: Tests + Docker-Build (prüft vor allem den LibreDWG-Build
+# unter Alpine/musl, den es lokal unter Windows nicht gibt).
+name: Gebäudenavigator
+
+on:
+  push:
+    paths:
+      - "gebaeudenavigator/**"
+      - ".github/workflows/gebaeudenavigator.yml"
+  pull_request:
+    paths:
+      - "gebaeudenavigator/**"
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: gebaeudenavigator
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image bauen (amd64, wie auf der HAOS-VM)
+        run: docker build --build-arg BUILD_FROM=alpine:3.20 -t gebaeudenavigator:ci .
+      - name: dwg2dxf und App im Container prüfen
+        run: |
+          docker run --rm --entrypoint dwg2dxf gebaeudenavigator:ci --version
+          docker run --rm --entrypoint python3 -w /app gebaeudenavigator:ci -c "import app.main; print('App importierbar')"

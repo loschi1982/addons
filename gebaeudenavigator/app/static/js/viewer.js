@@ -1,0 +1,421 @@
+// viewer.js – 2,5D-Szene mit three.js.
+//
+// Koordinaten: Gebäude (x, y) in m  ->  three (x, Höhe, -y).
+// Je Geschoss eine Gruppe auf seiner (Anzeige-)Höhe mit
+//   - Linien (Rolle "linie"), Details (Rolle "detail", nur aktives Geschoss)
+//   - Wänden: senkrechte Flächen aus den Wand-Segmenten + dunkle Kappen aus
+//     den Wand-Schraffuren (von oben = klassischer Grundriss)
+//   - heller Bodenplatte (nur aktives Geschoss)
+// Gerendert wird nur bei Änderungen (Akku am Handy).
+
+import * as THREE from 'three';
+import { OrbitControls } from '../vendor/three/OrbitControls.js';
+
+const FARBE = {
+  hintergrund: 0xeef0f3, linie: 0x2f3742, detail: 0x9aa3ae, flaeche: 0xcdd6e0,
+  wand: 0xdcd6cc, kappe: 0x3a3f47, boden: 0xffffff,
+};
+const SPREIZUNG_M = 9;        // zusätzlicher Abstand je Geschoss im aufgeklappten Modus
+const PX_JE_M = 10;           // Orthokamera: Pixel je Meter bei Zoom 1
+
+export class Viewer {
+  constructor(canvas, beiRender) {
+    this.canvas = canvas;
+    this.beiRender = beiRender;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(FARBE.hintergrund);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 2.0));
+    const sonne = new THREE.DirectionalLight(0xffffff, 1.6);
+    sonne.position.set(-60, 120, 80);
+    this.scene.add(sonne);
+
+    this.perspektive = new THREE.PerspectiveCamera(45, 1, 0.1, 20000);
+    this.ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -10000, 10000);
+    this.ortho.up.set(0, 0, -1);           // Norden (+y im Plan) zeigt nach oben
+    this.strahl = new THREE.Raycaster();
+
+    this.geschosse = [];                   // sortiert (unten -> oben)
+    this.ebenen = new Map();               // geschoss_id -> { gruppe, teile, materialien }
+    this.modus = '3d';
+    this.stapel = 'alle';
+    this.aktiv = null;
+    this.bbox = null;                      // [minx, miny, maxx, maxy] in Gebäudekoordinaten
+    this._angefordert = false;
+    this._flug = null;
+    this._verdeckt = [0, 0];              // vom Panel verdeckt: [rechts, unten] in px
+    this._verdecktAnim = null;
+
+    this.setzeModus('3d', false);
+    new ResizeObserver(() => this.groesse()).observe(canvas.parentElement);
+    this.groesse();
+  }
+
+  // --- Grundlagen -------------------------------------------------------
+
+  groesse() {
+    const r = this.canvas.parentElement.getBoundingClientRect();
+    const b = Math.max(1, r.width), h = Math.max(1, r.height);
+    this.breite = b; this.hoehePx = h;
+    this.renderer.setSize(b, h, false);
+    this.perspektive.aspect = b / h;
+    this.perspektive.updateProjectionMatrix();
+    this.ortho.left = -b / 2 / PX_JE_M; this.ortho.right = b / 2 / PX_JE_M;
+    this.ortho.top = h / 2 / PX_JE_M; this.ortho.bottom = -h / 2 / PX_JE_M;
+    this.ortho.updateProjectionMatrix();
+    this._wendeVerdecktAn();
+  }
+
+  // Panel überdeckt rechts bzw. unten einen Teil der Bühne: die Bildmitte (Ziel
+  // von Einpassen/Hinfliegen) rückt per View-Offset in den freien Bereich.
+  setzeVerdeckt(rechts, unten) {
+    const ziel = [Math.max(0, Math.round(rechts)), Math.max(0, Math.round(unten))];
+    if (ziel[0] === this._verdeckt[0] && ziel[1] === this._verdeckt[1]) return;
+    const start = [...this._verdeckt], t0 = performance.now();
+    cancelAnimationFrame(this._verdecktAnim);
+    const schritt = (jetzt) => {
+      const f = Math.min(1, (jetzt - t0) / 220);
+      const e = 1 - (1 - f) ** 3;
+      this._verdeckt = [start[0] + (ziel[0] - start[0]) * e, start[1] + (ziel[1] - start[1]) * e];
+      this._wendeVerdecktAn();
+      if (f < 1) this._verdecktAnim = requestAnimationFrame(schritt);
+    };
+    this._verdecktAnim = requestAnimationFrame(schritt);
+  }
+
+  _wendeVerdecktAn() {
+    const [r, u] = this._verdeckt;
+    for (const k of [this.perspektive, this.ortho]) {
+      if (r || u) k.setViewOffset(this.breite, this.hoehePx, r / 2, u / 2, this.breite, this.hoehePx);
+      else k.clearViewOffset();
+    }
+    this.anfordern();
+  }
+
+  anfordern() {
+    if (this._angefordert) return;
+    this._angefordert = true;
+    requestAnimationFrame(() => {
+      this._angefordert = false;
+      this.renderer.render(this.scene, this.kamera);
+      if (this.beiRender) this.beiRender();
+    });
+  }
+
+  setzeModus(modus, einpassen = true) {
+    this.modus = modus;
+    this.kamera = modus === '2d' ? this.ortho : this.perspektive;
+    if (this.steuerung) this.steuerung.dispose();
+    const s = new OrbitControls(this.kamera, this.canvas);
+    s.zoomToCursor = true;
+    s.screenSpacePanning = true;
+    if (modus === '2d') {
+      s.enableRotate = false;
+      s.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+      s.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
+      s.minZoom = 0.02; s.maxZoom = 400;
+    } else {
+      s.maxPolarAngle = Math.PI * 0.495;
+      s.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+      s.minDistance = 1.5; s.maxDistance = 5000;
+    }
+    s.addEventListener('change', () => this.anfordern());
+    this.steuerung = s;
+    this.aktualisiereDarstellung();
+    if (einpassen) this.einpassen();
+  }
+
+  setzeStapel(stapel) {
+    this.stapel = stapel;
+    this.aktualisiereDarstellung();
+  }
+
+  setzeAktiv(geschossId) {
+    this.aktiv = geschossId;
+    this.aktualisiereDarstellung();
+  }
+
+  // Anzeigehöhe eines Geschosses (im aufgeklappten Modus gespreizt)
+  hoehe(geschossId) {
+    const i = this.geschosse.findIndex((g) => g.id === geschossId);
+    if (i < 0) return 0;
+    const g = this.geschosse[i];
+    return g.hoehe_m + (this.modus === '3d' && this.stapel === 'aufgeklappt' ? i * SPREIZUNG_M : 0);
+  }
+
+  // --- Geschosse ----------------------------------------------------------
+
+  setzeGeschosse(liste) {
+    this.geschosse = [...liste].sort((a, b) => a.sortierung - b.sortierung || a.hoehe_m - b.hoehe_m);
+    const ids = new Set(this.geschosse.map((g) => g.id));
+    for (const [id, e] of this.ebenen) {
+      if (!ids.has(id)) { this._entsorge(e); this.ebenen.delete(id); }
+    }
+    for (const g of this.geschosse) {
+      if (!this.ebenen.has(g.id)) {
+        const gruppe = new THREE.Group();
+        this.scene.add(gruppe);
+        this.ebenen.set(g.id, { gruppe, teile: {}, materialien: [], hash: null });
+      }
+    }
+    this.aktualisiereDarstellung();
+  }
+
+  hatPlan(geschossId, hash) {
+    const e = this.ebenen.get(geschossId);
+    return !!(e && e.hash === hash);
+  }
+
+  hatIrgendeinPlan() {
+    return [...this.ebenen.values()].some((e) => e.hash);
+  }
+
+  entfernePlan(geschossId) {
+    const e = this.ebenen.get(geschossId);
+    if (!e || !e.hash) return;
+    this._entsorge(e, false);
+    e.bbox = null;
+    this.aktualisiereDarstellung();
+  }
+
+  setzePlan(geschossId, daten, hash) {
+    const e = this.ebenen.get(geschossId);
+    const g = this.geschosse.find((x) => x.id === geschossId);
+    if (!e || !g) return;
+    this._entsorge(e, false);
+    e.hash = hash;
+    e.bbox = daten.header.bbox;
+
+    const sammle = { wand: [[], []], linie: [[], []], detail: [[], []] };
+    for (const gr of daten.header.gruppen) {
+      const ziel = sammle[gr.rolle];
+      if (!ziel) continue;
+      if (gr.sn) ziel[0].push(daten.seg.subarray(gr.s0 * 4, (gr.s0 + gr.sn) * 4));
+      if (gr.tn) ziel[1].push(daten.tri.subarray(gr.t0 * 6, (gr.t0 + gr.tn) * 6));
+    }
+    const mat = (m) => { e.materialien.push(m); return m; };
+    const t = {};
+    t.linien = linienObjekt(verbinde(sammle.linie[0]), 0.02, mat(new THREE.LineBasicMaterial({ color: FARBE.linie })));
+    t.details = linienObjekt(verbinde(sammle.detail[0]), 0.015, mat(new THREE.LineBasicMaterial({ color: FARBE.detail })));
+    t.flaechen = flaechenObjekt(verbinde([...sammle.linie[1], ...sammle.detail[1]]), 0.01,
+      mat(new THREE.MeshBasicMaterial({ color: FARBE.flaeche, side: THREE.DoubleSide })));
+    const wandSeg = verbinde(sammle.wand[0]);
+    t.waende = wandObjekt(wandSeg, mat(new THREE.MeshLambertMaterial({ color: FARBE.wand, side: THREE.DoubleSide })));
+    t.kappen = flaechenObjekt(verbinde(sammle.wand[1]), 0, mat(new THREE.MeshBasicMaterial({ color: FARBE.kappe, side: THREE.DoubleSide })));
+    t.wandlinien = linienObjekt(wandSeg, 0, mat(new THREE.LineBasicMaterial({ color: FARBE.kappe })));
+    t.boden = bodenObjekt(e.bbox, mat(new THREE.MeshBasicMaterial({ color: FARBE.boden, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthWrite: false })));
+    for (const o of Object.values(t)) if (o) e.gruppe.add(o);
+    e.teile = t;
+    this._wandHoehe(e, g);
+    this.aktualisiereDarstellung();
+  }
+
+  _wandHoehe(e, g) {
+    const h = Math.max(1, (g.geschosshoehe_m || 3.5) - 0.3);
+    const t = e.teile;
+    if (t.waende) t.waende.scale.y = h;
+    if (t.kappen) t.kappen.position.y = h;
+    if (t.wandlinien) t.wandlinien.position.y = h + 0.005;
+  }
+
+  _entsorge(e, ganz = true) {
+    for (const o of Object.values(e.teile || {})) {
+      if (!o) continue;
+      e.gruppe.remove(o);
+      o.geometry.dispose();
+    }
+    for (const m of e.materialien) m.dispose();
+    e.teile = {}; e.materialien = []; e.hash = null;
+    if (ganz) this.scene.remove(e.gruppe);
+  }
+
+  aktualisiereDarstellung() {
+    const dreiD = this.modus === '3d';
+    for (const g of this.geschosse) {
+      const e = this.ebenen.get(g.id);
+      if (!e) continue;
+      if (e.teile.waende) this._wandHoehe(e, g);
+      const istAktiv = g.id === this.aktiv;
+      const sichtbar = istAktiv || (dreiD && this.stapel !== 'einzeln');
+      e.gruppe.visible = sichtbar;
+      e.gruppe.position.y = this.hoehe(g.id);
+      const t = e.teile;
+      const zeige = (o, an) => { if (o) o.visible = an; };
+      zeige(t.waende, dreiD);
+      zeige(t.kappen, true);
+      zeige(t.wandlinien, true);
+      zeige(t.linien, true);
+      zeige(t.flaechen, istAktiv);
+      zeige(t.details, istAktiv);
+      zeige(t.boden, istAktiv);
+      const deckkraft = istAktiv ? 1 : 0.22;
+      for (const m of e.materialien) {
+        if (m === t.boden?.material) continue;
+        m.transparent = deckkraft < 1;
+        m.opacity = deckkraft;
+        m.depthWrite = deckkraft === 1;
+        m.needsUpdate = true;
+      }
+    }
+    this.anfordern();
+  }
+
+  // --- Kamera -------------------------------------------------------------
+
+  gesamtBox() {
+    let box = null;
+    for (const e of this.ebenen.values()) {
+      if (!e.bbox) continue;
+      const b = e.bbox;
+      box = box ? [Math.min(box[0], b[0]), Math.min(box[1], b[1]), Math.max(box[2], b[2]), Math.max(box[3], b[3])] : [...b];
+    }
+    return box || [-40, -25, 40, 25];
+  }
+
+  einpassen() {
+    const e = this.ebenen.get(this.aktiv);
+    const b = (this.modus === '2d' && e?.bbox) ? e.bbox : this.gesamtBox();
+    const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    const w = Math.max(10, b[2] - b[0]), d = Math.max(10, b[3] - b[1]);
+    const y = this.hoehe(this.aktiv);
+    if (this.modus === '2d') {
+      this.ortho.position.set(cx, y + 500, -cy);
+      this.ortho.zoom = Math.min(this.breite / (PX_JE_M * w * 1.08), this.hoehePx / (PX_JE_M * d * 1.08));
+      this.ortho.updateProjectionMatrix();
+      this.steuerung.target.set(cx, y, -cy);
+    } else {
+      const groesse = Math.max(w, d);
+      this.steuerung.target.set(cx, y, -cy);
+      this.perspektive.position.set(cx - groesse * 0.35, y + groesse * 0.75, -cy + groesse * 0.85);
+    }
+    this.steuerung.update();
+    this.anfordern();
+  }
+
+  // Kamera sanft zu einem Punkt (Gebäudekoordinaten + Welthöhe) bewegen
+  fliegeZu(x, y, weltHoehe, { naheM = 18 } = {}) {
+    const s = this.steuerung, k = this.kamera;
+    const zielTarget = new THREE.Vector3(x, weltHoehe, -y);
+    const startTarget = s.target.clone();
+    const startPos = k.position.clone();
+    let zielPos, startZoom = k.zoom, zielZoom = k.zoom;
+    if (this.modus === '2d') {
+      zielPos = new THREE.Vector3(x, weltHoehe + 500, -y);
+      const noetig = Math.min(this.breite, this.hoehePx) / (PX_JE_M * naheM);
+      zielZoom = Math.max(k.zoom, noetig);
+    } else {
+      const richtung = startPos.clone().sub(startTarget);
+      const abstand = Math.min(richtung.length(), naheM * 1.6);
+      richtung.setLength(Math.max(abstand, 6));
+      zielPos = zielTarget.clone().add(richtung);
+    }
+    const dauer = 650, t0 = performance.now();
+    cancelAnimationFrame(this._flug);
+    const schritt = (jetzt) => {
+      const f = Math.min(1, (jetzt - t0) / dauer);
+      const e = f < 0.5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2;
+      s.target.lerpVectors(startTarget, zielTarget, e);
+      k.position.lerpVectors(startPos, zielPos, e);
+      if (this.modus === '2d') { k.zoom = startZoom + (zielZoom - startZoom) * e; k.updateProjectionMatrix(); }
+      s.update();
+      this.anfordern();
+      if (f < 1) this._flug = requestAnimationFrame(schritt);
+    };
+    this._flug = requestAnimationFrame(schritt);
+  }
+
+  // --- Umrechnung Bildschirm <-> Gebäude ----------------------------------
+
+  bodenPunkt(clientX, clientY, geschossId) {
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.strahl.setFromCamera(ndc, this.kamera);
+    const ebene = new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.hoehe(geschossId));
+    const p = new THREE.Vector3();
+    if (!this.strahl.ray.intersectPlane(ebene, p)) return null;
+    return { x: p.x, y: -p.z };
+  }
+
+  projiziere(x, y, weltHoehe) {
+    const v = new THREE.Vector3(x, weltHoehe, -y).project(this.kamera);
+    if (v.z < -1 || v.z > 1) return null;
+    return { x: (v.x + 1) / 2 * this.breite, y: (1 - v.y) / 2 * this.hoehePx };
+  }
+
+  pixelJeMeter() {
+    if (this.modus === '2d') return PX_JE_M * this.ortho.zoom;
+    const abstand = this.perspektive.position.distanceTo(this.steuerung.target);
+    return this.hoehePx / (2 * abstand * Math.tan((this.perspektive.fov * Math.PI) / 360));
+  }
+}
+
+// --- Geometrie-Bausteine ----------------------------------------------------
+
+function verbinde(teile) {
+  const n = teile.reduce((s, t) => s + t.length, 0);
+  if (!n) return null;
+  if (teile.length === 1) return teile[0];
+  const out = new Float32Array(n);
+  let o = 0;
+  for (const t of teile) { out.set(t, o); o += t.length; }
+  return out;
+}
+
+function linienObjekt(seg, y, material) {
+  if (!seg) return null;
+  const n = seg.length / 4;
+  const pos = new Float32Array(n * 6);
+  for (let i = 0; i < n; i++) {
+    const s = i * 4, p = i * 6;
+    pos[p] = seg[s]; pos[p + 1] = y; pos[p + 2] = -seg[s + 1];
+    pos[p + 3] = seg[s + 2]; pos[p + 4] = y; pos[p + 5] = -seg[s + 3];
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  return new THREE.LineSegments(geo, material);
+}
+
+function flaechenObjekt(tri, y, material) {
+  if (!tri) return null;
+  const n = tri.length / 6;
+  const pos = new Float32Array(n * 9);
+  for (let i = 0; i < n; i++) {
+    const s = i * 6, p = i * 9;
+    for (let k = 0; k < 3; k++) {
+      pos[p + k * 3] = tri[s + k * 2];
+      pos[p + k * 3 + 1] = y;
+      pos[p + k * 3 + 2] = -tri[s + k * 2 + 1];
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  return new THREE.Mesh(geo, material);
+}
+
+// Senkrechte Wandflächen der Höhe 1 (skaliert per mesh.scale.y)
+function wandObjekt(seg, material) {
+  if (!seg) return null;
+  const n = seg.length / 4;
+  const pos = new Float32Array(n * 18);
+  for (let i = 0; i < n; i++) {
+    const s = i * 4, p = i * 18;
+    const x1 = seg[s], z1 = -seg[s + 1], x2 = seg[s + 2], z2 = -seg[s + 3];
+    pos.set([x1, 0, z1, x2, 0, z2, x2, 1, z2, x1, 0, z1, x2, 1, z2, x1, 1, z1], p);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.computeVertexNormals();
+  return new THREE.Mesh(geo, material);
+}
+
+function bodenObjekt(bbox, material) {
+  if (!bbox) return null;
+  const w = bbox[2] - bbox[0] + 6, d = bbox[3] - bbox[1] + 6;
+  const geo = new THREE.PlaneGeometry(w, d);
+  geo.rotateX(-Math.PI / 2);
+  const m = new THREE.Mesh(geo, material);
+  m.position.set((bbox[0] + bbox[2]) / 2, -0.01, -(bbox[1] + bbox[3]) / 2);
+  m.renderOrder = -1;
+  return m;
+}

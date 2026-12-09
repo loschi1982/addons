@@ -1,0 +1,257 @@
+"""Integrationstests der API (TestClient, gefälschte Ingress-Header)."""
+
+from __future__ import annotations
+
+import gzip
+import re
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import __version__
+from app.cad.geometrie_format import lese_ansicht
+from conftest import warte_auf_plan
+
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 100
+
+
+def _geschoss(client, kurz="EG", sort=0, hoehe=0.0) -> dict:
+    gid = client.get("/api/gebaeude").json()[0]["id"]
+    r = client.post("/api/geschosse", json={"gebaeude_id": gid, "name": kurz, "kurz": kurz,
+                                            "sortierung": sort, "hoehe_m": hoehe, "geschosshoehe_m": 4})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _typ_id(client, schluessel="schieber") -> int:
+    return next(t["id"] for t in client.get("/api/typen").json() if t["schluessel"] == schluessel)
+
+
+def _bauteil(client, geschoss_id, name="Schieber TW", **extra) -> dict:
+    daten = {"name": name, "typ_id": _typ_id(client), "geschoss_id": geschoss_id, "x": 1.5, "y": -2.0,
+             "z": 0.8, "zugang": "hinter Revisionsklappe", **extra}
+    r = client.post("/api/bauteile", json=daten)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+# --- Grundgerüst ------------------------------------------------------------
+
+def test_version_passt_zu_config_yaml():
+    text = (Path(__file__).parent.parent / "config.yaml").read_text(encoding="utf-8")
+    assert re.search(r'^version:\s*"?([^"\n]+)"?', text, re.M).group(1) == __version__
+
+
+def test_index_mit_ingress_pfad_und_csp(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert '<base href="/api/hassio_ingress/abc/">' in r.text
+    nonce = re.search(r"'nonce-([^']+)'", r.headers["content-security-policy"]).group(1)
+    assert f'nonce="{nonce}"' in r.text
+    assert f"static/{__version__}/js/main.js" in r.text
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert client.get(f"/static/{__version__}/js/main.js").status_code == 200
+
+
+def test_fremde_absender_werden_abgewiesen(client, monkeypatch):
+    # TestClient meldet sich als Host "testclient" – nur das Ingress-Gateway ist vertraut
+    monkeypatch.setenv("GN_VERTRAUTE_IPS", "172.30.32.2")
+    assert client.get("/api/info").status_code == 403
+    assert client.get("/").status_code == 403
+    monkeypatch.setenv("GN_VERTRAUTE_IPS", "172.30.32.2,testclient")
+    assert client.get("/api/info").status_code == 200
+
+
+def test_info_benutzer_aus_headern(client):
+    info = client.get("/api/info").json()
+    assert info["benutzer"]["name"] == "rico"
+    assert info["darf_bearbeiten"] is True
+    assert info["dwg_verfuegbar"] is False
+
+
+def test_bearbeiter_option_beschraenkt_schreiben(client, monkeypatch):
+    g = _geschoss(client)
+    monkeypatch.setenv("GN_BEARBEITER", "kunze, Toepfer")
+    assert client.get("/api/info").json()["darf_bearbeiten"] is False
+    r = client.post("/api/bauteile", json={"name": "x", "typ_id": 1, "geschoss_id": g["id"], "x": 0, "y": 0, "zugang": "z"})
+    assert r.status_code == 403
+    assert client.get("/api/szene").status_code == 200   # lesen geht
+    ok = client.get("/api/info", headers={"X-Remote-User-Name": "Kunze"}).json()
+    assert ok["darf_bearbeiten"] is True
+
+
+# --- Bauteile ---------------------------------------------------------------
+
+def test_bauteil_anlegen_kennung_und_historie(client):
+    g = _geschoss(client)
+    a = _bauteil(client, g["id"])
+    b = _bauteil(client, g["id"], name="UV Technik", typ_id=_typ_id(client, "uv"))
+    assert a["kennung"] == "LH-0001" and b["kennung"] == "LH-0002"
+    assert a["historie"][0]["aktion"] == "angelegt"
+    assert a["erstellt_von"] == "Rico"
+    szene = client.get("/api/szene").json()
+    assert [x["kennung"] for x in szene["bauteile"]] == ["LH-0001", "LH-0002"]
+
+
+def test_zugang_ist_pflicht(client):
+    g = _geschoss(client)
+    r = client.post("/api/bauteile", json={"name": "x", "typ_id": _typ_id(client), "geschoss_id": g["id"],
+                                           "x": 0, "y": 0, "zugang": ""})
+    assert r.status_code == 422
+
+
+def test_aenderung_mit_veralteter_version_gibt_409(client):
+    g = _geschoss(client)
+    a = _bauteil(client, g["id"])
+    r1 = client.patch(f"/api/bauteile/{a['id']}", json={"version": 1, "x": 5.0})
+    assert r1.status_code == 200 and r1.json()["version"] == 2
+    assert r1.json()["historie"][0]["aktion"] == "verschoben"
+    r2 = client.patch(f"/api/bauteile/{a['id']}", json={"version": 1, "name": "alt"})
+    assert r2.status_code == 409
+    assert r2.json()["aktuell"]["x"] == 5.0
+
+
+def test_entfernen_ist_weich_und_kennung_bleibt_belegt(client):
+    g = _geschoss(client)
+    a = _bauteil(client, g["id"])
+    assert client.delete(f"/api/bauteile/{a['id']}").status_code == 200
+    assert client.get("/api/szene").json()["bauteile"] == []
+    assert client.get(f"/api/bauteile/{a['id']}").json()["status"] == "entfernt"
+    assert _bauteil(client, g["id"])["kennung"] == "LH-0002"
+
+
+def test_eigene_kennung_und_dublette(client):
+    g = _geschoss(client)
+    a = _bauteil(client, g["id"], kennung="sch-tw-12")
+    assert a["kennung"] == "SCH-TW-12"
+    r = client.post("/api/bauteile", json={"kennung": "SCH-TW-12", "name": "x", "typ_id": _typ_id(client),
+                                           "geschoss_id": g["id"], "x": 0, "y": 0, "zugang": "z"})
+    assert r.status_code == 409
+    assert client.get("/api/bauteile/kennung/sch-tw-12").json()["id"] == a["id"]
+
+
+def test_kette_auf_und_ab_mit_zyklus(client):
+    g = _geschoss(client)
+    hv = _bauteil(client, g["id"], name="HV")
+    schieber = _bauteil(client, g["id"], name="Schieber")
+    wc = _bauteil(client, g["id"], name="WC")
+    for von, zu in ((hv, schieber), (schieber, wc), (wc, hv)):   # Zyklus!
+        assert client.post("/api/verknuepfungen", json={"von_id": von["id"], "zu_id": zu["id"]}).status_code == 201
+    auf = client.get(f"/api/bauteile/{wc['id']}/kette?richtung=auf").json()
+    tiefe = {k["name"]: k["tiefe"] for k in auf["knoten"]}
+    assert tiefe == {"WC": 0, "Schieber": 1, "HV": 2}
+    assert len(auf["kanten"]) == 3
+    ab = client.get(f"/api/bauteile/{hv['id']}/kette?richtung=ab").json()
+    assert [k["name"] for k in ab["knoten"]] == ["HV", "Schieber", "WC"]
+    # doppelte Verknüpfung, Selbstverknüpfung
+    assert client.post("/api/verknuepfungen", json={"von_id": hv["id"], "zu_id": schieber["id"]}).status_code == 409
+    assert client.post("/api/verknuepfungen", json={"von_id": hv["id"], "zu_id": hv["id"]}).status_code == 422
+    detail = client.get(f"/api/bauteile/{schieber['id']}").json()
+    assert {(v["richtung"], v["name"]) for v in detail["verknuepfungen"]} == {("ein", "HV"), ("aus", "WC")}
+
+
+def test_suche_kennung_zuerst_und_umlaute(client):
+    g = _geschoss(client)
+    _bauteil(client, g["id"], name="Absperrung Küche", raum="EG-313")
+    _bauteil(client, g["id"], name="Strang LH-0001 Nachbar")
+    r = client.get("/api/suche", params={"q": "lh-0001"}).json()
+    assert r["bauteile"][0]["kennung"] == "LH-0001"
+    assert client.get("/api/suche", params={"q": "kuche"}).json()["bauteile"][0]["name"] == "Absperrung Küche"
+
+
+# --- Anhänge ----------------------------------------------------------------
+
+def test_anhang_nur_bilder_und_pdf(client):
+    g = _geschoss(client)
+    a = _bauteil(client, g["id"])
+    ok = client.post(f"/api/bauteile/{a['id']}/anhaenge", files={"datei": ("f.jpg", JPEG, "image/jpeg")},
+                     data={"titel": "Foto"})
+    assert ok.status_code == 201
+    datei = client.get(f"/api/anhaenge/{ok.json()['id']}/datei")
+    assert datei.status_code == 200 and datei.headers["content-type"] == "image/jpeg"
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+    r = client.post(f"/api/bauteile/{a['id']}/anhaenge", files={"datei": ("x.jpg", svg, "image/jpeg")})
+    assert r.status_code == 415
+
+
+# --- Pläne ------------------------------------------------------------------
+
+def test_plan_upload_dxf_bis_ansicht(client, test_dxf):
+    g = _geschoss(client)
+    with test_dxf.open("rb") as fh:
+        r = client.post("/api/plaene", data={"geschoss_id": str(g["id"])}, files={"datei": ("EG.dxf", fh)})
+    assert r.status_code == 202, r.text
+    plan = warte_auf_plan(client, r.json()["id"])
+    assert plan["status"] == "fertig", plan.get("fehlertext")
+    assert plan["aktiv"] == 1
+    rollen = {l["name"]: l["rolle"] for l in plan["meta"]["layer"]}
+    assert rollen["A_Wände_Schraffur"] == "wand"
+    assert any("Vorababgabe" in w for w in plan["meta"]["warnungen"])
+
+    szene = client.get("/api/szene").json()
+    assert szene["gebaeude"]["origin_x"] is not None
+    eg = szene["geschosse"][0]
+    assert eg["plan"]["ansicht_hash"] == plan["ansicht_hash"]
+    assert szene["raeume"][0]["nummer"] == "EG-101"
+
+    roh = client.get(f"/api/plaene/{plan['id']}/ansicht/{plan['ansicht_hash']}").content
+    header, seg, tri = lese_ansicht(gzip.decompress(roh))
+    assert len(tri) > 0
+
+    # Layer umstellen -> neue Ansicht, neuer Hash
+    r = client.patch(f"/api/plaene/{plan['id']}", json={"layer_config": {"A_Wände_Schraffur": "aus"}})
+    assert r.status_code == 200
+    assert r.json()["ansicht_hash"] != plan["ansicht_hash"]
+    assert client.get(f"/api/plaene/{plan['id']}/ansicht/{plan['ansicht_hash']}").status_code == 404
+
+
+def test_plan_upload_falsches_format_und_dwg_ohne_konverter(client):
+    g = _geschoss(client)
+    r = client.post("/api/plaene", data={"geschoss_id": str(g["id"])}, files={"datei": ("x.dwg", b"kein dwg")})
+    assert r.status_code == 415
+    r = client.post("/api/plaene", data={"geschoss_id": str(g["id"])}, files={"datei": ("x.dwg", b"AC1027" + b"\0" * 50)})
+    plan = warte_auf_plan(client, r.json()["id"])
+    assert plan["status"] == "fehler"
+    assert "DXF" in plan["fehlertext"]
+
+
+def test_haengender_job_wird_beim_start_zurueckgesetzt(daten):
+    from app import db, jobs
+    from app.main import app
+
+    with TestClient(app) as c:
+        pass
+    with db.verbindung() as conn:
+        geb = conn.execute("SELECT id FROM gebaeude").fetchone()["id"]
+        gid = conn.execute("INSERT INTO geschosse (gebaeude_id, name, kurz) VALUES (?, 'EG', 'EG')", (geb,)).lastrowid
+        conn.execute("INSERT INTO plaene (geschoss_id, dateiname, sha256, status, hochgeladen_am) "
+                     "VALUES (?, 'x.dwg', '0', 'laeuft', 'jetzt')", (gid,))
+    with TestClient(app, headers={"X-Remote-User-Id": "u"}) as c:
+        plan = c.get("/api/plaene").json()[0]
+    assert plan["status"] == "fehler" and "Neustart" in plan["fehlertext"]
+
+
+# --- Etiketten --------------------------------------------------------------
+
+def test_vorrat_und_etiketten(client):
+    g = _geschoss(client)
+    gid = g["gebaeude_id"]
+    vorrat = client.post("/api/vorrat", json={"gebaeude_id": gid, "anzahl": 3}).json()["kennungen"]
+    assert vorrat == ["LH-0001", "LH-0002", "LH-0003"]
+    r = client.get("/api/bauteile/kennung/LH-0002")
+    assert r.status_code == 404 and r.json()["vorrat"] is True
+    a = _bauteil(client, g["id"])
+    assert a["kennung"] == "LH-0004"              # Vorrat wird übersprungen
+    b = _bauteil(client, g["id"], kennung="LH-0002")   # Etikett vor Ort zugeordnet
+    assert b["kennung"] == "LH-0002"
+    assert client.get("/api/vorrat", params={"gebaeude_id": gid}).json() == ["LH-0001", "LH-0003"]
+
+    basis = "https://homeassistant.elphi.musik/abc_gebaeudenavigator"
+    seite = client.get("/api/etiketten", params={"kennungen": "LH-0002,LH-0003", "groesse_cm": 4, "basis": basis})
+    assert seite.status_code == 200
+    assert seite.text.count("<svg") == 2
+    assert "Schieber TW" in seite.text and "Etikett-Vorrat" in seite.text
+    info = client.get("/api/etiketten/info", params={"basis": basis}).json()
+    assert [g["cm"] for g in info["groessen"]] == [2, 3, 4, 5, 6]
+    assert client.get("/api/etiketten", params={"kennungen": "LH-0002", "basis": "javascript:alert(1)"}).status_code == 400

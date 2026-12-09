@@ -1,0 +1,370 @@
+"""DXF einlesen und je Layer in Rohgeometrie zerlegen.
+
+Ergebnis je Layer:
+- ``segmente``: Linienstücke (x1, y1, x2, y2) in Planeinheiten (float64)
+- ``dreiecke``: Füllflächen aus Schraffuren (x1, y1, x2, y2, x3, y3) – für Wände
+  ergeben die Schraffuren genau den Wandquerschnitt (inkl. Öffnungen)
+
+Dazu Raumstempel (Blöcke mit Raumnummer-Attribut), Texte, Warnungen und ein
+Vorschlag für die Einheit.
+
+Fallen, die hier bewusst behandelt werden (siehe P0-Analyse):
+- Objekte auf Layer „0“ in Blöcken erben den Layer der Blockreferenz.
+- ``$INSUNITS`` ist nicht verlässlich (Elbphilharmonie: „mm“, gezeichnet in m)
+  -> Plausibilisierung über die Ausdehnung.
+- Externe Referenzen (XREF) sind in der DWG leer -> Warnung.
+- Bei Schraffuren zählt nur die Umrandung, nie das Muster.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import Iterable, Iterator
+
+import numpy as np
+from ezdxf import recover
+from ezdxf import bbox as ezbbox
+from ezdxf import path as ezpath
+from ezdxf.math import Vec2
+from ezdxf.math.triangulation import mapbox_earcut_2d
+from ezdxf.path import nesting
+
+#: $INSUNITS -> (Name, Faktor auf Meter)
+EINHEITEN = {
+    1: ("Zoll", 0.0254),
+    2: ("Fuß", 0.3048),
+    4: ("mm", 0.001),
+    5: ("cm", 0.01),
+    6: ("m", 1.0),
+    14: ("dm", 0.1),
+}
+#: Kandidaten für die Plausibilisierung (metrisch)
+KANDIDATEN = [("m", 1.0), ("cm", 0.01), ("mm", 0.001), ("dm", 0.1)]
+#: Plausible Kantenlänge eines Gebäudeplans in Metern
+PLAUSIBEL_M = (5.0, 2000.0)
+
+MAX_TIEFE = 12          # Verschachtelungstiefe von Blöcken
+MAX_TEXTE = 20000
+
+_NUMMER_SCHLUESSEL = ("ROOMNUMBER", "RAUMNUMMER", "RAUMNR")
+_NAME_SCHLUESSEL = ("ROOMNAME", "RAUMNAME", "RAUMBEZEICHNUNG", "BEZEICHNUNG")
+
+_IGNORIERT = {
+    "DIMENSION", "ARC_DIMENSION", "LARGE_RADIAL_DIMENSION", "LEADER", "MULTILEADER",
+    "MLEADER", "VIEWPORT", "IMAGE", "WIPEOUT", "POINT", "ATTDEF", "ATTRIB", "XLINE",
+    "RAY", "OLE2FRAME", "TOLERANCE", "UNDERLAY", "PDFUNDERLAY", "DWFUNDERLAY",
+    "DGNUNDERLAY", "3DSOLID", "REGION", "BODY", "SURFACE", "MESH",
+}
+
+
+@dataclass
+class LayerDaten:
+    segmente: list = field(default_factory=list)   # Liste von np.ndarray (k, 4)
+    dreiecke: list = field(default_factory=list)   # Liste von np.ndarray (k, 6)
+    anzahl: Counter = field(default_factory=Counter)
+
+    def seg_array(self) -> np.ndarray:
+        if not self.segmente:
+            return np.zeros((0, 4), dtype=np.float64)
+        return np.concatenate(self.segmente).astype(np.float64)
+
+    def tri_array(self) -> np.ndarray:
+        if not self.dreiecke:
+            return np.zeros((0, 6), dtype=np.float64)
+        return np.concatenate(self.dreiecke).astype(np.float64)
+
+
+@dataclass
+class Ergebnis:
+    layer: dict[str, LayerDaten]
+    raeume: list[dict]
+    texte: list[dict]
+    warnungen: list[str]
+    layer_status: dict[str, dict]
+    insunits: int
+    bbox: tuple[float, float, float, float] | None   # robuste Ausdehnung in Planeinheiten
+    einheit: str
+    einheit_faktor: float
+    einheit_hinweis: str
+    dxf_version: str
+    fehler_gelesen: int
+
+
+# ---------------------------------------------------------------------------
+# Einheiten
+# ---------------------------------------------------------------------------
+
+def schaetze_einheit(insunits: int, kante: float) -> tuple[str, float, str]:
+    """Liefert (Name, Faktor, Hinweis) für eine Plan-Kantenlänge in Planeinheiten.
+
+    ``$INSUNITS`` wird genommen, wenn das Ergebnis plausibel ist; sonst die
+    Einheit, deren Gebäudegröße am nächsten an ~100 m liegt.
+    """
+    lo, hi = PLAUSIBEL_M
+    if kante <= 0:
+        name, faktor = EINHEITEN.get(insunits, ("m", 1.0))
+        return name, faktor, "Keine Geometrie – Einheit aus dem Dateikopf übernommen."
+    if insunits in EINHEITEN:
+        name, faktor = EINHEITEN[insunits]
+        if lo <= kante * faktor <= hi:
+            return name, faktor, f"Einheit {name} laut Dateikopf, Größe {kante * faktor:.0f} m plausibel."
+    beste = min(KANDIDATEN, key=lambda k: abs(math.log10(max(kante * k[1], 1e-9) / 100.0)))
+    name, faktor = beste
+    if insunits in EINHEITEN:
+        kopf = EINHEITEN[insunits][0]
+        hinweis = (f"Dateikopf sagt „{kopf}“, das ergäbe {kante * EINHEITEN[insunits][1]:.1f} m – "
+                   f"unplausibel. Angenommen: {name} ({kante * faktor:.0f} m). Bitte mit Messwerkzeug prüfen.")
+    else:
+        hinweis = f"Keine Einheit im Dateikopf. Angenommen: {name} ({kante * faktor:.0f} m). Bitte prüfen."
+    return name, faktor, hinweis
+
+
+# ---------------------------------------------------------------------------
+# Hilfsfunktionen Geometrie
+# ---------------------------------------------------------------------------
+
+def _polylinie_zu_segmenten(punkte: list) -> np.ndarray | None:
+    if len(punkte) < 2:
+        return None
+    a = np.array([(p[0], p[1]) for p in punkte], dtype=np.float64)
+    return np.hstack([a[:-1], a[1:]])
+
+
+def _pfad_segmente(p, toleranz: float) -> Iterator[np.ndarray]:
+    for teil in p.sub_paths():
+        punkte = list(teil.flattening(toleranz))
+        seg = _polylinie_zu_segmenten(punkte)
+        if seg is not None:
+            yield seg
+
+
+def _polygone(struktur) -> Iterator[tuple]:
+    """Zerlegt ``nesting.make_polygon_structure`` in (Außenpfad, [Lochpfade]).
+
+    Struktur: [außen, [loch, insel-polygon, ...], [loch], ...]; Inseln sind
+    wieder Polygone gleicher Form.
+    """
+    for poly in struktur:
+        if not poly:
+            continue
+        aussen, loecher = poly[0], []
+        for kind in poly[1:]:
+            if isinstance(kind, list):
+                if kind:
+                    loecher.append(kind[0])
+                    yield from _polygone([k for k in kind[1:] if isinstance(k, list)])
+            else:
+                loecher.append(kind)
+        yield aussen, loecher
+
+
+def _ring(p, toleranz: float) -> list[Vec2]:
+    punkte = [Vec2(v) for v in p.flattening(toleranz)]
+    if len(punkte) > 1 and punkte[0].isclose(punkte[-1]):
+        punkte.pop()
+    return punkte
+
+
+def _schraffur(e, toleranz: float, daten: LayerDaten) -> None:
+    pfade = list(ezpath.from_hatch(e))
+    for p in pfade:
+        for seg in _pfad_segmente(p, toleranz):
+            daten.segmente.append(seg)
+    try:
+        struktur = nesting.make_polygon_structure(pfade)
+    except Exception:
+        return
+    tri = []
+    for aussen, loecher in _polygone(struktur):
+        ring = _ring(aussen, toleranz)
+        if len(ring) < 3:
+            continue
+        ringe_loch = [r for r in (_ring(l, toleranz) for l in loecher) if len(r) >= 3]
+        try:
+            for d in mapbox_earcut_2d(ring, ringe_loch):
+                tri.append((d[0].x, d[0].y, d[1].x, d[1].y, d[2].x, d[2].y))
+        except Exception:
+            continue
+    if tri:
+        daten.dreiecke.append(np.array(tri, dtype=np.float64))
+
+
+def _schluessel(tag: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", tag.upper())
+
+
+def raum_aus_attributen(attribute: dict[str, str]) -> tuple[str, str] | None:
+    """(Nummer, Name) aus Block-Attributen, wenn es ein Raumstempel ist."""
+    norm = {_schluessel(k): (v or "").strip() for k, v in attribute.items()}
+    nummer = next((v for k, v in norm.items() if v and any(s in k for s in _NUMMER_SCHLUESSEL)), "")
+    if not nummer:
+        return None
+    name = next((v for k, v in norm.items() if v and any(s in k for s in _NAME_SCHLUESSEL)), "")
+    return nummer, name
+
+
+# ---------------------------------------------------------------------------
+# Durchlauf
+# ---------------------------------------------------------------------------
+
+class _Leser:
+    def __init__(self, doc):
+        self.doc = doc
+        self.layer: dict[str, LayerDaten] = {}
+        self.raeume: list[dict] = []
+        self.texte: list[dict] = []
+        self.xrefs: set[str] = set()
+        self.proxies = 0
+        self.zu_tief = 0
+        self.fehler = Counter()
+        self.toleranz = 0.01
+
+    def daten(self, layer: str) -> LayerDaten:
+        d = self.layer.get(layer)
+        if d is None:
+            d = self.layer[layer] = LayerDaten()
+        return d
+
+    def entities(self, ents: Iterable, eltern_layer: str | None, tiefe: int) -> None:
+        for e in ents:
+            try:
+                self.entity(e, eltern_layer, tiefe)
+            except Exception as ex:  # einzelne kaputte Objekte überspringen
+                self.fehler[f"{e.dxftype()}: {type(ex).__name__}"] += 1
+
+    def entity(self, e, eltern_layer: str | None, tiefe: int) -> None:
+        typ = e.dxftype()
+        layer = e.dxf.get("layer", "0") or "0"
+        if layer == "0" and eltern_layer:
+            layer = eltern_layer
+        if typ in _IGNORIERT:
+            if typ.endswith("DIMENSION") or typ in ("LEADER", "MULTILEADER", "MLEADER"):
+                self.daten(layer).anzahl[typ] += 1
+            return
+        if typ == "ACAD_PROXY_ENTITY":
+            self.proxies += 1
+            return
+        if typ == "INSERT":
+            self.einfuegung(e, layer, tiefe)
+            return
+        d = self.daten(layer)
+        d.anzahl[typ] += 1
+        if typ == "LINE":
+            s, t = e.dxf.start, e.dxf.end
+            d.segmente.append(np.array([[s.x, s.y, t.x, t.y]], dtype=np.float64))
+        elif typ in ("LWPOLYLINE", "POLYLINE", "ARC", "CIRCLE", "ELLIPSE", "SPLINE", "HELIX"):
+            if typ == "POLYLINE" and (e.is_polygon_mesh or e.is_poly_face_mesh):
+                return
+            for seg in _pfad_segmente(ezpath.make_path(e), self.toleranz):
+                d.segmente.append(seg)
+        elif typ in ("HATCH", "MPOLYGON"):
+            _schraffur(e, self.toleranz, d)
+        elif typ in ("SOLID", "TRACE"):
+            v = [e.dxf.vtx0, e.dxf.vtx1, e.dxf.vtx3, e.dxf.vtx2]  # DXF-Reihenfolge 0,1,3,2
+            d.dreiecke.append(np.array([
+                (v[0].x, v[0].y, v[1].x, v[1].y, v[2].x, v[2].y),
+                (v[0].x, v[0].y, v[2].x, v[2].y, v[3].x, v[3].y),
+            ], dtype=np.float64))
+        elif typ == "TEXT":
+            self.text(layer, e.dxf.insert, e.dxf.text, e.dxf.get("height", 0.0))
+        elif typ == "MTEXT":
+            self.text(layer, e.dxf.insert, e.plain_text(), e.dxf.get("char_height", 0.0))
+
+    def text(self, layer: str, pos, inhalt: str, hoehe: float) -> None:
+        inhalt = (inhalt or "").strip()
+        if inhalt and len(self.texte) < MAX_TEXTE:
+            self.texte.append({"layer": layer, "x": pos[0], "y": pos[1], "text": inhalt[:200], "h": hoehe})
+
+    def einfuegung(self, e, layer: str, tiefe: int) -> None:
+        blk = self.doc.blocks.get(e.dxf.name)
+        if blk is None:
+            return
+        if blk.block is not None and (blk.block.is_xref or blk.block.is_xref_overlay):
+            self.xrefs.add(e.dxf.name)
+            return
+        if e.attribs:
+            raum = raum_aus_attributen({a.dxf.tag: a.dxf.text for a in e.attribs})
+            if raum:
+                p = e.ocs().to_wcs(e.dxf.insert)
+                self.raeume.append({"nummer": raum[0], "name": raum[1], "x": p.x, "y": p.y, "layer": layer})
+        if tiefe >= MAX_TIEFE:
+            self.zu_tief += 1
+            return
+        einzelne = e.multi_insert() if e.mcount > 1 else [e]
+        for ins in einzelne:
+            self.entities(ins.virtual_entities(), layer, tiefe + 1)
+
+
+def _robuste_bbox(layer: dict[str, LayerDaten]) -> tuple[float, float, float, float] | None:
+    teile = [d.seg_array() for d in layer.values()]
+    teile = [t for t in teile if len(t)]
+    if not teile:
+        return None
+    alle = np.concatenate(teile)
+    xs = np.concatenate([alle[:, 0], alle[:, 2]])
+    ys = np.concatenate([alle[:, 1], alle[:, 3]])
+    x0, x1 = np.percentile(xs, [0.5, 99.5])
+    y0, y1 = np.percentile(ys, [0.5, 99.5])
+    return float(x0), float(y0), float(x1), float(y1)
+
+
+def lese_dxf(pfad: str) -> Ergebnis:
+    """Liest eine DXF-Datei tolerant (``ezdxf.recover``) und zerlegt den Modellbereich."""
+    doc, auditor = recover.readfile(pfad)
+    msp = doc.modelspace()
+    leser = _Leser(doc)
+
+    # Abflach-Toleranz relativ zur Plangröße (einheitenunabhängig): ~1/20000 der Kante
+    try:
+        ext = ezbbox.extents(msp, fast=True)
+        kante = max(ext.size.x, ext.size.y) if ext.has_data else 0.0
+    except Exception:
+        kante = 0.0
+    leser.toleranz = max(kante * 5e-5, 1e-6) if kante > 0 else 0.01
+
+    leser.entities(msp, None, 0)
+
+    warnungen: list[str] = []
+    if leser.xrefs:
+        warnungen.append(
+            "Externe Referenzen sind nicht eingebunden (Inhalt fehlt im Plan): "
+            + ", ".join(sorted(leser.xrefs))
+            + ". Falls Wände fehlen: beim Planer eine gebundene Datei anfordern."
+        )
+    if leser.proxies:
+        warnungen.append(f"{leser.proxies} Proxy-Objekte (z. B. AutoCAD-Architecture-Wände) konnten nicht gelesen werden.")
+    if leser.zu_tief:
+        warnungen.append(f"{leser.zu_tief} Blockreferenzen zu tief verschachtelt – übersprungen.")
+    if leser.fehler:
+        teile = ", ".join(f"{k} ({n}×)" for k, n in leser.fehler.most_common(5))
+        warnungen.append(f"Nicht lesbare Objekte übersprungen: {teile}.")
+
+    layer_status = {}
+    for lay in doc.layers:
+        layer_status[lay.dxf.name] = {"aus": bool(lay.is_off()), "gefroren": bool(lay.is_frozen())}
+
+    bbox = _robuste_bbox(leser.layer)
+    plankante = max(bbox[2] - bbox[0], bbox[3] - bbox[1]) if bbox else 0.0
+    insunits = int(doc.header.get("$INSUNITS", 0) or 0)
+    einheit, faktor, hinweis = schaetze_einheit(insunits, plankante)
+
+    if not any(len(d.segmente) or len(d.dreiecke) for d in leser.layer.values()):
+        warnungen.append("Im Modellbereich wurde keine Geometrie gefunden.")
+
+    return Ergebnis(
+        layer=leser.layer,
+        raeume=leser.raeume,
+        texte=leser.texte,
+        warnungen=warnungen,
+        layer_status=layer_status,
+        insunits=insunits,
+        bbox=bbox,
+        einheit=einheit,
+        einheit_faktor=faktor,
+        einheit_hinweis=hinweis,
+        dxf_version=doc.dxfversion,
+        fehler_gelesen=len(auditor.errors),
+    )

@@ -1,0 +1,544 @@
+// verwaltung.js – Vollbild-Verwaltung: Geschosse & Pläne (inkl. Layer-Dialog),
+// Bauteiltypen, Anlagen, Etiketten, Diagnose.
+
+import * as api from './api.js';
+import { el, setze, $, toast, fehler, zahl, datum, auswahl, speicher } from './dom.js';
+import { kameraTest } from './scanner.js';
+
+const ROLLEN = [['wand', 'Wand (3D hochziehen)'], ['linie', 'Linie'], ['detail', 'Detail (nur aktives Geschoss)'], ['aus', 'ausblenden']];
+const ARTEN = [['architektur', 'Architektur'], ['tga-hls', 'TGA Heizung/Lüftung/Sanitär'], ['tga-elt', 'TGA Elektro'], ['tga-rlt', 'TGA RLT'], ['sonstiges', 'Sonstiges']];
+const STATUS = { neu: ['wartet', 'laeuft'], laeuft: ['wird umgewandelt …', 'laeuft'], fertig: ['fertig', 'ok'], fehler: ['Fehler', 'fehler'] };
+const VORLAGE = [
+  ['Untergeschoss', 'UG', -4.5], ['Erdgeschoss', 'EG', 0], ['1. Obergeschoss', '1OG', 4.5],
+  ['2. Obergeschoss', '2OG', 9], ['3. Obergeschoss', '3OG', 13.5], ['Dachgeschoss', 'DG', 18],
+];
+
+let app = null;
+let reiter = null;
+let abfrage = null;           // Timer für laufende Umwandlungen
+let geaendert = false;        // Szene beim Schließen neu laden?
+
+export function oeffneVerwaltung(a, start) {
+  app = a;
+  geaendert = false;
+  const darf = !!app.z.info?.darf_bearbeiten;
+  const reiterListe = darf
+    ? [['plaene', 'Geschosse & Pläne'], ['typen', 'Bauteiltypen'], ['anlagen', 'Anlagen'], ['etiketten', 'Etiketten'], ['diagnose', 'Diagnose']]
+    : [['etiketten', 'Etiketten'], ['diagnose', 'Diagnose']];
+  const vb = $('#vollbild');
+  const leiste = el('div', { class: 'reiter', role: 'tablist' });
+  const inhalt = el('div', { class: 'vb-inhalt' });
+  setze(vb,
+    el('div', { class: 'vb-kopf' },
+      el('h2', { text: 'Verwaltung' }),
+      el('span', { class: 'hinweistext', text: `${app.z.info?.benutzer?.anzeige || ''} · v${api.version}` }),
+      el('button', { class: 'icon klein', type: 'button', 'aria-label': 'Schließen', onclick: schliessen }, '✕')),
+    leiste, inhalt);
+  vb.hidden = false;
+
+  const zeigeReiter = (schluessel) => {
+    reiter = schluessel;
+    speicher('verwaltung_reiter', schluessel);
+    for (const b of leiste.children) b.classList.toggle('aktiv', b.dataset.r === schluessel);
+    clearTimeout(abfrage);
+    setze(inhalt, el('p', { class: 'hinweistext', text: 'Lade …' }));
+    const f = { plaene: zeigePlaene, typen: zeigeTypen, anlagen: zeigeAnlagen, etiketten: zeigeEtiketten, diagnose: zeigeDiagnose }[schluessel];
+    f(inhalt).catch((e) => { fehler(e); setze(inhalt, el('p', { class: 'warnung', text: e.message })); });
+  };
+  setze(leiste, reiterListe.map(([k, t]) => el('button', { type: 'button', role: 'tab', dataset: { r: k }, onclick: () => zeigeReiter(k) }, t)));
+  const gemerkt = start || speicher('verwaltung_reiter');
+  zeigeReiter(reiterListe.some(([k]) => k === gemerkt) ? gemerkt : reiterListe[0][0]);
+}
+
+async function schliessen() {
+  clearTimeout(abfrage);
+  const vb = $('#vollbild');
+  vb.hidden = true;
+  vb.replaceChildren();
+  if (geaendert) {
+    try { await app.ladeSzene({ einpassen: !app.viewer.hatIrgendeinPlan() }); } catch (e) { fehler(e); }
+  }
+}
+
+function abschnitt(titel, ...kinder) {
+  return el('section', {}, titel ? el('h3', { text: titel }) : null, ...kinder);
+}
+
+function knopf(text, onclick, klasse = '') {
+  return el('button', { class: `knopf ${klasse}`.trim(), type: 'button', onclick }, text);
+}
+
+async function mitSperre(knopfEl, f) {
+  knopfEl.disabled = true;
+  try { return await f(); } finally { knopfEl.disabled = false; }
+}
+
+// --- Geschosse & Pläne ---------------------------------------------------------
+
+async function zeigePlaene(ziel) {
+  const z = app.z;
+  const [geschosse, plaene] = await Promise.all([
+    api.get(`/api/szene${api.qs({ gebaeude_id: z.gebaeude.id })}`).then((s) => s.geschosse),
+    api.get(`/api/plaene${api.qs({ gebaeude_id: z.gebaeude.id })}`),
+  ]);
+  if (reiter !== 'plaene') return;
+
+  // Geschoss-Tabelle
+  const zeilen = geschosse.map((g) => {
+    const f = {
+      name: el('input', { type: 'text', value: g.name, maxlength: 60 }),
+      kurz: el('input', { type: 'text', value: g.kurz, maxlength: 10 }),
+      sortierung: el('input', { type: 'number', value: g.sortierung, step: 1 }),
+      hoehe_m: el('input', { type: 'number', value: g.hoehe_m, step: 0.01 }),
+      geschosshoehe_m: el('input', { type: 'number', value: g.geschosshoehe_m, step: 0.01, min: 0.6 }),
+    };
+    const speichern = knopf('Speichern', async () => mitSperre(speichern, async () => {
+      try {
+        await api.patch(`/api/geschosse/${g.id}`, {
+          name: f.name.value.trim(), kurz: f.kurz.value.trim(), sortierung: Number(f.sortierung.value),
+          hoehe_m: Number(f.hoehe_m.value), geschosshoehe_m: Number(f.geschosshoehe_m.value),
+        });
+        geaendert = true;
+        toast(`${f.kurz.value} gespeichert.`);
+      } catch (e) { fehler(e); }
+    }));
+    const loeschen = knopf('Löschen', async () => {
+      if (!confirm(`Geschoss „${g.name}“ mit allen Plänen löschen? (Nur möglich, wenn keine Bauteile darauf liegen.)`)) return;
+      try { await api.del(`/api/geschosse/${g.id}`); geaendert = true; zeigePlaene(ziel); } catch (e) { fehler(e); }
+    }, 'gefahr');
+    return el('tr', {}, el('td', {}, f.name), el('td', {}, f.kurz), el('td', {}, f.sortierung),
+      el('td', {}, f.hoehe_m), el('td', {}, f.geschosshoehe_m), el('td', {}, el('div', { class: 'knoepfe' }, speichern, loeschen)));
+  });
+
+  const neu = {
+    name: el('input', { type: 'text', placeholder: 'z. B. 2. Obergeschoss', maxlength: 60 }),
+    kurz: el('input', { type: 'text', placeholder: '2OG', maxlength: 10 }),
+    sortierung: el('input', { type: 'number', value: geschosse.length ? Math.max(...geschosse.map((g) => g.sortierung)) + 1 : 0, step: 1 }),
+    hoehe_m: el('input', { type: 'number', value: 0, step: 0.01 }),
+    geschosshoehe_m: el('input', { type: 'number', value: 3.5, step: 0.01, min: 0.6 }),
+  };
+  const anlegen = knopf('Anlegen', async () => mitSperre(anlegen, async () => {
+    if (!neu.name.value.trim() || !neu.kurz.value.trim()) { toast('Name und Kürzel angeben.', 'fehler'); return; }
+    try {
+      await api.post('/api/geschosse', {
+        gebaeude_id: z.gebaeude.id, name: neu.name.value.trim(), kurz: neu.kurz.value.trim(),
+        sortierung: Number(neu.sortierung.value), hoehe_m: Number(neu.hoehe_m.value), geschosshoehe_m: Number(neu.geschosshoehe_m.value),
+      });
+      geaendert = true;
+      zeigePlaene(ziel);
+    } catch (e) { fehler(e); }
+  }), 'primaer');
+
+  const vorlage = geschosse.length ? null : el('div', { class: 'warnung' },
+    'Noch keine Geschosse. ',
+    knopf('Vorlage anlegen (UG, EG, 1OG–3OG, DG)', async (ev) => mitSperre(ev.currentTarget, async () => {
+      try {
+        for (const [i, [name, kurz, hoehe]] of VORLAGE.entries()) {
+          await api.post('/api/geschosse', { gebaeude_id: z.gebaeude.id, name, kurz, sortierung: i, hoehe_m: hoehe, geschosshoehe_m: 4.5 });
+        }
+        geaendert = true;
+        toast('Geschosse angelegt – Höhen bitte aus Schnitt/Plankopf korrigieren.', 'info', 6000);
+        zeigePlaene(ziel);
+      } catch (e) { fehler(e); }
+    })),
+    el('div', { class: 'hinweistext', text: 'Die Höhen (OKFF) sind nur geschätzt und müssen danach angepasst werden.' }));
+
+  const geschossTabelle = abschnitt('Geschosse',
+    vorlage,
+    el('p', { class: 'hinweistext', text: 'Höhe = Oberkante Fertigfußboden (OKFF) in m relativ zum EG; Geschosshöhe = Wandhöhe in 3D. Sortierung bestimmt die Reihenfolge von unten nach oben.' }),
+    el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle' },
+      el('thead', {}, el('tr', {}, ['Name', 'Kürzel', 'Sortierung', 'Höhe OKFF (m)', 'Geschosshöhe (m)', ''].map((t) => el('th', { text: t })))),
+      el('tbody', {}, zeilen,
+        el('tr', {}, el('td', {}, neu.name), el('td', {}, neu.kurz), el('td', {}, neu.sortierung), el('td', {}, neu.hoehe_m),
+          el('td', {}, neu.geschosshoehe_m), el('td', {}, anlegen))))));
+
+  // Pläne je Geschoss
+  const planListe = geschosse.map((g) => {
+    const eigene = plaene.filter((p) => p.geschoss_id === g.id);
+    const datei = el('input', { type: 'file', accept: '.dwg,.dxf', hidden: true });
+    const art = auswahl(ARTEN, 'architektur');
+    const hoch = knopf('DWG/DXF hochladen …', () => datei.click(), 'primaer');
+    const fortschritt = el('span', { class: 'hinweistext' });
+    datei.addEventListener('change', async () => {
+      const d = datei.files[0];
+      if (!d) return;
+      const form = new FormData();
+      form.append('geschoss_id', g.id);
+      form.append('art', art.value);
+      form.append('datei', d);
+      hoch.disabled = true;
+      fortschritt.textContent = `Lade ${d.name} hoch (${zahl(d.size / 1e6, 1)} MB) …`;
+      try {
+        await api.api('/api/plaene', { methode: 'POST', form });
+        geaendert = true;
+        toast('Hochgeladen – Umwandlung läuft.');
+        zeigePlaene(ziel);
+      } catch (e) {
+        fehler(e);
+        fortschritt.textContent = '';
+      } finally { hoch.disabled = false; datei.value = ''; }
+    });
+    return el('div', { class: 'plan-geschoss' },
+      el('h4', {}, `${g.kurz} – ${g.name}`),
+      eigene.length ? el('ul', { class: 'liste' }, eigene.map((p) => planZeile(p, ziel)))
+        : el('p', { class: 'hinweistext', text: 'Noch kein Plan.' }),
+      app.z.info.dwg_verfuegbar ? null : el('p', { class: 'warnung', text: 'DWG-Umwandlung ist hier nicht verfügbar – bitte DXF hochladen.' }),
+      el('div', { class: 'knoepfe' }, art, hoch, fortschritt, datei));
+  });
+
+  setze(ziel, geschossTabelle, abschnitt('Pläne', el('p', {
+    class: 'hinweistext',
+    text: 'Je Geschoss den Architektur-Grundriss hochladen (DWG bis 150 MB oder DXF). Danach unter „Layer“ festlegen, was Wand ist und was ausgeblendet wird. Alle Geschosse müssen im selben Koordinatensystem liegen.',
+  }), planListe));
+
+  if (plaene.some((p) => p.status === 'laeuft' || p.status === 'neu')) {
+    abfrage = setTimeout(() => { if (reiter === 'plaene' && !$('#vollbild').hidden) zeigePlaene(ziel); }, 2500);
+  }
+}
+
+function planZeile(p, ziel) {
+  const [stText, stKlasse] = STATUS[p.status] || [p.status, ''];
+  const warnungen = p.warnungen || [];
+  const knoepfe = [];
+  if (p.status === 'fertig') {
+    knoepfe.push(knopf('Layer & Einstellungen', () => layerDialog(p.id, ziel), 'primaer'));
+    if (!p.aktiv) {
+      knoepfe.push(knopf('Aktiv setzen', async () => {
+        try { await api.patch(`/api/plaene/${p.id}`, { aktiv: true }); geaendert = true; zeigePlaene(ziel); } catch (e) { fehler(e); }
+      }));
+    }
+  }
+  if (p.status === 'fertig' || p.status === 'fehler') {
+    knoepfe.push(knopf('Neu umwandeln', async () => {
+      try { await api.post(`/api/plaene/${p.id}/konvertieren`); geaendert = true; zeigePlaene(ziel); } catch (e) { fehler(e); }
+    }));
+  }
+  knoepfe.push(knopf('Löschen', async () => {
+    if (!confirm(`Plan „${p.dateiname}“ löschen? Bauteile bleiben erhalten.`)) return;
+    try { await api.del(`/api/plaene/${p.id}`); geaendert = true; zeigePlaene(ziel); } catch (e) { fehler(e); }
+  }, 'gefahr'));
+  return el('li', { class: 'plan-zeile' },
+    el('div', { class: 'haupt' },
+      el('div', {}, p.dateiname, ' ', el('span', { class: `badge ${stKlasse}`, text: stText }), p.aktiv ? el('span', { class: 'badge ok', text: 'aktiv' }) : null,
+        ' ', el('span', { class: 'badge', text: (ARTEN.find(([k]) => k === p.art) || [, p.art])[1] })),
+      el('div', { class: 'neben', text: `${p.hochgeladen_von || ''} · ${datum(p.hochgeladen_am)}` }),
+      p.fehlertext ? el('div', { class: 'warnung', text: p.fehlertext }) : null,
+      warnungen.length ? el('div', { class: 'warnung' }, warnungen.slice(0, 3).map((w) => el('div', { text: w })),
+        warnungen.length > 3 ? el('div', { text: `… und ${warnungen.length - 3} weitere` }) : null) : null,
+      el('div', { class: 'knoepfe' }, knoepfe)));
+}
+
+async function layerDialog(planId, ziel) {
+  clearTimeout(abfrage);
+  const p = await api.get(`/api/plaene/${planId}`);
+  const m = p.meta;
+  if (!m) { toast('Plan hat keine Layer-Daten.', 'fehler'); return; }
+  const rollen = new Map(m.layer.map((l) => [l.name, l.rolle]));
+  const suche = el('input', { type: 'search', placeholder: 'Layer filtern …' });
+  const nurAktive = el('input', { type: 'checkbox' });
+  const tbody = el('tbody');
+  const summe = el('span', { class: 'hinweistext' });
+
+  const anzahlText = (l) => Object.entries(l.anzahl || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${v} ${k}`).join(', ');
+  const zaehle = () => {
+    const n = { wand: 0, linie: 0, detail: 0, aus: 0 };
+    for (const r of rollen.values()) n[r] = (n[r] || 0) + 1;
+    summe.textContent = `${n.wand} Wand · ${n.linie} Linie · ${n.detail} Detail · ${n.aus} aus`;
+  };
+  const zeichne = () => {
+    const q = suche.value.trim().toLowerCase();
+    const liste = m.layer.filter((l) => (!q || l.name.toLowerCase().includes(q)) && (!nurAktive.checked || rollen.get(l.name) !== 'aus'));
+    setze(tbody, liste.map((l) => {
+      const wahl = auswahl(ROLLEN, rollen.get(l.name));
+      wahl.addEventListener('change', () => { rollen.set(l.name, wahl.value); zaehle(); tr.className = wahl.value === 'aus' ? 'aus' : ''; });
+      const status = [l.status?.aus ? 'ausgeschaltet' : '', l.status?.gefroren ? 'gefroren' : ''].filter(Boolean).join(', ');
+      const tr = el('tr', { class: rollen.get(l.name) === 'aus' ? 'aus' : '' },
+        el('td', {}, el('div', { text: l.name }), status ? el('div', { class: 'hinweistext', text: `im DWG ${status}` }) : null),
+        el('td', { class: 'zahl', text: zahl(l.segmente, 0) }),
+        el('td', { class: 'zahl', text: zahl(l.dreiecke, 0) }),
+        el('td', { class: 'hinweistext', text: anzahlText(l) }),
+        el('td', {}, wahl),
+        el('td', { class: 'hinweistext', text: l.vorschlag === rollen.get(l.name) ? '' : `Vorschlag: ${l.vorschlag}` }));
+      return tr;
+    }));
+  };
+  suche.addEventListener('input', zeichne);
+  nurAktive.addEventListener('change', zeichne);
+
+  const f = {
+    einheit_faktor: el('input', { type: 'number', value: p.einheit_faktor ?? m.einheit_faktor, step: 'any', min: 0 }),
+    versatz_x: el('input', { type: 'number', value: p.versatz_x || 0, step: 'any' }),
+    versatz_y: el('input', { type: 'number', value: p.versatz_y || 0, step: 'any' }),
+    drehung_grad: el('input', { type: 'number', value: p.drehung_grad || 0, step: 'any' }),
+  };
+  const breite = m.bbox ? (m.bbox[2] - m.bbox[0]) * (p.einheit_faktor ?? m.einheit_faktor) : null;
+  const tiefe = m.bbox ? (m.bbox[3] - m.bbox[1]) * (p.einheit_faktor ?? m.einheit_faktor) : null;
+
+  const speichern = knopf('Speichern & ansehen', () => mitSperre(speichern, async () => {
+    const layer_config = {};
+    for (const l of m.layer) layer_config[l.name] = rollen.get(l.name);
+    try {
+      await api.patch(`/api/plaene/${planId}`, {
+        layer_config,
+        einheit_faktor: Number(f.einheit_faktor.value),
+        versatz_x: Number(f.versatz_x.value), versatz_y: Number(f.versatz_y.value), drehung_grad: Number(f.drehung_grad.value),
+      });
+      geaendert = true;
+      toast('Gespeichert – Ansicht neu erzeugt.');
+      const g = app.z.geschossNachId(p.geschoss_id);
+      await schliessen();
+      if (g) app.waehleGeschoss(g.id, { einpassen: true });
+    } catch (e) { fehler(e); }
+  }), 'primaer');
+
+  setze(ziel,
+    abschnitt(null,
+      el('div', { class: 'knoepfe' }, knopf('← zurück', () => zeigePlaene(ziel))),
+      el('h3', { text: `Layer: ${p.dateiname}` }),
+      el('p', { class: 'hinweistext', text: `${m.layer.length} Layer · ${m.raeume} Raumstempel erkannt · DXF ${m.dxf_version || '?'}${m.dauer_s ? ` · Umwandlung ${zahl(m.dauer_s, 1)} s` : ''}` }),
+      (m.warnungen || []).length ? el('div', { class: 'warnung' }, m.warnungen.map((w) => el('div', { text: w }))) : null),
+    abschnitt('Maßstab und Lage',
+      el('p', { class: 'hinweistext', text: [
+        `Erkannte Einheit: ${m.einheit || '?'}${m.einheit_hinweis ? ` (${m.einheit_hinweis.replace(/\.$/, '')})` : ''}.`,
+        breite ? `Ausdehnung damit ca. ${zahl(breite, 0)} × ${zahl(tiefe, 0)} m.` : '',
+      ].join(' ') }),
+      el('div', { class: 'formular' },
+        el('div', { class: 'zwei' },
+          el('label', {}, 'Meter je Zeichnungseinheit', f.einheit_faktor),
+          el('label', {}, 'Drehung (Grad)', f.drehung_grad)),
+        el('div', { class: 'zwei' },
+          el('label', {}, 'Versatz x (m)', f.versatz_x),
+          el('label', {}, 'Versatz y (m)', f.versatz_y))),
+      el('p', { class: 'hinweistext', text: 'Normalerweise nichts ändern: Liegen alle Geschoss-DWGs im selben Koordinatensystem, passen sie automatisch übereinander. Prüfen mit dem Messwerkzeug an einem bekannten Maß.' })),
+    abschnitt('Layer-Rollen',
+      el('div', { class: 'knoepfe' }, suche,
+        el('label', { style: { display: 'flex', gap: '6px', alignItems: 'center' } }, nurAktive, 'nur sichtbare'),
+        knopf('Alle Vorschläge übernehmen', () => { for (const l of m.layer) rollen.set(l.name, l.vorschlag); zaehle(); zeichne(); }),
+        summe),
+      el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle' },
+        el('thead', {}, el('tr', {}, ['Layer', 'Linien', 'Flächen', 'Inhalt', 'Rolle', ''].map((t) => el('th', { text: t })))),
+        tbody)),
+      el('div', { class: 'knoepfe' }, speichern)));
+  zaehle();
+  zeichne();
+}
+
+// --- Bauteiltypen ------------------------------------------------------------
+
+async function zeigeTypen(ziel) {
+  const typen = await api.get('/api/typen');
+  if (reiter !== 'typen') return;
+  const zeile = (t) => {
+    const f = {
+      name: el('input', { type: 'text', value: t?.name || '', maxlength: 60, placeholder: 'z. B. Rückschlagklappe' }),
+      gewerk: el('input', { type: 'text', value: t?.gewerk || '', maxlength: 20, placeholder: 'HLS' }),
+      symbol: el('input', { type: 'text', value: t?.symbol || '', maxlength: 4, placeholder: 'RK', style: { maxWidth: '70px' } }),
+      farbe: el('input', { type: 'color', value: t?.farbe || '#5f6368', style: { width: '52px', padding: '2px' } }),
+      felder: el('input', { type: 'text', value: (t?.felder || []).join(', '), placeholder: 'DN, Medium, …' }),
+    };
+    const daten = () => ({
+      name: f.name.value.trim(), gewerk: f.gewerk.value.trim(), symbol: f.symbol.value.trim() || '?', farbe: f.farbe.value,
+      felder: f.felder.value.split(',').map((s) => s.trim()).filter(Boolean),
+    });
+    const k = t
+      ? knopf('Speichern', () => mitSperre(k, async () => {
+        try { await api.patch(`/api/typen/${t.id}`, daten()); geaendert = true; toast(`${f.name.value} gespeichert.`); } catch (e) { fehler(e); }
+      }))
+      : knopf('Anlegen', () => mitSperre(k, async () => {
+        if (!f.name.value.trim()) { toast('Namen angeben.', 'fehler'); return; }
+        try { await api.post('/api/typen', daten()); geaendert = true; zeigeTypen(ziel); } catch (e) { fehler(e); }
+      }), 'primaer');
+    return el('tr', {}, el('td', {}, f.symbol), el('td', {}, f.farbe), el('td', {}, f.name), el('td', {}, f.gewerk), el('td', {}, f.felder), el('td', {}, k));
+  };
+  setze(ziel, abschnitt('Bauteiltypen',
+    el('p', { class: 'hinweistext', text: 'Symbol (1–4 Zeichen) und Farbe erscheinen als Pin im Plan. „Felder“ sind zusätzliche Angaben je Typ, durch Komma getrennt.' }),
+    el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle' },
+      el('thead', {}, el('tr', {}, ['Symbol', 'Farbe', 'Name', 'Gewerk', 'Felder', ''].map((t) => el('th', { text: t })))),
+      el('tbody', {}, typen.map((t) => zeile(t)), zeile(null))))));
+}
+
+// --- Anlagen -----------------------------------------------------------------
+
+async function zeigeAnlagen(ziel) {
+  const anlagen = await api.get(`/api/anlagen${api.qs({ gebaeude_id: app.z.gebaeude.id })}`);
+  if (reiter !== 'anlagen') return;
+  const zeile = (a) => {
+    const f = {
+      name: el('input', { type: 'text', value: a?.name || '', maxlength: 80, placeholder: 'z. B. Trinkwasser kalt' }),
+      gewerk: el('input', { type: 'text', value: a?.gewerk || '', maxlength: 20, placeholder: 'HLS' }),
+      farbe: el('input', { type: 'color', value: a?.farbe || '#1f6fb4', style: { width: '52px', padding: '2px' } }),
+      beschreibung: el('input', { type: 'text', value: a?.beschreibung || '', maxlength: 2000 }),
+    };
+    const daten = () => ({ name: f.name.value.trim(), gewerk: f.gewerk.value.trim(), farbe: f.farbe.value, beschreibung: f.beschreibung.value.trim() });
+    let knoepfe;
+    if (a) {
+      const s = knopf('Speichern', () => mitSperre(s, async () => {
+        try { await api.patch(`/api/anlagen/${a.id}`, daten()); geaendert = true; toast(`${f.name.value} gespeichert.`); } catch (e) { fehler(e); }
+      }));
+      const l = knopf('Löschen', async () => {
+        if (!confirm(`Anlage „${a.name}“ löschen? Die Bauteile bleiben erhalten, nur die Zuordnung entfällt.`)) return;
+        try { await api.del(`/api/anlagen/${a.id}`); geaendert = true; zeigeAnlagen(ziel); } catch (e) { fehler(e); }
+      }, 'gefahr');
+      knoepfe = el('div', { class: 'knoepfe' }, s, l);
+    } else {
+      knoepfe = knopf('Anlegen', async (ev) => mitSperre(ev.currentTarget, async () => {
+        if (!f.name.value.trim()) { toast('Namen angeben.', 'fehler'); return; }
+        try { await api.post('/api/anlagen', { gebaeude_id: app.z.gebaeude.id, ...daten() }); geaendert = true; zeigeAnlagen(ziel); } catch (e) { fehler(e); }
+      }), 'primaer');
+    }
+    return el('tr', {}, el('td', {}, f.farbe), el('td', {}, f.name), el('td', {}, f.gewerk), el('td', {}, f.beschreibung), el('td', {}, knoepfe));
+  };
+  setze(ziel, abschnitt('Anlagen',
+    el('p', { class: 'hinweistext', text: 'Anlagen fassen Bauteile zusammen (z. B. „Heizung Strang Nord“, „UV 1OG Saal“). Die Kette „was sperrt das ab“ läuft über Verknüpfungen, nicht über Anlagen.' }),
+    el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle' },
+      el('thead', {}, el('tr', {}, ['Farbe', 'Name', 'Gewerk', 'Beschreibung', ''].map((t) => el('th', { text: t })))),
+      el('tbody', {}, anlagen.map((a) => zeile(a)), zeile(null))))));
+}
+
+// --- Etiketten ---------------------------------------------------------------
+
+async function zeigeEtiketten(ziel) {
+  const z = app.z;
+  const darf = !!z.info.darf_bearbeiten;
+  const basisEingabe = el('input', { type: 'url', value: app.qrBasis(), placeholder: 'https://…/gebaeudenavigator' });
+  const groesse = el('select');
+  const ladeGroessen = async () => {
+    try {
+      const info = await api.get(`/api/etiketten/info${api.qs({ basis: basisEingabe.value.trim() })}`);
+      const gemerkt = Number(speicher('etikett_cm')) || 4;
+      setze(groesse, info.groessen.map((g) => el('option', { value: g.cm, selected: g.cm === gemerkt },
+        `${zahl(g.cm, 0)} cm – lesbar bis ca. ${zahl(g.lesedistanz_cm, 0)} cm`)));
+    } catch (e) { fehler(e); }
+  };
+  basisEingabe.addEventListener('change', () => {
+    const v = basisEingabe.value.trim();
+    speicher('qr_basis', v);
+    ladeGroessen();
+  });
+  groesse.addEventListener('change', () => speicher('etikett_cm', groesse.value));
+  await ladeGroessen();
+
+  const drucke = (kennungen) => {
+    if (!kennungen.length) { toast('Nichts ausgewählt.', 'fehler'); return; }
+    speicher('qr_basis', basisEingabe.value.trim());
+    app.druckeEtiketten(kennungen, Number(groesse.value));
+  };
+
+  // Bauteile auswählen
+  const geschossWahl = auswahl([['', 'alle Geschosse'], ...z.geschosse.map((g) => [g.id, g.name])], '');
+  const liste = el('ul', { class: 'liste' });
+  const gewaehlt = new Set();
+  const zeichneListe = () => {
+    const gid = Number(geschossWahl.value) || null;
+    const bt = [...z.bauteile.values()].filter((b) => !gid || b.geschoss_id === gid).sort((a, b) => a.kennung.localeCompare(b.kennung));
+    setze(liste, bt.length ? bt.map((b) => {
+      const cb = el('input', { type: 'checkbox', checked: gewaehlt.has(b.kennung) });
+      cb.addEventListener('change', () => { if (cb.checked) gewaehlt.add(b.kennung); else gewaehlt.delete(b.kennung); });
+      const t = z.typen.get(b.typ_id);
+      return el('li', {}, el('label', { style: { display: 'flex', gap: '10px', alignItems: 'center', flex: '1' } }, cb,
+        el('span', { class: 'typ-punkt', style: { '--farbe': t?.farbe || '#5f6368' } }, t?.symbol || '?'),
+        el('div', { class: 'haupt' }, el('div', { text: `${b.kennung} · ${b.name}` }),
+          el('div', { class: 'neben', text: [z.geschossNachId(b.geschoss_id)?.kurz, b.raum].filter(Boolean).join(' · ') }))));
+    }) : el('li', { class: 'hinweistext', text: 'Keine Bauteile.' }));
+  };
+  geschossWahl.addEventListener('change', zeichneListe);
+  zeichneListe();
+
+  // Vorrat
+  let vorratBox = null;
+  if (darf) {
+    const vorrat = await api.get(`/api/vorrat${api.qs({ gebaeude_id: z.gebaeude.id })}`);
+    const anzahl = el('input', { type: 'number', value: 20, min: 1, max: 500, style: { maxWidth: '90px' } });
+    const reservieren = knopf('Reservieren & drucken', () => mitSperre(reservieren, async () => {
+      try {
+        const erg = await api.post('/api/vorrat', { gebaeude_id: z.gebaeude.id, anzahl: Number(anzahl.value) });
+        toast(`${erg.kennungen.length} Kennungen reserviert.`);
+        drucke(erg.kennungen);
+        zeigeEtiketten(ziel);
+      } catch (e) { fehler(e); }
+    }), 'primaer');
+    vorratBox = abschnitt('Etiketten-Vorrat',
+      el('p', { class: 'hinweistext', text: 'Leere Etiketten vorab drucken und beim Rundgang direkt aufkleben. Wird ein Vorrats-Etikett gescannt, legt man das Bauteil an Ort und Stelle an – die Kennung ist dann schon vergeben.' }),
+      el('div', { class: 'knoepfe' }, el('label', { style: { display: 'flex', gap: '8px', alignItems: 'center' } }, 'Anzahl', anzahl), reservieren),
+      vorrat.length ? el('p', {}, `${vorrat.length} Kennungen im Vorrat (noch keinem Bauteil zugeordnet): ${vorrat[0]} … ${vorrat[vorrat.length - 1]} `,
+        knopf('alle nochmal drucken', () => drucke(vorrat))) : el('p', { class: 'hinweistext', text: 'Kein Vorrat reserviert.' }));
+  }
+
+  setze(ziel,
+    abschnitt('Einstellungen',
+      el('div', { class: 'formular' },
+        el('label', {}, 'Adresse im QR-Code (Home-Assistant-Seite des Gebäudenavigators)', basisEingabe),
+        el('label', {}, 'Etikettengröße (QR-Kante)', groesse)),
+      el('p', { class: 'hinweistext', text: 'Die Adresse muss am Handy erreichbar sein (z. B. die externe HA-Adresse + /gebaeudenavigator). Vor dem großen Druck einmal testen: Etikett drucken und abgemeldet mit der Handykamera scannen.' })),
+    abschnitt('Etiketten für Bauteile',
+      el('div', { class: 'knoepfe' }, geschossWahl,
+        knopf('alle wählen', () => { for (const b of z.bauteile.values()) if (!Number(geschossWahl.value) || b.geschoss_id === Number(geschossWahl.value)) gewaehlt.add(b.kennung); zeichneListe(); }),
+        knopf('keine', () => { gewaehlt.clear(); zeichneListe(); }),
+        knopf('Ausgewählte drucken', () => drucke([...gewaehlt]), 'primaer')),
+      liste),
+    vorratBox);
+}
+
+// --- Diagnose ----------------------------------------------------------------
+
+async function zeigeDiagnose(ziel) {
+  const z = app.z;
+  const ausgabe = el('pre', { class: 'diagnose', text: 'Lade …' });
+  const client = {};
+  try {
+    client.top_gleicher_ursprung = window.top === window ? 'kein iframe' : (window.top.location.origin === location.origin);
+    client.top_url_pfad = window.top.location.pathname;
+    client.top_url_abfrage = window.top.location.search || '(leer)';
+  } catch (e) { client.top_zugriff = `nicht möglich: ${e.name}`; }
+  client.eigene_url = location.pathname + location.search;
+  client.qr_link_beim_start = z.deepLink || '(keiner – Seite über ein Etikett öffnen)';
+  client.qr_basis = app.qrBasis();
+  client.barcode_detector = 'BarcodeDetector' in window;
+  client.kamera_api = !!navigator.mediaDevices?.getUserMedia;
+  client.decompression_stream = 'DecompressionStream' in window;
+  client.webgl2 = (() => { try { return !!document.createElement('canvas').getContext('webgl2'); } catch (_) { return false; } })();
+  client.pixel_ratio = window.devicePixelRatio;
+  client.bildschirm = `${screen.width}×${screen.height}`;
+  client.browser = navigator.userAgent;
+
+  const kameraErg = el('span', { class: 'hinweistext' });
+  const kamera = knopf('Kamera testen', async () => {
+    kameraErg.textContent = '…';
+    try { kameraErg.textContent = `OK: ${await kameraTest()}`; } catch (e) { kameraErg.textContent = `Fehler: ${e.name || ''} ${e.message}`; }
+  });
+
+  const uploadErg = el('span', { class: 'hinweistext' });
+  const mb = auswahl([[5, '5 MB'], [30, '30 MB'], [100, '100 MB']], 30);
+  const upload = knopf('Upload testen', () => mitSperre(upload, async () => {
+    const n = Number(mb.value) * 1024 * 1024;
+    const form = new FormData();
+    form.append('datei', new Blob([new Uint8Array(n)], { type: 'application/octet-stream' }), 'test.bin');
+    const t0 = performance.now();
+    uploadErg.textContent = 'läuft …';
+    try {
+      const erg = await api.api('/api/diagnose/upload', { methode: 'POST', form });
+      const s = (performance.now() - t0) / 1000;
+      uploadErg.textContent = erg.empfangen_bytes === n
+        ? `OK: ${zahl(n / 1e6, 0)} MB in ${zahl(s, 1)} s angekommen.`
+        : `Nur ${erg.empfangen_bytes} von ${n} Bytes angekommen!`;
+    } catch (e) { uploadErg.textContent = `Fehler: ${e.message}`; }
+  }));
+
+  const kopieren = knopf('Alles kopieren', async () => {
+    try { await navigator.clipboard.writeText(ausgabe.textContent); toast('Kopiert.'); } catch (_) { toast('Kopieren nicht möglich – Text markieren.', 'fehler'); }
+  });
+
+  setze(ziel,
+    abschnitt('Geräte-Test',
+      el('p', { class: 'hinweistext', text: 'Auf jedem Diensthandy einmal öffnen: Kamera und (für Bearbeiter) Upload testen. Für den QR-Test ein Etikett scannen und danach hier nachsehen: bei qr_link_beim_start muss die Kennung stehen.' }),
+      el('div', { class: 'knoepfe' }, kamera, kameraErg),
+      z.info.darf_bearbeiten ? el('div', { class: 'knoepfe' }, mb, upload, uploadErg) : null),
+    abschnitt('Technische Angaben', el('div', { class: 'knoepfe' }, kopieren), ausgabe));
+
+  try {
+    const server = await api.get('/api/diagnose');
+    ausgabe.textContent = JSON.stringify({ server, browser: client }, null, 2);
+  } catch (e) {
+    ausgabe.textContent = JSON.stringify({ server_fehler: e.message, browser: client }, null, 2);
+  }
+}

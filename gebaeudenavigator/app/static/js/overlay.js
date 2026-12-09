@@ -1,0 +1,176 @@
+// overlay.js – HTML/SVG über der 3D-Szene: Bauteil-Pins, Raumnummern,
+// Kettenlinien und Messlinie. Wird nach jedem Rendern neu positioniert.
+// Pins als HTML statt Sprites: scharf, groß antippbar, per CSS animierbar.
+
+import { el } from './dom.js';
+
+const SVG = 'http://www.w3.org/2000/svg';
+
+export class Overlay {
+  constructor(viewer, zustand, { beiMarker, beiRaum }) {
+    this.viewer = viewer;
+    this.z = zustand;
+    this.beiMarker = beiMarker;
+    this.beiRaum = beiRaum;
+    this.markerEbene = document.getElementById('overlay-marker');
+    this.raumEbene = document.getElementById('overlay-raeume');
+    this.linien = document.getElementById('overlay-linien');
+    this.marker = new Map();        // bauteil_id -> Element
+    this.raumPool = [];
+    this.markerEbene.addEventListener('click', (ev) => {
+      const m = ev.target.closest('.marker');
+      if (m) { ev.stopPropagation(); this.beiMarker(Number(m.dataset.id)); }
+    });
+    this.raumEbene.addEventListener('click', (ev) => {
+      const r = ev.target.closest('.raum-label');
+      if (r) { ev.stopPropagation(); this.beiRaum(r.dataset.nummer); }
+    });
+  }
+
+  // Pins neu aufbauen (nach Laden/Ändern der Bauteile oder Filter)
+  baueMarker() {
+    const vorhanden = new Set();
+    for (const b of this.z.bauteile.values()) {
+      vorhanden.add(b.id);
+      const typ = this.z.typen.get(b.typ_id) || { symbol: '?', farbe: '#5f6368', name: '' };
+      let m = this.marker.get(b.id);
+      if (!m) {
+        m = el('div', { class: 'marker', dataset: { id: b.id }, role: 'button', tabindex: '0' });
+        this.marker.set(b.id, m);
+        this.markerEbene.append(m);
+      }
+      m.replaceChildren(typ.symbol, el('span', { class: 'etikett', text: b.kennung }));
+      m.style.setProperty('--farbe', typ.farbe);
+      m.title = `${b.kennung} – ${b.name} (${typ.name})`;
+      m.classList.toggle('aus-betrieb', b.status === 'ausser_betrieb');
+    }
+    for (const [id, m] of this.marker) {
+      if (!vorhanden.has(id)) { m.remove(); this.marker.delete(id); }
+    }
+    this.aktualisiere();
+  }
+
+  weltHoehe(b) {
+    return this.viewer.hoehe(b.geschoss_id) + (b.z || 0);
+  }
+
+  aktualisiere() {
+    const v = this.viewer;
+    const z = this.z;
+    const dreiD = v.modus === '3d';
+    const pxm = v.pixelJeMeter();
+    const mitEtikett = pxm > 9;
+    const kette = z.kette ? new Set(z.kette.knoten.map((k) => k.id)) : null;
+    const positionen = new Map();
+
+    for (const [id, m] of this.marker) {
+      const b = z.bauteile.get(id);
+      const sichtbarGeschoss = b && (b.geschoss_id === z.aktivGeschoss || (dreiD && z.stapel !== 'einzeln'));
+      const gefiltert = b && !z.filterOk(b);
+      if (!b || !sichtbarGeschoss || (gefiltert && id !== z.auswahl)) { m.hidden = true; continue; }
+      const p = v.projiziere(b.x, b.y, this.weltHoehe(b));
+      if (!p || p.x < -40 || p.y < -40 || p.x > v.breite + 40 || p.y > v.hoehePx + 40) { m.hidden = true; continue; }
+      m.hidden = false;
+      positionen.set(id, p);
+      m.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
+      m.classList.toggle('gewaehlt', id === z.auswahl);
+      m.classList.toggle('in-kette', !!kette && kette.has(id));
+      m.classList.toggle('blass', b.geschoss_id !== z.aktivGeschoss || (!!kette && !kette.has(id) && id !== z.auswahl));
+      m.classList.toggle('mit-etikett', mitEtikett);
+    }
+    this._raeume(pxm);
+    this._linien(positionen);
+  }
+
+  pulsiere(id) {
+    const m = this.marker.get(id);
+    if (!m) return;
+    m.classList.remove('puls');
+    void m.offsetWidth;        // Animation neu starten
+    m.classList.add('puls');
+    setTimeout(() => m.classList.remove('puls'), 3800);
+  }
+
+  _raeume(pxm) {
+    const v = this.viewer, z = this.z;
+    let n = 0;
+    if (v.modus === '2d' && pxm > 5) {
+      const mitName = pxm > 16;
+      const h = v.hoehe(z.aktivGeschoss);
+      for (const r of z.raeume) {
+        if (r.geschoss_id !== z.aktivGeschoss) continue;
+        const p = v.projiziere(r.x, r.y, h);
+        if (!p || p.x < -60 || p.y < -20 || p.x > v.breite + 60 || p.y > v.hoehePx + 20) continue;
+        if (n >= 400) break;
+        let e = this.raumPool[n];
+        if (!e) { e = el('div', { class: 'raum-label' }); this.raumPool.push(e); this.raumEbene.append(e); }
+        if (e.dataset.nummer !== r.nummer || e.dataset.name !== String(mitName)) {
+          e.dataset.nummer = r.nummer;
+          e.dataset.name = String(mitName);
+          e.replaceChildren(r.nummer, mitName && r.name ? el('small', { text: r.name }) : '');
+        }
+        e.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
+        e.hidden = false;
+        n++;
+      }
+    }
+    for (let i = n; i < this.raumPool.length; i++) this.raumPool[i].hidden = true;
+  }
+
+  _linien(positionen) {
+    const z = this.z, v = this.viewer;
+    const neu = [];
+    if (z.kette) {
+      for (const [von, zu] of z.kette.kanten) {
+        const a = this._punkt(von, positionen), b = this._punkt(zu, positionen);
+        if (a && b) neu.push(linie(a, b));
+      }
+    }
+    const mess = z.aktion && z.aktion.art === 'messen' ? z.aktion.punkte : null;
+    if (mess && mess.length) {
+      const h = v.hoehe(z.aktivGeschoss);
+      const pp = mess.map((p) => v.projiziere(p.x, p.y, h)).filter(Boolean);
+      for (const p of pp) neu.push(kreis(p));
+      if (pp.length === 2) {
+        neu.push(linie(pp[0], pp[1], 'mess'));
+        const d = Math.hypot(mess[1].x - mess[0].x, mess[1].y - mess[0].y);
+        const t = document.createElementNS(SVG, 'text');
+        t.setAttribute('x', (pp[0].x + pp[1].x) / 2 + 8);
+        t.setAttribute('y', (pp[0].y + pp[1].y) / 2 - 8);
+        t.textContent = `${d.toLocaleString('de-DE', { maximumFractionDigits: 2 })} m`;
+        neu.push(t);
+      }
+    }
+    if (z.vorschau) {
+      const p = v.projiziere(z.vorschau.x, z.vorschau.y, v.hoehe(z.vorschau.geschoss_id));
+      if (p) {
+        const c = kreis(p);
+        c.setAttribute('r', 10);
+        c.setAttribute('class', 'vorschau');
+        neu.push(c);
+      }
+    }
+    this.linien.replaceChildren(...neu);
+  }
+
+  _punkt(id, positionen) {
+    if (positionen.has(id)) return positionen.get(id);
+    const k = this.z.kette.knoten.find((x) => x.id === id);
+    if (!k) return null;
+    return this.viewer.projiziere(k.x, k.y, this.viewer.hoehe(k.geschoss_id) + (k.z || 0));
+  }
+}
+
+function linie(a, b, klasse) {
+  const l = document.createElementNS(SVG, 'line');
+  l.setAttribute('x1', a.x); l.setAttribute('y1', a.y);
+  l.setAttribute('x2', b.x); l.setAttribute('y2', b.y);
+  if (klasse) l.setAttribute('class', klasse);
+  return l;
+}
+
+function kreis(p) {
+  const c = document.createElementNS(SVG, 'circle');
+  c.setAttribute('cx', p.x); c.setAttribute('cy', p.y); c.setAttribute('r', 4);
+  return c;
+}

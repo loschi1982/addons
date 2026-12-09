@@ -1,0 +1,450 @@
+// main.js – Einstieg: Zustand, Szene laden, Bedienung verdrahten.
+
+import * as api from './api.js';
+import { el, setze, $, toast, fehler, istHandy, speicher } from './dom.js';
+import { ladeAnsicht } from './geometrie.js';
+import { Viewer } from './viewer.js';
+import { Overlay } from './overlay.js';
+import { Panel } from './panel.js';
+import { oeffneScanner, kennungAusText } from './scanner.js';
+import { oeffneVerwaltung } from './verwaltung.js';
+
+// --- Zustand ------------------------------------------------------------------
+
+const z = {
+  info: null,
+  gebaeude: null,
+  alleGebaeude: [],
+  geschosse: [],
+  typen: new Map(),
+  anlagen: new Map(),
+  bauteile: new Map(),
+  raeume: [],
+  aktivGeschoss: null,
+  stapel: speicher('stapel') || 'alle',
+  auswahl: null,
+  kette: null,
+  aktion: null,              // {art: 'setzen'|'verschieben'|'verknuepfen'|'messen', …}
+  vorschau: null,
+  filter: { typen: new Set(), ausserBetrieb: true },
+  geschossNachId(id) { return this.geschosse.find((g) => g.id === id); },
+  filterOk(b) {
+    if (this.filter.typen.has(b.typ_id)) return false;
+    if (!this.filter.ausserBetrieb && b.status === 'ausser_betrieb') return false;
+    return true;
+  },
+};
+
+const viewer = new Viewer($('#leinwand'), () => overlay?.aktualisiere());
+let overlay = null;
+
+// --- App-Funktionen (vom Panel und der Verwaltung genutzt) -------------------
+
+const app = {
+  z,
+  viewer,
+
+  async ladeSzene({ einpassen = false } = {}) {
+    const s = await api.get(`/api/szene${api.qs({ gebaeude_id: z.gebaeude?.id })}`);
+    z.gebaeude = s.gebaeude;
+    z.alleGebaeude = s.alle_gebaeude;
+    z.geschosse = s.geschosse;
+    z.typen = new Map(s.typen.map((t) => [t.id, t]));
+    z.anlagen = new Map(s.anlagen.map((a) => [a.id, a]));
+    z.bauteile = new Map(s.bauteile.map((b) => [b.id, b]));
+    z.raeume = s.raeume;
+    $('#geb-name').textContent = z.gebaeude.name;
+    document.title = `Gebäudenavigator – ${z.gebaeude.name}`;
+    if (!z.geschossNachId(z.aktivGeschoss)) {
+      const gemerkt = Number(speicher('geschoss'));
+      z.aktivGeschoss = z.geschossNachId(gemerkt) ? gemerkt
+        : (z.geschosse.find((g) => g.hoehe_m === 0) || z.geschosse[0])?.id ?? null;
+    }
+    viewer.setzeGeschosse(z.geschosse);
+    viewer.setzeAktiv(z.aktivGeschoss);
+    zeichneGeschossWahl();
+    zeigeLeer();
+    overlay.baueMarker();
+    await ladePlaene();
+    if (einpassen) viewer.einpassen();
+  },
+
+  waehleGeschoss(id, { einpassen = false } = {}) {
+    z.aktivGeschoss = id;
+    speicher('geschoss', String(id));
+    viewer.setzeAktiv(id);
+    zeichneGeschossWahl();
+    zeigeLeer();
+    if (einpassen) viewer.einpassen();
+    overlay.aktualisiere();
+  },
+
+  async zeigeBauteil(id, { fliegen = true } = {}) {
+    let b = z.bauteile.get(id);
+    if (!b) {
+      try { b = await api.get(`/api/bauteile/${id}`); } catch (e) { fehler(e); return; }
+    }
+    if (b.geschoss_id !== z.aktivGeschoss) app.waehleGeschoss(b.geschoss_id);
+    z.auswahl = id;
+    if (fliegen) viewer.fliegeZu(b.x, b.y, viewer.hoehe(b.geschoss_id) + (b.z || 0));
+    overlay.aktualisiere();
+    setTimeout(() => overlay.pulsiere(id), fliegen ? 500 : 0);
+    panel.zeigeBauteil(id);
+  },
+
+  async zeigeKennung(k) {
+    try {
+      const b = await api.get(`/api/bauteile/kennung/${encodeURIComponent(k)}`);
+      app.zeigeBauteil(b.id);
+    } catch (e) {
+      if (e.status === 404 && e.daten?.vorrat) {
+        if (z.info.darf_bearbeiten) {
+          app.starteSetzen({ kennung: k });
+        } else {
+          toast(`Etikett ${k} ist noch keinem Bauteil zugeordnet.`, 'fehler');
+        }
+      } else fehler(e);
+    }
+  },
+
+  zeigeRaum(nummer) {
+    const raum = z.raeume.find((r) => r.nummer === nummer && r.geschoss_id === z.aktivGeschoss)
+      || z.raeume.find((r) => r.nummer === nummer);
+    if (!raum) { toast(`Raum ${nummer} nicht gefunden.`, 'fehler'); return; }
+    if (raum.geschoss_id !== z.aktivGeschoss) app.waehleGeschoss(raum.geschoss_id);
+    viewer.fliegeZu(raum.x, raum.y, viewer.hoehe(raum.geschoss_id), { naheM: 25 });
+    panel.zeigeRaum(raum);
+  },
+
+  auswahlAufheben() {
+    z.auswahl = null;
+    z.kette = null;
+    app.beendeAktion();
+    overlay.aktualisiere();
+  },
+
+  bauteilAktualisiert(b) {
+    const kurz = { id: b.id, kennung: b.kennung, name: b.name, typ_id: b.typ_id, anlage_id: b.anlage_id,
+      geschoss_id: b.geschoss_id, x: b.x, y: b.y, z: b.z, raum: b.raum, status: b.status };
+    if (b.status === 'entfernt') z.bauteile.delete(b.id); else z.bauteile.set(b.id, kurz);
+    z.auswahl = b.id;
+    z.vorschau = null;
+    if (b.geschoss_id !== z.aktivGeschoss) app.waehleGeschoss(b.geschoss_id);
+    overlay.baueMarker();
+    zeichneGeschossWahl();
+  },
+
+  bauteilEntfernt(id) {
+    z.bauteile.delete(id);
+    overlay.baueMarker();
+  },
+
+  setzeKette(k) {
+    z.kette = k;
+    overlay.aktualisiere();
+  },
+
+  zeigeAlle3D() {
+    setzeModus('3d');
+    setzeStapel('alle');
+    viewer.einpassen();
+  },
+
+  // --- Aktionen im Plan ----------------------------------------------------
+
+  starteSetzen(vorgabe = {}) {
+    if (!z.aktivGeschoss) { toast('Bitte zuerst in der Verwaltung ein Geschoss anlegen.', 'fehler'); return; }
+    const text = vorgabe.kennung
+      ? `Neues Etikett ${vorgabe.kennung}: Geschoss wählen und die Stelle im Plan antippen.`
+      : 'Tippe auf die Stelle im Plan, an der das Bauteil sitzt.';
+    setzeAktion({ art: 'setzen', vorgabe }, text);
+  },
+
+  starteVerschieben(b) {
+    setzeAktion({ art: 'verschieben', bauteil: b }, `Neue Position für ${b.kennung} antippen (Geschoss vorher oben wählen).`);
+  },
+
+  starteVerknuepfen(b, beiZiel) {
+    setzeAktion({ art: 'verknuepfen', bauteil: b, beiZiel }, `Tippe auf das Bauteil, das mit ${b.kennung} verknüpft werden soll.`);
+  },
+
+  beendeAktion() {
+    z.aktion = null;
+    z.vorschau = null;
+    $('#overlay').classList.remove('durchlaessig');
+    $('#hinweis').hidden = true;
+    $('#btn-messen').classList.remove('aktiv');
+    overlay?.aktualisiere();
+  },
+
+  druckeEtiketten(kennungen, groesse) {
+    const basis = qrBasis();
+    const cm = groesse || Number(speicher('etikett_cm')) || 4;
+    window.open(api.url(`/api/etiketten${api.qs({ kennungen: kennungen.join(','), groesse_cm: cm, basis })}`), '_blank', 'noopener');
+  },
+
+  qrBasis,
+};
+
+const panel = new Panel(app);
+app.panel = panel;
+overlay = new Overlay(viewer, z, {
+  beiMarker: (id) => {
+    if (z.aktion?.art === 'verknuepfen') {
+      if (id === z.aktion.bauteil.id) return;
+      z.aktion.beiZiel(id);
+      return;
+    }
+    app.zeigeBauteil(id, { fliegen: false });
+  },
+  beiRaum: (nummer) => app.zeigeRaum(nummer),
+});
+
+// --- Pläne laden ----------------------------------------------------------
+
+async function ladePlaene() {
+  const reihenfolge = [...z.geschosse].sort((a, b) => (a.id === z.aktivGeschoss ? -1 : b.id === z.aktivGeschoss ? 1 : 0));
+  let ersterPlan = !viewer.hatIrgendeinPlan();
+  for (const g of reihenfolge) {
+    if (!g.plan?.ansicht_hash) { viewer.entfernePlan(g.id); continue; }
+    if (viewer.hatPlan(g.id, g.plan.ansicht_hash)) continue;
+    try {
+      const daten = await ladeAnsicht(g.plan.id, g.plan.ansicht_hash);
+      viewer.setzePlan(g.id, daten, g.plan.ansicht_hash);
+      if (ersterPlan) { viewer.einpassen(); ersterPlan = false; }
+    } catch (e) { fehler(e); }
+  }
+}
+
+// --- Oberfläche ---------------------------------------------------------------
+
+function zeichneGeschossWahl() {
+  const anzahl = new Map();
+  for (const b of z.bauteile.values()) anzahl.set(b.geschoss_id, (anzahl.get(b.geschoss_id) || 0) + 1);
+  setze($('#geschoss-wahl'), z.geschosse.map((g) => el('button', {
+    class: 'chip' + (g.id === z.aktivGeschoss ? ' aktiv' : ''), type: 'button', role: 'tab',
+    'aria-selected': String(g.id === z.aktivGeschoss), title: g.name,
+    onclick: () => app.waehleGeschoss(g.id, { einpassen: viewer.modus === '2d' }),
+  }, g.kurz, anzahl.get(g.id) ? el('span', { class: 'zahl', text: String(anzahl.get(g.id)) }) : null)));
+}
+
+function zeigeLeer() {
+  const leer = $('#leer');
+  const g = z.geschossNachId(z.aktivGeschoss);
+  if (!z.geschosse.length) {
+    setze(leer, el('strong', { text: 'Noch keine Geschosse angelegt.' }),
+      el('span', { text: 'In der Verwaltung Geschosse anlegen und die DWG-Grundrisse hochladen.' }),
+      z.info?.darf_bearbeiten ? el('button', { class: 'knopf primaer', type: 'button', onclick: () => oeffneVerwaltung(app) }, 'Zur Verwaltung') : null);
+    leer.hidden = false;
+  } else if (g && !g.plan && !g.laeuft) {
+    setze(leer, el('strong', { text: `${g.name}: noch kein Plan.` }),
+      el('span', { text: 'Bauteile lassen sich trotzdem setzen – ein Grundriss hilft aber sehr.' }));
+    leer.hidden = false;
+  } else {
+    leer.hidden = true;
+  }
+}
+
+function setzeModus(modus) {
+  speicher('modus', modus);
+  for (const b of document.querySelectorAll('#modus-wahl button')) b.classList.toggle('aktiv', b.dataset.modus === modus);
+  $('#stapel-wahl').hidden = modus !== '3d';
+  if (viewer.modus !== modus) viewer.setzeModus(modus);
+  overlay.aktualisiere();
+}
+
+function setzeStapel(stapel) {
+  z.stapel = stapel;
+  speicher('stapel', stapel);
+  for (const b of document.querySelectorAll('#stapel-wahl button')) b.classList.toggle('aktiv', b.dataset.stapel === stapel);
+  viewer.setzeStapel(stapel);
+  overlay.aktualisiere();
+}
+
+function setzeAktion(aktion, text) {
+  z.aktion = aktion;
+  z.vorschau = null;
+  // Beim Setzen/Verschieben/Messen gehen Tipps auf Pins/Raumnummern in den Plan
+  // (zwei Schieber direkt nebeneinander sind normal); beim Verknüpfen nicht.
+  $('#overlay').classList.toggle('durchlaessig', aktion.art !== 'verknuepfen');
+  const h = $('#hinweis');
+  setze(h, el('span', { text }), el('button', { type: 'button', onclick: () => app.beendeAktion() }, 'Abbrechen'));
+  h.hidden = false;
+  overlay.aktualisiere();
+}
+
+function naechsterRaum(geschossId, x, y, maxM = 12) {
+  let best = null, bestD = maxM;
+  for (const r of z.raeume) {
+    if (r.geschoss_id !== geschossId) continue;
+    const d = Math.hypot(r.x - x, r.y - y);
+    if (d < bestD) { best = r; bestD = d; }
+  }
+  return best;
+}
+
+async function tippen(cx, cy) {
+  const a = z.aktion;
+  if (!a) {
+    if (z.kette) app.setzeKette(null);
+    return;
+  }
+  const p = viewer.bodenPunkt(cx, cy, z.aktivGeschoss);
+  if (!p) return;
+  if (a.art === 'setzen') {
+    const raum = a.vorgabe.raum || naechsterRaum(z.aktivGeschoss, p.x, p.y)?.nummer || '';
+    app.beendeAktion();
+    z.vorschau = { x: p.x, y: p.y, geschoss_id: z.aktivGeschoss };
+    overlay.aktualisiere();
+    panel.formular(null, { ...a.vorgabe, geschoss_id: z.aktivGeschoss, x: round(p.x), y: round(p.y), raum });
+  } else if (a.art === 'verschieben') {
+    const b = a.bauteil;
+    app.beendeAktion();
+    try {
+      const erg = await api.patch(`/api/bauteile/${b.id}`, { version: b.version, x: round(p.x), y: round(p.y), geschoss_id: z.aktivGeschoss });
+      app.bauteilAktualisiert(erg);
+      panel.b = erg;
+      panel.render(erg);
+      toast(`${b.kennung} verschoben.`);
+    } catch (e) {
+      if (e.status === 409) { toast('Inzwischen geändert – bitte erneut versuchen.', 'fehler'); panel.zeigeBauteil(b.id); } else fehler(e);
+    }
+  } else if (a.art === 'messen') {
+    a.punkte = a.punkte.length >= 2 ? [p] : [...a.punkte, p];
+    overlay.aktualisiere();
+  }
+}
+
+const round = (v) => Math.round(v * 1000) / 1000;
+
+function qrBasis() {
+  const gemerkt = speicher('qr_basis');
+  if (gemerkt) return gemerkt;
+  if (z.info?.qr_basis_url) return z.info.qr_basis_url;
+  try {
+    if (window.top !== window && window.top.location.origin === location.origin) {
+      return window.top.location.origin + window.top.location.pathname;
+    }
+  } catch (_) { /* fremder Ursprung */ }
+  return location.origin + location.pathname;
+}
+
+// Deep-Link: ?b=LH-0042 – im HA-Panel steht der Parameter in der äußeren URL
+function deepLink() {
+  const quellen = [];
+  try { if (window.top !== window) quellen.push(window.top.location); } catch (_) { /* fremder Ursprung */ }
+  quellen.push(window.location);
+  for (const ort of quellen) {
+    const b = new URLSearchParams(ort.search).get('b');
+    if (b) {
+      z.deepLink = { quelle: ort === window.location ? 'iframe' : 'haupt-url', wert: b };
+      try {
+        const u = new URL(ort.href);
+        u.searchParams.delete('b');
+        const h = ort === window.location ? window.history : window.top.history;
+        h.replaceState(h.state, '', u.pathname + u.search + u.hash);
+      } catch (_) { /* nicht schlimm */ }
+      return kennungAusText(b);
+    }
+  }
+  return null;
+}
+
+// --- Verdrahtung ------------------------------------------------------------------
+
+function verdrahte() {
+  // Vom Panel verdeckten Bereich an den Viewer melden (Bauteil landet nicht unter dem Sheet)
+  const panelEl = $('#panel'), buehne = $('#buehne');
+  new ResizeObserver(() => {
+    if (panelEl.hidden) { viewer.setzeVerdeckt(0, 0); return; }
+    const p = panelEl.getBoundingClientRect(), b = buehne.getBoundingClientRect();
+    if (p.width >= b.width * 0.9) viewer.setzeVerdeckt(0, b.bottom - p.top);
+    else viewer.setzeVerdeckt(b.right - p.left, 0);
+  }).observe(panelEl);
+
+  let start = null;
+  const leinwand = $('#leinwand');
+  leinwand.addEventListener('pointerdown', (e) => { start = { x: e.clientX, y: e.clientY, t: Date.now() }; });
+  leinwand.addEventListener('pointerup', (e) => {
+    if (!start) return;
+    const weit = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+    if (weit < 8 && Date.now() - start.t < 700) tippen(e.clientX, e.clientY);
+    start = null;
+  });
+
+  for (const b of document.querySelectorAll('#modus-wahl button')) b.addEventListener('click', () => setzeModus(b.dataset.modus));
+  for (const b of document.querySelectorAll('#stapel-wahl button')) b.addEventListener('click', () => setzeStapel(b.dataset.stapel));
+
+  const suche = $('#suche');
+  let timer = null;
+  const suchen = async () => {
+    const q = suche.value.trim();
+    if (!q) return;
+    try {
+      const erg = await api.get(`/api/suche${api.qs({ q, gebaeude_id: z.gebaeude.id })}`);
+      const exakt = erg.bauteile.length && erg.bauteile[0].kennung === q.toUpperCase();
+      if (exakt) app.zeigeBauteil(erg.bauteile[0].id);
+      else panel.zeigeTreffer(erg, q);
+    } catch (e) { fehler(e); }
+  };
+  suche.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(suchen, 300); });
+  suche.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(timer); suchen(); suche.blur(); } });
+
+  $('#btn-scan').addEventListener('click', () => oeffneScanner((k) => app.zeigeKennung(k)));
+  $('#btn-verwaltung').addEventListener('click', () => oeffneVerwaltung(app));
+  $('#btn-messen').addEventListener('click', () => {
+    if (z.aktion?.art === 'messen') { app.beendeAktion(); return; }
+    setzeAktion({ art: 'messen', punkte: [] }, 'Zwei Punkte antippen – Abstand in Metern.');
+    $('#btn-messen').classList.add('aktiv');
+  });
+  $('#btn-filter').addEventListener('click', zeigeFilter);
+  $('#fab-neu').addEventListener('click', () => app.starteSetzen());
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && z.aktion) app.beendeAktion(); });
+}
+
+function zeigeFilter() {
+  const typen = [...z.typen.values()];
+  const zeilen = typen.map((t) => {
+    const cb = el('input', { type: 'checkbox', checked: !z.filter.typen.has(t.id) });
+    cb.addEventListener('change', () => {
+      if (cb.checked) z.filter.typen.delete(t.id); else z.filter.typen.add(t.id);
+      overlay.aktualisiere();
+    });
+    return el('li', {}, el('label', { style: { display: 'flex', gap: '10px', alignItems: 'center', flex: '1' } }, cb,
+      el('span', { class: 'typ-punkt', style: { '--farbe': t.farbe } }, t.symbol), t.name));
+  });
+  const ausser = el('input', { type: 'checkbox', checked: z.filter.ausserBetrieb });
+  ausser.addEventListener('change', () => { z.filter.ausserBetrieb = ausser.checked; overlay.aktualisiere(); });
+  panel.zeige(
+    el('h2', { text: 'Filter' }),
+    el('ul', { class: 'liste' }, zeilen),
+    el('label', { style: { display: 'flex', gap: '10px', marginTop: '12px' } }, ausser, 'Bauteile „außer Betrieb“ zeigen'),
+    el('div', { class: 'knoepfe' },
+      el('button', { class: 'knopf', type: 'button', onclick: () => { z.filter.typen.clear(); zeigeFilter(); overlay.aktualisiere(); } }, 'Alle zeigen')),
+  );
+}
+
+async function start() {
+  verdrahte();
+  try {
+    z.info = await api.get('/api/info');
+  } catch (e) {
+    setze($('#leer'), el('strong', { text: 'Keine Verbindung zum Add-on.' }), el('span', { text: e.message }));
+    $('#leer').hidden = false;
+    return;
+  }
+  $('#fab-neu').hidden = !z.info.darf_bearbeiten;
+  const modus = speicher('modus') || (istHandy() ? '2d' : '3d');
+  setzeStapel(z.stapel);
+  setzeModus(modus);
+  try {
+    await app.ladeSzene({ einpassen: true });
+  } catch (e) {
+    fehler(e);
+    return;
+  }
+  const k = deepLink();
+  if (k) app.zeigeKennung(k);
+}
+
+start();

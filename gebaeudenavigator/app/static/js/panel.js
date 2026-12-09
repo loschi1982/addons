@@ -1,0 +1,434 @@
+// panel.js – Seitenpanel (PC) bzw. Bottom-Sheet (Handy):
+// Suchtreffer, Bauteil-Karte, Formular, Ketten, Verknüpfen, Räume.
+
+import * as api from './api.js';
+import { el, setze, $, toast, fehler, zahl, datum, auswahl } from './dom.js';
+import { verkleinereBild } from './foto.js';
+
+const ART_TEXT = {
+  versorgt: { aus: 'versorgt →', ein: '← versorgt von' },
+  gehoert_zu: { aus: 'gehört zu →', ein: '← umfasst' },
+  siehe_auch: { aus: 'siehe auch', ein: 'siehe auch' },
+};
+const ABSPERR_TYPEN = new Set(['schieber', 'sicherung', 'uv', 'hv']);
+const STATUS_TEXT = { in_betrieb: 'in Betrieb', ausser_betrieb: 'außer Betrieb', entfernt: 'entfernt' };
+
+export class Panel {
+  constructor(app) {
+    this.app = app;
+    this.el = $('#panel');
+    this.inhalt = $('#panel-inhalt');
+    this.b = null;
+    $('#panel-zu').addEventListener('click', () => this.schliesse());
+    $('#panel-groesse').addEventListener('click', () => this.el.classList.toggle('gross'));
+  }
+
+  get z() { return this.app.z; }
+  get darf() { return !!this.z.info?.darf_bearbeiten; }
+
+  zeige(...kinder) {
+    setze(this.inhalt, ...kinder);
+    this.el.hidden = false;
+    this.inhalt.scrollTop = 0;
+    $('#fab-neu').classList.add('panel-offen');
+  }
+
+  schliesse() {
+    this.el.hidden = true;
+    this.el.classList.remove('gross');
+    $('#fab-neu').classList.remove('panel-offen');
+    this.b = null;
+    this.app.auswahlAufheben();
+  }
+
+  typ(id) { return this.z.typen.get(id) || { name: '?', symbol: '?', farbe: '#5f6368', felder: [], schluessel: '' }; }
+
+  punkt(typ) {
+    return el('span', { class: 'typ-punkt', style: { '--farbe': typ.farbe } }, typ.symbol);
+  }
+
+  ortText(b) {
+    const g = this.z.geschossNachId(b.geschoss_id);
+    return [g?.kurz || g?.name, b.raum].filter(Boolean).join(' · ');
+  }
+
+  // --- Suchtreffer --------------------------------------------------------
+
+  zeigeTreffer(erg, q) {
+    const teile = [el('h2', { text: `Suche „${q}“` })];
+    if (!erg.bauteile.length && !erg.raeume.length) {
+      teile.push(el('p', { class: 'hinweistext', text: 'Nichts gefunden.' }));
+    }
+    if (erg.bauteile.length) {
+      teile.push(el('h3', { text: `Bauteile (${erg.bauteile.length})` }));
+      teile.push(el('ul', { class: 'liste' }, erg.bauteile.map((b) => this.bauteilZeile(b))));
+    }
+    if (erg.raeume.length) {
+      teile.push(el('h3', { text: `Räume (${erg.raeume.length})` }));
+      teile.push(el('ul', { class: 'liste' }, erg.raeume.map((r) => el('li', { onclick: () => this.app.zeigeRaum(r.nummer) },
+        el('span', { class: 'typ-punkt', style: { '--farbe': '#8796a8' } }, 'R'),
+        el('div', { class: 'haupt' }, el('div', { text: r.nummer }),
+          el('div', { class: 'neben', text: [r.name, this.z.geschossNachId(r.geschoss_id)?.kurz].filter(Boolean).join(' · ') }))))));
+    }
+    this.zeige(...teile);
+  }
+
+  bauteilZeile(b, extra) {
+    const typ = this.typ(b.typ_id);
+    return el('li', { onclick: () => this.app.zeigeBauteil(b.id) },
+      this.punkt(typ),
+      el('div', { class: 'haupt' },
+        el('div', { text: `${b.kennung} – ${b.name}` }),
+        el('div', { class: 'neben', text: [typ.name, this.ortText(b)].filter(Boolean).join(' · ') })),
+      extra || null);
+  }
+
+  // --- Bauteil-Karte ------------------------------------------------------
+
+  async zeigeBauteil(id) {
+    this.ladeId = id;
+    if (!this.b || this.b.id !== id) this.zeige(el('p', { class: 'hinweistext' }, el('span', { class: 'lade' }), ' lädt …'));
+    try {
+      const b = await api.get(`/api/bauteile/${id}`);
+      if (this.ladeId !== id) return;
+      this.b = b;
+      this.render(b);
+    } catch (e) { fehler(e); }
+  }
+
+  render(b) {
+    const typ = this.typ(b.typ_id);
+    const anlage = this.z.anlagen.get(b.anlage_id);
+    const g = this.z.geschossNachId(b.geschoss_id);
+    const raum = this.z.raeume.find((r) => r.nummer === b.raum && r.geschoss_id === b.geschoss_id);
+    const eig = [
+      ['Geschoss', g ? `${g.name}` : '–'],
+      ['Raum', b.raum ? (raum?.name ? `${b.raum} (${raum.name})` : b.raum) : '–'],
+      ['Höhe über Boden', `${zahl(b.z)} m`],
+      ['Anlage', anlage ? anlage.name : '–'],
+      ...Object.entries(b.felder || {}).filter(([, w]) => w).map(([k, w]) => [k, w]),
+    ];
+    if (b.beschreibung) eig.push(['Beschreibung', b.beschreibung]);
+
+    const knoepfe = [
+      el('button', { class: 'knopf', type: 'button', onclick: () => this.app.zeigeBauteil(b.id, { fliegen: true }) }, 'Im Plan zeigen'),
+      el('button', { class: 'knopf kette', type: 'button', onclick: () => this.zeigeKette('auf') }, 'Was sperrt das ab?'),
+      el('button', { class: 'knopf kette', type: 'button', onclick: () => this.zeigeKette('ab') }, 'Was hängt dran?'),
+    ];
+    const bearbeiten = this.darf && b.status !== 'entfernt' ? [
+      el('button', { class: 'knopf', type: 'button', onclick: () => this.formular(b) }, 'Bearbeiten'),
+      el('button', { class: 'knopf', type: 'button', onclick: () => this.app.starteVerschieben(b) }, 'Verschieben'),
+      el('button', { class: 'knopf', type: 'button', onclick: () => this.verknuepfen(b) }, 'Verknüpfen'),
+      this.fotoKnopf(b),
+      el('button', { class: 'knopf', type: 'button', onclick: () => this.app.druckeEtiketten([b.kennung]) }, 'Etikett'),
+      el('button', { class: 'knopf gefahr', type: 'button', onclick: () => this.entfernen(b) }, 'Entfernen'),
+    ] : [];
+
+    this.zeige(
+      el('div', { class: 'kopfzeile' }, this.punkt(typ),
+        el('div', {}, el('div', { class: 'kennung-gross', text: b.kennung }), el('div', { class: 'unterzeile', text: typ.name }))),
+      el('h2', { text: b.name }),
+      b.status !== 'in_betrieb' ? el('span', { class: 'badge fehler', text: STATUS_TEXT[b.status] || b.status }) : null,
+      b.zugang ? el('div', { class: 'zugang' }, el('b', { text: 'Zugang' }), b.zugang) : null,
+      el('dl', { class: 'eigenschaften' }, eig.map(([k, w]) => [el('dt', { text: k }), el('dd', { text: w })])),
+      el('div', { class: 'knoepfe' }, knoepfe),
+      bearbeiten.length ? el('div', { class: 'knoepfe' }, bearbeiten) : null,
+      this.anhaenge(b),
+      this.verknuepfungen(b),
+      this.historie(b),
+    );
+  }
+
+  anhaenge(b) {
+    if (!b.anhaenge.length) return null;
+    return el('section', {},
+      el('h3', { text: `Fotos & Dokumente (${b.anhaenge.length})` }),
+      el('div', { class: 'fotos' }, b.anhaenge.map((a) => {
+        const href = api.url(`/api/anhaenge/${a.id}/datei`);
+        const inhalt = a.mime.startsWith('image/')
+          ? el('a', { href, target: '_blank', rel: 'noopener', title: a.titel || 'Foto' }, el('img', { src: href, alt: a.titel || 'Foto', loading: 'lazy' }))
+          : el('a', { class: 'datei', href, target: '_blank', rel: 'noopener', title: a.titel || 'PDF' }, 'PDF');
+        return inhalt;
+      })));
+  }
+
+  verknuepfungen(b) {
+    const liste = b.verknuepfungen;
+    return el('section', {},
+      el('h3', { text: `Verknüpfungen (${liste.length})` }),
+      liste.length ? el('ul', { class: 'liste' }, liste.map((v) => el('li', { onclick: () => this.app.zeigeBauteil(v.bauteil_id) },
+        el('span', { class: 'richtung', text: ART_TEXT[v.art]?.[v.richtung] || v.art }),
+        this.punkt(this.typ(v.typ_id)),
+        el('div', { class: 'haupt' }, el('div', { text: `${v.kennung} – ${v.name}` }),
+          v.notiz ? el('div', { class: 'neben', text: v.notiz }) : null),
+        this.darf ? el('button', {
+          class: 'weg', type: 'button', title: 'Verknüpfung lösen', 'aria-label': 'Verknüpfung lösen',
+          onclick: (ev) => { ev.stopPropagation(); this.loeseVerknuepfung(v); },
+        }, '×') : null)))
+        : el('p', { class: 'hinweistext', text: 'Noch keine. Über „Verknüpfen“ z. B. festhalten, welcher Schieber diesen Strang absperrt.' }));
+  }
+
+  historie(b) {
+    if (!b.historie.length) return null;
+    return el('details', {},
+      el('summary', { class: 'hinweistext', text: `Historie (${b.historie.length})` }),
+      el('ul', { class: 'liste historie' }, b.historie.map((h) => el('li', {},
+        `${datum(h.zeit)} · ${h.benutzer || '?'} · ${h.aktion}`,
+        Object.keys(h.details || {}).length ? el('div', { text: beschreibeDetails(h.details) }) : null))));
+  }
+
+  fotoKnopf(b) {
+    const eingabe = el('input', { type: 'file', accept: 'image/*,application/pdf', hidden: true });
+    eingabe.addEventListener('change', async () => {
+      const datei = eingabe.files[0];
+      if (!datei) return;
+      try {
+        toast('Wird hochgeladen …');
+        const blob = datei.type.startsWith('image/') ? await verkleinereBild(datei) : datei;
+        const form = new FormData();
+        form.append('datei', blob, blob.name || datei.name || 'foto.jpg');
+        form.append('titel', '');
+        await api.api(`/api/bauteile/${b.id}/anhaenge`, { methode: 'POST', form });
+        toast('Gespeichert.');
+        this.zeigeBauteil(b.id);
+      } catch (e) { fehler(e); }
+    });
+    return el('button', { class: 'knopf', type: 'button', onclick: () => eingabe.click() }, 'Foto', eingabe);
+  }
+
+  async loeseVerknuepfung(v) {
+    if (!confirm(`Verknüpfung mit ${v.kennung} lösen?`)) return;
+    try {
+      await api.del(`/api/verknuepfungen/${v.id}`);
+      this.zeigeBauteil(this.b.id);
+    } catch (e) { fehler(e); }
+  }
+
+  async entfernen(b) {
+    if (!confirm(`${b.kennung} „${b.name}“ als entfernt markieren? (Historie und Kennung bleiben erhalten.)`)) return;
+    try {
+      await api.del(`/api/bauteile/${b.id}`);
+      this.app.bauteilEntfernt(b.id);
+      this.schliesse();
+      toast(`${b.kennung} entfernt.`);
+    } catch (e) { fehler(e); }
+  }
+
+  // --- Ketten -------------------------------------------------------------
+
+  async zeigeKette(richtung) {
+    const b = this.b;
+    if (!b) return;
+    try {
+      const k = await api.get(`/api/bauteile/${b.id}/kette?richtung=${richtung}`);
+      this.app.setzeKette(k);
+      const andere = k.knoten.filter((x) => x.id !== b.id);
+      const geschosse = new Set(k.knoten.map((x) => x.geschoss_id));
+      const titel = richtung === 'auf' ? `Was versorgt ${b.kennung}?` : `Was hängt an ${b.kennung}?`;
+      const teile = [
+        el('button', { class: 'knopf', type: 'button', onclick: () => { this.app.setzeKette(null); this.render(b); } }, '← zurück'),
+        el('h2', { text: titel }),
+      ];
+      if (!andere.length) {
+        teile.push(el('p', { class: 'hinweistext', text: richtung === 'auf'
+          ? 'Keine vorgelagerten Bauteile verknüpft. Mit „Verknüpfen → wird versorgt von …“ festhalten, woher dieses Bauteil kommt.'
+          : 'Nichts verknüpft, was von diesem Bauteil versorgt wird.' }));
+      } else {
+        if (richtung === 'auf') {
+          const sperren = andere.filter((x) => ABSPERR_TYPEN.has(this.typ(x.typ_id).schluessel));
+          if (sperren.length) {
+            teile.push(el('h3', { text: 'Absperren / Abschalten über' }));
+            teile.push(el('ul', { class: 'liste' }, sperren.map((x) => this.bauteilZeile(x, el('span', { class: 'neben', text: `Stufe ${x.tiefe}` })))));
+          }
+        }
+        teile.push(el('h3', { text: `Ganze Kette (${andere.length})` }));
+        teile.push(el('ul', { class: 'liste' }, andere.map((x) => this.bauteilZeile(x, el('span', { class: 'neben', text: `Stufe ${x.tiefe}` })))));
+        if (geschosse.size > 1) {
+          teile.push(el('div', { class: 'warnung' }, 'Die Kette geht über mehrere Geschosse. ',
+            el('button', { class: 'knopf', type: 'button', onclick: () => this.app.zeigeAlle3D() }, 'In 3D zeigen')));
+        }
+      }
+      this.zeige(...teile);
+    } catch (e) { fehler(e); }
+  }
+
+  // --- Verknüpfen -----------------------------------------------------------
+
+  verknuepfen(b) {
+    const art = auswahl([
+      ['wird_versorgt', `${b.kennung} wird versorgt von … (z. B. Schieber, UV)`],
+      ['versorgt', `${b.kennung} versorgt … (z. B. Strang, Verbraucher)`],
+      ['gehoert_zu', `${b.kennung} gehört zu …`],
+      ['siehe_auch', 'siehe auch …'],
+    ], 'wird_versorgt');
+    const notiz = el('input', { type: 'text', maxlength: 500, placeholder: 'Notiz (optional), z. B. „sperrt Strang Ost“' });
+    const suche = el('input', { type: 'search', placeholder: 'Anderes Bauteil suchen (Kennung, Name …)' });
+    const treffer = el('ul', { class: 'liste' });
+    const anlegen = async (zielId) => {
+      const a = art.value;
+      const daten = a === 'wird_versorgt'
+        ? { von_id: zielId, zu_id: b.id, art: 'versorgt' }
+        : { von_id: b.id, zu_id: zielId, art: a };
+      try {
+        await api.post('/api/verknuepfungen', { ...daten, notiz: notiz.value.trim() });
+        toast('Verknüpft.');
+        this.app.beendeAktion();
+        this.zeigeBauteil(b.id);
+      } catch (e) { fehler(e); }
+    };
+    let timer = null;
+    suche.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const q = suche.value.trim();
+        if (!q) { treffer.replaceChildren(); return; }
+        try {
+          const erg = await api.get(`/api/suche${api.qs({ q, gebaeude_id: this.z.gebaeude.id })}`);
+          setze(treffer, erg.bauteile.filter((x) => x.id !== b.id).map((x) => {
+            const li = this.bauteilZeile(x);
+            li.onclick = () => anlegen(x.id);
+            return li;
+          }));
+        } catch (e) { fehler(e); }
+      }, 250);
+    });
+    this.zeige(
+      el('button', { class: 'knopf', type: 'button', onclick: () => { this.app.beendeAktion(); this.render(b); } }, '← zurück'),
+      el('h2', { text: `${b.kennung} verknüpfen` }),
+      el('div', { class: 'formular' },
+        el('label', {}, 'Beziehung', art),
+        el('label', {}, 'Notiz', notiz),
+        el('button', {
+          class: 'knopf primaer', type: 'button',
+          onclick: () => this.app.starteVerknuepfen(b, (zielId) => anlegen(zielId)),
+        }, 'Ziel im Plan antippen'),
+        el('label', {}, 'oder suchen', suche)),
+      treffer,
+    );
+    suche.focus();
+  }
+
+  // --- Räume ----------------------------------------------------------------
+
+  zeigeRaum(raum) {
+    const liste = [...this.z.bauteile.values()].filter((b) => b.raum === raum.nummer && b.geschoss_id === raum.geschoss_id);
+    const g = this.z.geschossNachId(raum.geschoss_id);
+    this.zeige(
+      el('div', { class: 'kopfzeile' }, el('span', { class: 'typ-punkt', style: { '--farbe': '#8796a8' } }, 'R'),
+        el('div', {}, el('div', { class: 'kennung-gross', text: raum.nummer }), el('div', { class: 'unterzeile', text: g?.name || '' }))),
+      el('h2', { text: raum.name || 'Raum' }),
+      this.darf ? el('div', { class: 'knoepfe' }, el('button', {
+        class: 'knopf primaer', type: 'button', onclick: () => this.app.starteSetzen({ raum: raum.nummer }),
+      }, '+ Bauteil in diesem Raum')) : null,
+      el('h3', { text: `Bauteile im Raum (${liste.length})` }),
+      liste.length ? el('ul', { class: 'liste' }, liste.map((b) => this.bauteilZeile(b)))
+        : el('p', { class: 'hinweistext', text: 'Noch keine Bauteile mit dieser Raumnummer.' }),
+    );
+  }
+
+  // --- Formular -------------------------------------------------------------
+
+  formular(b, vorgabe = {}) {
+    const neu = !b;
+    const z = this.z;
+    const w = neu ? { z: 1.0, status: 'in_betrieb', felder: {}, ...vorgabe } : { ...b };
+    const typen = [...z.typen.values()];
+    const typWahl = auswahl(typen.map((t) => [t.id, `${t.name}${t.gewerk ? ` (${t.gewerk})` : ''}`]), w.typ_id ?? typen[0]?.id, { required: true });
+    const anlageWahl = auswahl([['', '– keine –'], ...[...z.anlagen.values()].map((a) => [a.id, a.name])], w.anlage_id ?? '');
+    const geschossWahl = auswahl(z.geschosse.map((g) => [g.id, g.name]), w.geschoss_id);
+    const raumListe = el('datalist', { id: 'raum-liste' });
+    const fuelleRaeume = () => setze(raumListe, z.raeume.filter((r) => r.geschoss_id === Number(geschossWahl.value))
+      .map((r) => el('option', { value: r.nummer }, r.name)));
+    fuelleRaeume();
+    geschossWahl.addEventListener('change', fuelleRaeume);
+
+    const f = {
+      kennung: el('input', { type: 'text', value: w.kennung || '', maxlength: 40, placeholder: 'automatisch (z. B. LH-0042)', autocapitalize: 'characters' }),
+      name: el('input', { type: 'text', value: w.name || '', maxlength: 120, required: true, placeholder: 'z. B. Schieber Trinkwasser kalt Strang 3' }),
+      raum: el('input', { type: 'text', value: w.raum || '', maxlength: 80, list: 'raum-liste', placeholder: 'z. B. EG-312' }),
+      z: el('input', { type: 'number', value: w.z ?? 1, step: '0.1', min: -10, max: 100 }),
+      zugang: el('textarea', { maxlength: 1000, required: true, placeholder: 'Wie kommt man ran? z. B. „Deckenrevision über Tür, Leiter nötig, Schlüssel T12“' }, w.zugang || ''),
+      beschreibung: el('textarea', { maxlength: 5000, placeholder: 'Weitere Hinweise' }, w.beschreibung || ''),
+      status: auswahl([['in_betrieb', 'in Betrieb'], ['ausser_betrieb', 'außer Betrieb']], w.status),
+    };
+    const felderBox = el('div', { class: 'formular' });
+    const felderWerte = { ...(w.felder || {}) };
+    const zeigeFelder = () => {
+      for (const inp of felderBox.querySelectorAll('input')) felderWerte[inp.dataset.feld] = inp.value;
+      const typ = z.typen.get(Number(typWahl.value));
+      setze(felderBox, (typ?.felder || []).map((name) => el('label', {}, name,
+        el('input', { type: 'text', maxlength: 200, value: felderWerte[name] || '', dataset: { feld: name } }))));
+    };
+    zeigeFelder();
+    typWahl.addEventListener('change', zeigeFelder);
+
+    const speichern = el('button', { class: 'knopf primaer', type: 'submit' }, neu ? 'Anlegen' : 'Speichern');
+    const form = el('form', { class: 'formular', novalidate: true },
+      neu ? el('p', { class: 'hinweistext', text: `Position: ${z.geschossNachId(w.geschoss_id)?.name || ''}, x ${zahl(w.x, 1)} m / y ${zahl(w.y, 1)} m` }) : null,
+      el('label', {}, el('span', { class: 'pflicht', text: 'Name' }), f.name),
+      el('label', {}, el('span', { class: 'pflicht', text: 'Typ' }), typWahl),
+      el('label', {}, el('span', { class: 'pflicht', text: 'Zugang' }), f.zugang),
+      el('div', { class: 'zwei' },
+        el('label', {}, 'Raum', f.raum, raumListe),
+        el('label', {}, 'Höhe über Boden (m)', f.z)),
+      neu ? null : el('label', {}, 'Geschoss', geschossWahl),
+      el('label', {}, 'Anlage', anlageWahl),
+      felderBox,
+      el('label', {}, 'Beschreibung', f.beschreibung),
+      el('div', { class: 'zwei' },
+        el('label', {}, 'Status', f.status),
+        neu ? el('label', {}, 'Kennung', f.kennung) : null),
+      el('div', { class: 'knoepfe' }, speichern,
+        el('button', { class: 'knopf', type: 'button', onclick: () => (neu ? this.schliesse() : this.render(b)) }, 'Abbrechen')),
+    );
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!f.name.value.trim()) { toast('Bitte einen Namen angeben.', 'fehler'); f.name.focus(); return; }
+      if (!f.zugang.value.trim()) { toast('Bitte beschreiben, wie man an das Bauteil herankommt.', 'fehler'); f.zugang.focus(); return; }
+      for (const inp of felderBox.querySelectorAll('input')) felderWerte[inp.dataset.feld] = inp.value;
+      const typ = z.typen.get(Number(typWahl.value));
+      const felder = {};
+      for (const name of typ?.felder || []) if ((felderWerte[name] || '').trim()) felder[name] = felderWerte[name].trim();
+      const daten = {
+        name: f.name.value.trim(), typ_id: Number(typWahl.value), raum: f.raum.value.trim(),
+        z: Number(f.z.value || 0), zugang: f.zugang.value.trim(), beschreibung: f.beschreibung.value.trim(),
+        status: f.status.value, felder,
+      };
+      speichern.disabled = true;
+      try {
+        let erg;
+        if (neu) {
+          Object.assign(daten, { geschoss_id: w.geschoss_id, x: w.x, y: w.y });
+          if (f.kennung.value.trim()) daten.kennung = f.kennung.value.trim();
+          if (anlageWahl.value) daten.anlage_id = Number(anlageWahl.value);
+          erg = await api.post('/api/bauteile', daten);
+          toast(`${erg.kennung} angelegt.`);
+        } else {
+          Object.assign(daten, { version: b.version, geschoss_id: Number(geschossWahl.value) });
+          if (anlageWahl.value) daten.anlage_id = Number(anlageWahl.value); else daten.anlage_entfernen = true;
+          erg = await api.patch(`/api/bauteile/${b.id}`, daten);
+          toast('Gespeichert.');
+        }
+        this.app.bauteilAktualisiert(erg);
+        this.b = erg;
+        this.render(erg);
+      } catch (e) {
+        if (e.status === 409 && e.daten?.aktuell) {
+          toast('Jemand anderes hat das Bauteil inzwischen geändert – bitte erneut bearbeiten.', 'fehler', 6000);
+          this.b = e.daten.aktuell;
+          this.render(e.daten.aktuell);
+        } else fehler(e);
+      } finally { speichern.disabled = false; }
+    });
+    this.zeige(el('h2', { text: neu ? 'Neues Bauteil' : `${b.kennung} bearbeiten` }), form);
+    if (neu) f.name.focus();
+  }
+}
+
+function beschreibeDetails(d) {
+  return Object.entries(d).map(([k, v]) => {
+    if (Array.isArray(v) && v.length === 2 && typeof v[0] !== 'object') return `${k}: ${v[0] ?? '–'} → ${v[1] ?? '–'}`;
+    if (Array.isArray(v)) return `${k} geändert`;
+    return `${k}: ${v}`;
+  }).join('; ');
+}

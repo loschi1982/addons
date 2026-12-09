@@ -1,0 +1,4 @@
+.pytest_cache/
+# Pläne (DWG/DXF) gehören nicht ins Repo
+*.dwg
+*.dxf

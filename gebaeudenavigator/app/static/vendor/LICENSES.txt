@@ -1,0 +1,13 @@
+Mitgelieferte Bibliotheken (unverändert, ohne CDN – das Add-on soll ohne Internet laufen)
+
+three.js r170 (three.module.min.js, OrbitControls.js)
+  https://github.com/mrdoob/three.js
+  MIT License – Copyright © 2010-2024 three.js authors
+
+jsQR 1.4.0 (jsQR.js)
+  https://github.com/cozmo/jsQR
+  Apache License 2.0 – Copyright 2017 Cosmo Wolfe
+
+Serverseitig (über pip, nicht in diesem Ordner):
+  LibreDWG 0.15 (dwg2dxf) – GPL-3.0-or-later, als eigenständiges Programm aufgerufen
+  ezdxf – MIT, segno – BSD-3-Clause, FastAPI – MIT, uvicorn – BSD-3-Clause, numpy – BSD-3-Clause

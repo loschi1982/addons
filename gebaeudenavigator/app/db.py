@@ -1,0 +1,254 @@
+"""SQLite-Zugriff, Schema und Migrationen.
+
+Eine Datei im persistenten Add-on-Verzeichnis (``/data``). Das Schema wird
+über ``PRAGMA user_version`` versioniert: ``MIGRATIONEN[i]`` hebt die DB von
+Version ``i`` auf ``i + 1``. Vor jeder Migration einer bestehenden DB wird eine
+Kopie nach ``/data/backup/`` gelegt.
+
+Nebenläufigkeit: WAL-Modus + ``busy_timeout``. Nur der Hauptprozess schreibt
+(der CAD-Worker schreibt ausschließlich Dateien).
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Iterator
+
+from .config import get_settings
+
+# Start-Bauteiltypen: (schluessel, name, gewerk, symbol, farbe, felder, sortierung)
+_TYPEN = [
+    ("schieber", "Schieber / Absperrarmatur", "HLS", "S", "#1f6fb4", '["Medium", "DN", "Normalstellung"]', 10),
+    ("pumpe", "Pumpe", "HLS", "P", "#2a8a2a", '["Medium", "Hersteller/Typ"]', 20),
+    ("uv", "Unterverteilung", "ELT", "UV", "#c62828", '["Einspeisung von", "Absicherung"]', 30),
+    ("hv", "Hauptverteilung", "ELT", "HV", "#7f1d1d", '["Einspeisung von"]', 40),
+    ("sicherung", "Sicherung / Schalter", "ELT", "F", "#b03a8c", '["Stromkreis", "Nennstrom"]', 50),
+    ("zaehler", "Zähler", "MSR", "Z", "#6a3fa0", '["Medium", "Zählernummer"]', 60),
+    ("bsk", "Brandschutzklappe", "RLT", "BSK", "#c25a00", '["Auslösung"]', 70),
+    ("rlt", "RLT-Gerät", "RLT", "RLT", "#0f7c8c", '["Anlagennummer"]', 80),
+    ("revision", "Revisionsöffnung", "BAU", "R", "#7a5232", "[]", 90),
+    ("sonstiges", "Sonstiges", "", "?", "#5f6368", "[]", 100),
+]
+
+_V1 = """
+CREATE TABLE gebaeude (
+    id           INTEGER PRIMARY KEY,
+    name         TEXT NOT NULL,
+    kurz         TEXT NOT NULL UNIQUE,          -- Präfix der Kennungen, z. B. LH
+    origin_x     REAL,                          -- Gebäude-Ursprung in m (Planeinheit * Faktor),
+    origin_y     REAL,                          --   beim ersten Plan fixiert, danach nie ändern
+    zaehler      INTEGER NOT NULL DEFAULT 0,    -- zuletzt vergebene Kennungsnummer
+    erstellt_am  TEXT NOT NULL
+);
+
+CREATE TABLE geschosse (
+    id               INTEGER PRIMARY KEY,
+    gebaeude_id      INTEGER NOT NULL REFERENCES gebaeude(id),
+    name             TEXT NOT NULL,
+    kurz             TEXT NOT NULL,
+    sortierung       INTEGER NOT NULL DEFAULT 0,   -- aufsteigend von unten nach oben
+    hoehe_m          REAL NOT NULL DEFAULT 0,      -- Fußbodenhöhe (OKFF) über Bezug
+    geschosshoehe_m  REAL NOT NULL DEFAULT 3.5,
+    UNIQUE (gebaeude_id, kurz)
+);
+
+CREATE TABLE plaene (
+    id               INTEGER PRIMARY KEY,
+    geschoss_id      INTEGER NOT NULL REFERENCES geschosse(id),
+    art              TEXT NOT NULL DEFAULT 'architektur',
+    dateiname        TEXT NOT NULL,
+    sha256           TEXT NOT NULL,
+    aktiv            INTEGER NOT NULL DEFAULT 0,
+    status           TEXT NOT NULL DEFAULT 'neu',  -- neu | laeuft | fertig | fehler
+    fehlertext       TEXT,
+    meta             TEXT,                         -- JSON vom Worker (Layer, Warnungen, Einheit, BBox)
+    layer_config     TEXT,                         -- JSON {layer: rolle}
+    einheit_faktor   REAL,                         -- Planeinheit -> Meter
+    versatz_x        REAL NOT NULL DEFAULT 0,
+    versatz_y        REAL NOT NULL DEFAULT 0,
+    drehung_grad     REAL NOT NULL DEFAULT 0,
+    ansicht_hash     TEXT,
+    hochgeladen_von  TEXT,
+    hochgeladen_am   TEXT NOT NULL
+);
+
+CREATE TABLE bauteiltypen (
+    id          INTEGER PRIMARY KEY,
+    schluessel  TEXT NOT NULL UNIQUE,
+    name        TEXT NOT NULL,
+    gewerk      TEXT NOT NULL DEFAULT '',
+    symbol      TEXT NOT NULL DEFAULT '?',
+    farbe       TEXT NOT NULL DEFAULT '#5f6368',
+    felder      TEXT NOT NULL DEFAULT '[]',        -- JSON-Liste typabhängiger Feldnamen
+    sortierung  INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE anlagen (
+    id            INTEGER PRIMARY KEY,
+    gebaeude_id   INTEGER NOT NULL REFERENCES gebaeude(id),
+    name          TEXT NOT NULL,
+    gewerk        TEXT NOT NULL DEFAULT '',
+    farbe         TEXT NOT NULL DEFAULT '#1f6fb4',
+    beschreibung  TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE bauteile (
+    id             INTEGER PRIMARY KEY,
+    gebaeude_id    INTEGER NOT NULL REFERENCES gebaeude(id),
+    kennung        TEXT NOT NULL UNIQUE,
+    name           TEXT NOT NULL,
+    typ_id         INTEGER NOT NULL REFERENCES bauteiltypen(id),
+    anlage_id      INTEGER REFERENCES anlagen(id),
+    geschoss_id    INTEGER NOT NULL REFERENCES geschosse(id),
+    x              REAL NOT NULL,                  -- Gebäudekoordinaten in m (relativ zum Ursprung)
+    y              REAL NOT NULL,
+    z              REAL NOT NULL DEFAULT 1.0,      -- Höhe über Fußboden in m
+    raum           TEXT NOT NULL DEFAULT '',
+    zugang         TEXT NOT NULL DEFAULT '',
+    beschreibung   TEXT NOT NULL DEFAULT '',
+    status         TEXT NOT NULL DEFAULT 'in_betrieb',  -- in_betrieb | ausser_betrieb | entfernt
+    felder         TEXT NOT NULL DEFAULT '{}',
+    version        INTEGER NOT NULL DEFAULT 1,
+    erstellt_von   TEXT,
+    erstellt_am    TEXT NOT NULL,
+    geaendert_von  TEXT,
+    geaendert_am   TEXT NOT NULL
+);
+CREATE INDEX ix_bauteile_geschoss ON bauteile(geschoss_id);
+
+CREATE TABLE verknuepfungen (
+    id           INTEGER PRIMARY KEY,
+    von_id       INTEGER NOT NULL REFERENCES bauteile(id),
+    zu_id        INTEGER NOT NULL REFERENCES bauteile(id),
+    art          TEXT NOT NULL,                    -- versorgt | gehoert_zu | siehe_auch
+    notiz        TEXT NOT NULL DEFAULT '',
+    erstellt_von TEXT,
+    erstellt_am  TEXT NOT NULL,
+    UNIQUE (von_id, zu_id, art),
+    CHECK (von_id <> zu_id)
+);
+CREATE INDEX ix_verkn_zu ON verknuepfungen(zu_id);
+
+CREATE TABLE anhaenge (
+    id           INTEGER PRIMARY KEY,
+    bauteil_id   INTEGER NOT NULL REFERENCES bauteile(id),
+    datei        TEXT NOT NULL,                    -- relativ zu /data/anhaenge
+    mime         TEXT NOT NULL,
+    groesse      INTEGER NOT NULL,
+    titel        TEXT NOT NULL DEFAULT '',
+    erstellt_von TEXT,
+    erstellt_am  TEXT NOT NULL
+);
+
+CREATE TABLE raeume (
+    id           INTEGER PRIMARY KEY,
+    geschoss_id  INTEGER NOT NULL REFERENCES geschosse(id),
+    nummer       TEXT NOT NULL,
+    name         TEXT NOT NULL DEFAULT '',
+    x            REAL NOT NULL,
+    y            REAL NOT NULL
+);
+CREATE INDEX ix_raeume_geschoss ON raeume(geschoss_id);
+
+CREATE TABLE historie (
+    id          INTEGER PRIMARY KEY,
+    bauteil_id  INTEGER NOT NULL,
+    benutzer    TEXT,
+    zeit        TEXT NOT NULL,
+    aktion      TEXT NOT NULL,
+    details     TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX ix_historie_bauteil ON historie(bauteil_id);
+
+-- Vorgedruckte, noch nicht vergebene Etiketten
+CREATE TABLE vorrat (
+    kennung      TEXT PRIMARY KEY,
+    gebaeude_id  INTEGER NOT NULL REFERENCES gebaeude(id),
+    erstellt_von TEXT,
+    erstellt_am  TEXT NOT NULL
+);
+"""
+
+
+def _seed_v1() -> str:
+    zeilen = [
+        "INSERT OR IGNORE INTO gebaeude (name, kurz, erstellt_am) "
+        f"VALUES ('Laeiszhalle', 'LH', '{jetzt()}');"
+    ]
+    for schluessel, name, gewerk, symbol, farbe, felder, sort in _TYPEN:
+        zeilen.append(
+            "INSERT OR IGNORE INTO bauteiltypen (schluessel, name, gewerk, symbol, farbe, felder, sortierung) "
+            f"VALUES ('{schluessel}', '{name}', '{gewerk}', '{symbol}', '{farbe}', '{felder}', {sort});"
+        )
+    return "\n".join(zeilen)
+
+
+def migrationen() -> list[str]:
+    """Liste der Migrationsskripte; Index i hebt von Version i auf i+1."""
+    return [_V1 + _seed_v1()]
+
+
+def jetzt() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _verbinde() -> sqlite3.Connection:
+    conn = sqlite3.connect(get_settings().db_pfad, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 10000")
+    return conn
+
+
+@contextmanager
+def verbindung() -> Iterator[sqlite3.Connection]:
+    """Verbindung mit FK-Prüfung; committet bei Erfolg, rollt bei Fehler zurück."""
+    conn = _verbinde()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def init_db() -> int:
+    """Legt Ordner an, setzt WAL und spielt fehlende Migrationen ein.
+
+    Gibt die erreichte Schema-Version zurück.
+    """
+    s = get_settings()
+    for ordner in (s.daten_ordner, s.plan_ordner, s.anhang_ordner, s.backup_ordner):
+        ordner.mkdir(parents=True, exist_ok=True)
+
+    conn = _verbinde()
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+        aktuell = conn.execute("PRAGMA user_version").fetchone()[0]
+        skripte = migrationen()
+        if aktuell < len(skripte) and aktuell > 0:
+            ziel = s.backup_ordner / f"vor-migration-v{aktuell}-{datetime.now():%Y%m%d-%H%M%S}.db"
+            sicherung = sqlite3.connect(ziel)
+            conn.backup(sicherung)
+            sicherung.close()
+        for version in range(aktuell, len(skripte)):
+            try:
+                conn.executescript(
+                    "BEGIN IMMEDIATE;\n" + skripte[version]
+                    + f"\nPRAGMA user_version = {version + 1};\nCOMMIT;"
+                )
+            except Exception:
+                if conn.in_transaction:
+                    conn.rollback()
+                raise
+        return conn.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def zeile(row: sqlite3.Row | None) -> dict | None:
+    return dict(row) if row is not None else None

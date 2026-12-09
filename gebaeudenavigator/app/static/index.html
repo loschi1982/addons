@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <base href="{{BASE}}">
+  <title>Gebäudenavigator</title>
+  <link rel="stylesheet" href="{{STATIC}}/style.css">
+  <script nonce="{{NONCE}}">window.__GN__ = {{KONFIG}};</script>
+  <script type="importmap" nonce="{{NONCE}}">{"imports": {"three": "./{{STATIC}}/vendor/three/three.module.min.js"}}</script>
+  <script type="module" src="{{STATIC}}/js/main.js" nonce="{{NONCE}}"></script>
+</head>
+<body>
+  <header id="kopf">
+    <div class="marke" title="Gebäudenavigator">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 7v2h18V7l-9-5zm-7 9v8H3v2h18v-2h-2v-8h-2v8h-3v-8h-2v8H9v-8H7v8H5v-8z"/></svg>
+      <span id="geb-name">Gebäudenavigator</span>
+    </div>
+    <div class="suchfeld">
+      <input id="suche" type="search" placeholder="Suchen: Kennung, Name, Raum …" autocomplete="off" enterkeyhint="search" aria-label="Suchen">
+    </div>
+    <div class="werkzeuge">
+      <button id="btn-scan" class="icon" type="button" title="QR-Etikett scannen" aria-label="QR-Etikett scannen">
+        <svg viewBox="0 0 24 24"><path d="M3 3h7v7H3V3zm2 2v3h3V5H5zm9-2h7v7h-7V3zm2 2v3h3V5h-3zM3 14h7v7H3v-7zm2 2v3h3v-3H5zm9-2h2v2h-2v-2zm2 2h2v2h-2v-2zm2-2h3v2h-3v-2zm0 4h3v3h-2v-1h-1v-2zm-4 2h2v1h2v2h-4v-3z"/></svg>
+      </button>
+      <button id="btn-filter" class="icon" type="button" title="Filter" aria-label="Filter">
+        <svg viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8L3 5z"/></svg>
+      </button>
+      <button id="btn-messen" class="icon" type="button" title="Abstand messen" aria-label="Abstand messen">
+        <svg viewBox="0 0 24 24"><path d="M2 15.5 15.5 2 22 8.5 8.5 22 2 15.5zm3 0 3.5 3.5L19 8.5 15.5 5l-1.4 1.4 1.4 1.4-1 1-1.4-1.4-1.4 1.4 2 2-1 1-2-2-1.4 1.4 1.4 1.4-1 1-1.4-1.4-1.4 1.4 2 2-1 1-2-2L5 15.5z"/></svg>
+      </button>
+      <button id="btn-verwaltung" class="icon" type="button" title="Verwaltung" aria-label="Verwaltung">
+        <svg viewBox="0 0 24 24"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.9c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5-2.2-1.6zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <nav id="leiste">
+    <div id="geschoss-wahl" class="chips" role="tablist" aria-label="Geschoss"></div>
+    <div class="ansicht-wahl">
+      <div class="segment" id="modus-wahl" role="group" aria-label="Ansicht">
+        <button type="button" data-modus="2d">2D</button>
+        <button type="button" data-modus="3d">3D</button>
+      </div>
+      <div class="segment" id="stapel-wahl" role="group" aria-label="Geschosse in 3D">
+        <button type="button" data-stapel="einzeln" title="Nur das gewählte Geschoss">Eins</button>
+        <button type="button" data-stapel="alle" title="Alle Geschosse übereinander">Alle</button>
+        <button type="button" data-stapel="aufgeklappt" title="Geschosse auseinandergezogen">Auf</button>
+      </div>
+    </div>
+  </nav>
+
+  <main id="buehne">
+    <canvas id="leinwand"></canvas>
+    <div id="overlay">
+      <svg id="overlay-linien" aria-hidden="true"></svg>
+      <div id="overlay-raeume"></div>
+      <div id="overlay-marker"></div>
+    </div>
+    <div id="hinweis" hidden></div>
+    <div id="leer" class="leer" hidden></div>
+    <button id="fab-neu" class="fab" type="button" hidden>+ Bauteil</button>
+    <aside id="panel" hidden>
+      <div class="panel-kopf">
+        <button id="panel-groesse" class="griff" type="button" aria-label="Panel vergrößern"></button>
+        <button id="panel-zu" class="icon klein" type="button" aria-label="Schließen">✕</button>
+      </div>
+      <div id="panel-inhalt"></div>
+    </aside>
+  </main>
+
+  <div id="vollbild" hidden></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

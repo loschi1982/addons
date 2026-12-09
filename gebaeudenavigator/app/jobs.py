@@ -1,0 +1,164 @@
+"""Plan-Konvertierung im Hintergrund und Aufbau der Ansichtsdatei.
+
+Ablauf: Upload -> ``starte_konvertierung`` setzt Status ``laeuft`` und startet
+einen Thread, der nur auf den Worker-Prozess wartet (der GIL bleibt frei).
+Danach schreibt der Thread das Ergebnis in die DB und baut die Ansicht.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+from . import db
+from .cad.geometrie_format import (
+    Transformation, baue_ansicht, lade_meta, schreibe_ansicht, ursprung_vorschlag,
+)
+from .config import get_settings
+
+log = logging.getLogger("gebaeudenavigator.jobs")
+
+APP_ORDNER = Path(__file__).resolve().parent.parent
+_laufend: set[int] = set()
+_sperre = threading.Lock()
+
+
+def plan_ordner(plan_id: int) -> Path:
+    return get_settings().plan_ordner / str(plan_id)
+
+
+def quelldatei(plan_id: int) -> Path | None:
+    ordner = plan_ordner(plan_id)
+    for p in ordner.glob("quelle.*"):
+        return p
+    return None
+
+
+def setze_haengende_zurueck() -> int:
+    """Beim Start: Jobs, die beim letzten Lauf nicht fertig wurden, als Fehler markieren."""
+    with db.verbindung() as conn:
+        cur = conn.execute(
+            "UPDATE plaene SET status='fehler', fehlertext='Unterbrochen (Neustart des Add-ons). Bitte erneut umwandeln.' "
+            "WHERE status IN ('laeuft', 'neu')"
+        )
+        return cur.rowcount
+
+
+def starte_konvertierung(plan_id: int, synchron: bool = False) -> None:
+    with _sperre:
+        if plan_id in _laufend:
+            return
+        _laufend.add(plan_id)
+    with db.verbindung() as conn:
+        conn.execute("UPDATE plaene SET status='laeuft', fehlertext=NULL WHERE id=?", (plan_id,))
+    if synchron:
+        _konvertiere(plan_id)
+    else:
+        threading.Thread(target=_konvertiere, args=(plan_id,), daemon=True, name=f"plan-{plan_id}").start()
+
+
+def _konvertiere(plan_id: int) -> None:
+    s = get_settings()
+    try:
+        quelle = quelldatei(plan_id)
+        if quelle is None:
+            raise RuntimeError("Quelldatei fehlt.")
+        ausgabe = plan_ordner(plan_id)
+        for alt in ("roh.npz", "meta.json", "texte.json"):
+            (ausgabe / alt).unlink(missing_ok=True)
+        lauf = subprocess.run(
+            [sys.executable, "-m", "app.cad.worker", str(quelle), str(ausgabe), s.dwg2dxf or ""],
+            cwd=str(APP_ORDNER), capture_output=True, text=True, timeout=s.konvertierung_timeout,
+        )
+        if lauf.stderr:
+            log.warning("Worker Plan %s: %s", plan_id, lauf.stderr.strip()[-2000:])
+        zeilen = [z for z in (lauf.stdout or "").strip().splitlines() if z.startswith("{")]
+        ergebnis = json.loads(zeilen[-1]) if zeilen else {"ok": False, "fehler": "Worker lieferte kein Ergebnis."}
+        if not ergebnis.get("ok"):
+            _fehler(plan_id, ergebnis.get("fehler", "Unbekannter Fehler"))
+            return
+        meta = lade_meta(ausgabe)
+        config = {l["name"]: l["vorschlag"] for l in meta["layer"]}
+        with db.verbindung() as conn:
+            conn.execute(
+                "UPDATE plaene SET meta=?, layer_config=?, einheit_faktor=? WHERE id=?",
+                (json.dumps(meta, ensure_ascii=False), json.dumps(config, ensure_ascii=False), meta["einheit_faktor"], plan_id),
+            )
+        # "fertig" erst zusammen mit Ansicht + Aktivierung (sonst sieht die Oberfläche
+        # kurz einen fertigen Plan ohne Ansichtsdatei)
+        aktualisiere_ansicht(plan_id, abschluss=True)
+    except subprocess.TimeoutExpired:
+        _fehler(plan_id, f"Umwandlung nach {s.konvertierung_timeout} s abgebrochen (Plan zu groß?).")
+    except Exception as ex:  # nie einen Job hängen lassen
+        log.exception("Konvertierung Plan %s fehlgeschlagen", plan_id)
+        _fehler(plan_id, f"{type(ex).__name__}: {ex}")
+    finally:
+        with _sperre:
+            _laufend.discard(plan_id)
+
+
+def _fehler(plan_id: int, text: str) -> None:
+    with db.verbindung() as conn:
+        conn.execute("UPDATE plaene SET status='fehler', fehlertext=? WHERE id=?", (text, plan_id))
+
+
+def aktualisiere_ansicht(plan_id: int, abschluss: bool = False) -> str:
+    """Baut die Ansichtsdatei aus Rohdaten + aktueller Konfiguration neu.
+
+    Legt beim ersten Plan eines Gebäudes dessen Ursprung fest und übernimmt
+    die Raumstempel in die Tabelle ``raeume`` (wenn der Plan aktiv ist).
+    ``abschluss=True``: Aufruf am Ende der Umwandlung – setzt den Status auf "fertig".
+    """
+    erwartet = "laeuft" if abschluss else "fertig"
+    with db.verbindung() as conn:
+        plan = conn.execute(
+            "SELECT p.*, g.gebaeude_id FROM plaene p JOIN geschosse g ON g.id = p.geschoss_id WHERE p.id=?",
+            (plan_id,),
+        ).fetchone()
+        if plan is None or plan["status"] != erwartet:
+            raise ValueError("Plan ist nicht umgewandelt.")
+        geb = conn.execute("SELECT * FROM gebaeude WHERE id=?", (plan["gebaeude_id"],)).fetchone()
+    ordner = plan_ordner(plan_id)
+    meta = lade_meta(ordner)
+    t = Transformation(
+        faktor=plan["einheit_faktor"] or meta["einheit_faktor"],
+        drehung_grad=plan["drehung_grad"], versatz_x=plan["versatz_x"], versatz_y=plan["versatz_y"],
+    )
+    ox, oy = geb["origin_x"], geb["origin_y"]
+    if ox is None or oy is None:
+        ox, oy = ursprung_vorschlag(meta, t)
+        with db.verbindung() as conn:
+            conn.execute(
+                "UPDATE gebaeude SET origin_x=?, origin_y=? WHERE id=? AND origin_x IS NULL",
+                (ox, oy, geb["id"]),
+            )
+            row = conn.execute("SELECT origin_x, origin_y FROM gebaeude WHERE id=?", (geb["id"],)).fetchone()
+            ox, oy = row["origin_x"], row["origin_y"]
+    t = Transformation(t.faktor, t.drehung_grad, t.versatz_x, t.versatz_y, ox, oy)
+    config = json.loads(plan["layer_config"] or "{}")
+    daten, header = baue_ansicht(ordner, meta, config, t)
+    h = schreibe_ansicht(ordner, daten)
+    with db.verbindung() as conn:
+        conn.execute("UPDATE plaene SET ansicht_hash=? WHERE id=?", (h, plan_id))
+        if abschluss:
+            conn.execute("UPDATE plaene SET status='fertig', fehlertext=NULL WHERE id=?", (plan_id,))
+        hat_aktiven = conn.execute(
+            "SELECT 1 FROM plaene WHERE geschoss_id=? AND art=? AND aktiv=1 AND id<>?",
+            (plan["geschoss_id"], plan["art"], plan_id),
+        ).fetchone()
+        if not plan["aktiv"] and not hat_aktiven:
+            conn.execute("UPDATE plaene SET aktiv=1 WHERE id=?", (plan_id,))
+            aktiv = True
+        else:
+            aktiv = bool(plan["aktiv"])
+        if aktiv and plan["art"] == "architektur":
+            conn.execute("DELETE FROM raeume WHERE geschoss_id=?", (plan["geschoss_id"],))
+            conn.executemany(
+                "INSERT INTO raeume (geschoss_id, nummer, name, x, y) VALUES (?, ?, ?, ?, ?)",
+                [(plan["geschoss_id"], r["nummer"], r["name"], r["x"], r["y"]) for r in header["raeume"]],
+            )
+    return h
