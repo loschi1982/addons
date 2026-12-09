@@ -78,7 +78,12 @@ export class Overlay {
       m.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
       m.classList.toggle('gewaehlt', id === z.auswahl);
       m.classList.toggle('in-kette', !!kette && kette.has(id));
-      m.classList.toggle('blass', b.geschoss_id !== z.aktivGeschoss || (!!kette && !kette.has(id) && id !== z.auswahl));
+      // Anlage „im Plan zeigen“: ihre Bauteile kräftig (auch auf anderen Geschossen), der Rest blass
+      const anlage = z.hervorgehoben;
+      m.classList.toggle('in-anlage', !!anlage && anlage.has(id));
+      m.classList.toggle('blass', anlage
+        ? !anlage.has(id) && id !== z.auswahl
+        : b.geschoss_id !== z.aktivGeschoss || (!!kette && !kette.has(id) && id !== z.auswahl));
       m.classList.toggle('mit-etikett', mitEtikett);
     }
     this._raeume(pxm);

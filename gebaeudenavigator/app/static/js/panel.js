@@ -1,9 +1,10 @@
 // panel.js – Seitenpanel (PC) bzw. Bottom-Sheet (Handy):
-// Suchtreffer, Bauteil-Karte, Formular, Ketten, Verknüpfen, Räume.
+// Suchtreffer, Bauteil-Karte, Formular, Ketten, Verknüpfen, Räume, Türen, Anlagen.
 
 import * as api from './api.js';
 import { el, setze, $, toast, fehler, zahl, datum, auswahl } from './dom.js';
 import { verkleinereBild } from './foto.js';
+import { anlagenOptionen, bauteileJeAnlage, anlageFormular } from './anlagen.js';
 
 const ART_TEXT = {
   versorgt: { aus: 'versorgt →', ein: '← versorgt von' },
@@ -56,8 +57,17 @@ export class Panel {
 
   zeigeTreffer(erg, q) {
     const teile = [el('h2', { text: `Suche „${q}“` })];
-    if (!erg.bauteile.length && !erg.raeume.length && !erg.tueren?.length) {
+    if (!erg.bauteile.length && !erg.raeume.length && !erg.tueren?.length && !erg.anlagen?.length) {
       teile.push(el('p', { class: 'hinweistext', text: 'Nichts gefunden.' }));
+    }
+    const gefAnlagen = (erg.anlagen || []).filter((a) => this.z.anlagen.has(a.id));
+    if (gefAnlagen.length) {
+      const baum = this.app.anlagenBaum();
+      teile.push(el('h3', { text: `Anlagen (${gefAnlagen.length})` }));
+      teile.push(el('ul', { class: 'liste' }, gefAnlagen.map((a) => el('li', { onclick: () => this.app.zeigeAnlage(a.id) },
+        el('span', { class: 'typ-punkt', style: { '--farbe': baum.farbe(a.id) } }, 'A'),
+        el('div', { class: 'haupt' }, el('div', { text: baum.titel(a.id) }),
+          el('div', { class: 'neben', text: baum.pfad(a.id).slice(0, -1).map((x) => x.name).join(' › ') || 'Anlage' }))))));
     }
     if (erg.bauteile.length) {
       teile.push(el('h3', { text: `Bauteile (${erg.bauteile.length})` }));
@@ -105,14 +115,17 @@ export class Panel {
 
   render(b) {
     const typ = this.typ(b.typ_id);
-    const anlage = this.z.anlagen.get(b.anlage_id);
+    const baum = this.app.anlagenBaum();
+    const anlage = baum.nachId.get(b.anlage_id);
+    const anlageLink = anlage ? el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); this.app.zeigeAnlage(anlage.id); } },
+      `${baum.nummer(anlage.id)} ${baum.pfad(anlage.id).map((x) => x.name).join(' › ')}`) : '–';
     const g = this.z.geschossNachId(b.geschoss_id);
     const raum = this.z.raeume.find((r) => r.nummer === b.raum && r.geschoss_id === b.geschoss_id);
     const eig = [
       ['Geschoss', g ? `${g.name}` : '–'],
       ['Raum', b.raum ? (raum?.name ? `${b.raum} (${raum.name})` : b.raum) : '–'],
       ['Höhe über Boden', `${zahl(b.z)} m`],
-      ['Anlage', anlage ? anlage.name : '–'],
+      ['Anlage', anlageLink],
       ...Object.entries(b.felder || {}).filter(([, w]) => w).map(([k, w]) => [k, w]),
     ];
     if (b.beschreibung) eig.push(['Beschreibung', b.beschreibung]);
@@ -137,7 +150,7 @@ export class Panel {
       el('h2', { text: b.name }),
       b.status !== 'in_betrieb' ? el('span', { class: 'badge fehler', text: STATUS_TEXT[b.status] || b.status }) : null,
       b.zugang ? el('div', { class: 'zugang' }, el('b', { text: 'Zugang' }), b.zugang) : null,
-      el('dl', { class: 'eigenschaften' }, eig.map(([k, w]) => [el('dt', { text: k }), el('dd', { text: w })])),
+      el('dl', { class: 'eigenschaften' }, eig.map(([k, w]) => [el('dt', { text: k }), el('dd', {}, w)])),
       el('div', { class: 'knoepfe' }, knoepfe),
       bearbeiten.length ? el('div', { class: 'knoepfe' }, bearbeiten) : null,
       this.anhaenge(b),
@@ -363,6 +376,109 @@ export class Panel {
     );
   }
 
+  // --- Anlagen (Baum: Anlage → Teilanlage → … → Bauteile) --------------------
+
+  zeigeAnlagen() {
+    const baum = this.app.anlagenBaum();
+    const je = bauteileJeAnlage(this.z.bauteile);
+    const ohne = [...this.z.bauteile.values()].filter((b) => b.anlage_id == null).length;
+    this.zeige(
+      el('h2', { text: 'Anlagen' }),
+      this.darf ? el('div', { class: 'knoepfe' },
+        el('button', { class: 'knopf primaer', type: 'button', onclick: () => this.anlageBearbeiten(null) }, '+ Neue Anlage')) : null,
+      baum.reihenfolge.length
+        ? el('ul', { class: 'anlagen-baum' }, baum.reihenfolge.map((a) => el('li', {},
+          this.anlageKopf(baum, a, this.anzahlBauteile(baum, a.id, je), { tiefe: baum.tiefe(a.id) }))))
+        : el('p', { class: 'hinweistext', text: this.darf
+          ? 'Noch keine Anlagen. Lege z. B. „Heizungsanlage“ an und darunter die Teilanlagen „Heizungsstrang 1“, „Heizungsstrang 2“ …'
+          : 'Noch keine Anlagen angelegt.' }),
+      ohne ? el('p', { class: 'hinweistext', text: `${ohne} Bauteil${ohne === 1 ? '' : 'e'} ohne Anlage.` }) : null,
+    );
+  }
+
+  anzahlBauteile(baum, id, je) {
+    let n = 0;
+    for (const a of baum.nachkommen(id)) n += je.get(a)?.length || 0;
+    return n;
+  }
+
+  // Kopfzeile einer Anlage im Baum: Farbe, Nummer, Name, Anzahl Bauteile
+  anlageKopf(baum, a, anzahl, { tiefe = 0 } = {}) {
+    return el('button', { type: 'button', class: 'anlage-kopf', style: { '--tiefe': tiefe },
+      onclick: () => this.app.zeigeAnlage(a.id), title: a.beschreibung || a.name },
+    el('span', { class: 'anlage-farbe', style: { '--farbe': a.farbe } }),
+    el('span', { class: 'anlage-nr', text: baum.nummer(a.id) }),
+    el('span', { class: 'anlage-name', text: a.name }),
+    el('span', { class: 'anlage-zahl', text: anzahl ? String(anzahl) : '', title: 'Bauteile inkl. Teilanlagen' }));
+  }
+
+  zeigeAnlage(id) {
+    const baum = this.app.anlagenBaum();
+    const a = baum.nachId.get(id);
+    if (!a) { this.zeigeAnlagen(); return; }
+    this.b = null;
+    const je = bauteileJeAnlage(this.z.bauteile);
+    const gesamt = this.anzahlBauteile(baum, id, je);
+    const pfad = baum.pfad(id);
+    const link = (x) => el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); this.app.zeigeAnlage(x.id); } }, baum.titel(x.id));
+    this.zeige(
+      el('div', { class: 'kopfzeile' }, el('span', { class: 'typ-punkt', style: { '--farbe': a.farbe } }, 'A'),
+        el('div', {}, el('div', { class: 'kennung-gross', text: baum.nummer(id) }),
+          el('div', { class: 'unterzeile', text: [pfad.length > 1 ? 'Teilanlage' : 'Anlage', a.gewerk].filter(Boolean).join(' · ') }))),
+      el('h2', { text: a.name }),
+      el('nav', { class: 'pfad', 'aria-label': 'Anlagenpfad' },
+        el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); this.zeigeAnlagen(); } }, 'Alle Anlagen'),
+        pfad.slice(0, -1).map((x) => [' › ', link(x)])),
+      a.beschreibung ? el('p', { class: 'beschreibung', text: a.beschreibung }) : null,
+      el('div', { class: 'knoepfe' },
+        el('button', { class: 'knopf primaer', type: 'button', disabled: !gesamt, onclick: () => this.app.zeigeAnlageImPlan(id) },
+          'Im Plan zeigen'),
+        this.darf ? el('button', { class: 'knopf', type: 'button', onclick: () => this.app.starteSetzen({ anlage_id: id }) }, '+ Bauteil') : null,
+        this.darf && baum.tiefe(id) < 7
+          ? el('button', { class: 'knopf', type: 'button', onclick: () => this.anlageBearbeiten(null, id) }, '+ Teilanlage') : null,
+        this.darf ? el('button', { class: 'knopf', type: 'button', onclick: () => this.anlageBearbeiten(a) }, 'Bearbeiten') : null),
+      el('h3', { text: `Aufbau (${gesamt} Bauteil${gesamt === 1 ? '' : 'e'})` }),
+      this.anlageAufbau(baum, id, je, true),
+    );
+  }
+
+  // direkte Bauteile, darunter die Teilanlagen mit ihren Bauteilen (rekursiv)
+  anlageAufbau(baum, id, je, oben = false) {
+    const direkt = je.get(id) || [];
+    const kinder = baum.kinder(id);
+    if (!direkt.length && !kinder.length) {
+      return el('p', { class: 'hinweistext', text: oben ? 'Noch keine Bauteile oder Teilanlagen.' : 'keine Bauteile' });
+    }
+    return el('div', { class: 'aufbau' },
+      direkt.length ? el('ul', { class: 'liste' }, direkt.map((b) => this.bauteilZeile(b))) : null,
+      kinder.map((k) => el('section', { class: 'teilanlage', style: { '--farbe': k.farbe } },
+        this.anlageKopf(baum, k, this.anzahlBauteile(baum, k.id, je)),
+        this.anlageAufbau(baum, k.id, je))));
+  }
+
+  anlageBearbeiten(anlage, elternId = null) {
+    const baum = this.app.anlagenBaum();
+    const zurueck = () => {
+      if (anlage) this.zeigeAnlage(anlage.id);
+      else if (elternId) this.zeigeAnlage(elternId);
+      else this.zeigeAnlagen();
+    };
+    this.zeige(
+      el('h2', { text: anlage ? `${baum.titel(anlage.id)} bearbeiten`
+        : elternId ? `Neue Teilanlage in ${baum.titel(elternId)}` : 'Neue Anlage' }),
+      anlageFormular({
+        anlage, elternId, baum, gebaeudeId: this.z.gebaeude.id, beiAbbruch: zurueck,
+        beiFertig: async (erg) => {
+          // gelöscht: Bauteile sind umgehängt -> ganze Szene neu, sonst nur die Anlagen
+          try { if (erg) await this.app.ladeAnlagen(); else await this.app.ladeSzene(); } catch (e) { fehler(e); }
+          if (erg) this.zeigeAnlage(erg.id);
+          else if (anlage?.eltern_id && this.z.anlagen.has(anlage.eltern_id)) this.zeigeAnlage(anlage.eltern_id);
+          else this.zeigeAnlagen();
+        },
+      }),
+    );
+  }
+
   // --- Formular -------------------------------------------------------------
 
   formular(b, vorgabe = {}) {
@@ -371,7 +487,7 @@ export class Panel {
     const w = neu ? { z: 1.0, status: 'in_betrieb', felder: {}, ...vorgabe } : { ...b };
     const typen = [...z.typen.values()];
     const typWahl = auswahl(typen.map((t) => [t.id, `${t.name}${t.gewerk ? ` (${t.gewerk})` : ''}`]), w.typ_id ?? typen[0]?.id, { required: true });
-    const anlageWahl = auswahl([['', '– keine –'], ...[...z.anlagen.values()].map((a) => [a.id, a.name])], w.anlage_id ?? '');
+    const anlageWahl = auswahl([['', '– keine –'], ...anlagenOptionen(this.app.anlagenBaum())], w.anlage_id ?? '');
     const geschossWahl = auswahl(z.geschosse.map((g) => [g.id, g.name]), w.geschoss_id);
     const raumListe = el('datalist', { id: 'raum-liste' });
     const fuelleRaeume = () => setze(raumListe, z.raeume.filter((r) => r.geschoss_id === Number(geschossWahl.value))

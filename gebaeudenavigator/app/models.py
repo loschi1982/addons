@@ -91,6 +91,7 @@ class AnlageNeu(BaseModel):
     gewerk: str = Field(default="", max_length=20)
     farbe: str = Field(default="#1f6fb4", pattern=r"^#[0-9a-fA-F]{6}$")
     beschreibung: str = Field(default="", max_length=2000)
+    eltern_id: Optional[int] = None          # Teilanlage von …; leer = oberste Ebene
 
 
 class AnlageAenderung(BaseModel):
@@ -98,6 +99,12 @@ class AnlageAenderung(BaseModel):
     gewerk: Optional[str] = Field(default=None, max_length=20)
     farbe: Optional[str] = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     beschreibung: Optional[str] = Field(default=None, max_length=2000)
+    eltern_id: Optional[int] = None          # unter diese Anlage hängen
+    oberste_ebene: bool = False              # aus der übergeordneten Anlage lösen
+
+
+class AnlageVerschieben(BaseModel):
+    richtung: Literal[-1, 1]                 # -1 = nach oben, 1 = nach unten (innerhalb der Ebene)
 
 
 class _BauteilFelder(BaseModel):

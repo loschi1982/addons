@@ -201,9 +201,23 @@ VALUES ('tuer', 'Tür', 'BAU', 'T', '#6d4c41', '["Schließung", "Brandschutz"]',
 """
 
 
+#: v3: Anlagen als Baum (Anlage → Teilanlage → …); Reihenfolge je Ebene,
+#: bestehende Anlagen behalten ihre alphabetische Reihenfolge
+_V3 = """
+ALTER TABLE anlagen ADD COLUMN eltern_id INTEGER REFERENCES anlagen(id);
+ALTER TABLE anlagen ADD COLUMN sortierung INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX ix_anlagen_eltern ON anlagen(eltern_id);
+UPDATE anlagen SET sortierung = (
+    SELECT COUNT(*) FROM anlagen a2
+    WHERE a2.gebaeude_id = anlagen.gebaeude_id
+      AND (a2.name < anlagen.name OR (a2.name = anlagen.name AND a2.id < anlagen.id))
+);
+"""
+
+
 def migrationen() -> list[str]:
     """Liste der Migrationsskripte; Index i hebt von Version i auf i+1."""
-    return [_V1 + _seed_v1(), _V2]
+    return [_V1 + _seed_v1(), _V2, _V3]
 
 
 def jetzt() -> str:

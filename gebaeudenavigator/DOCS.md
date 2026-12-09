@@ -38,6 +38,31 @@ Das Add-on erscheint in der Seitenleiste für **alle** Benutzer (nicht nur Admin
 - **Was sperrt das ab?** zeigt die Kette stromaufwärts, **Was hängt dran?** stromabwärts –
   im Plan als orange Linie.
 
+## Anlagen und Teilanlagen
+Anlagen sind gegliedert – Anlage → Teilanlage → … (bis 8 Ebenen), z. B.:
+
+```
+1     Heizungsanlage
+1.1   Heizungsstrang 1
+1.1.1 Verteiler Nord
+1.2   Heizungsstrang 2
+2     Trinkwasser
+```
+
+- Die Nummern ergeben sich aus der Reihenfolge und passen sich beim Umsortieren an.
+  Fest bleibt die **Kennung** der Bauteile (LH-0042) – sie steht auf dem QR-Etikett.
+- **Anlagen-Symbol** oben: Übersicht aller Anlagen. Eine Anlage antippen → Karte mit
+  Pfad, Beschreibung und **Aufbau** (Bauteile und Teilanlagen darunter).
+- **Im Plan zeigen** hebt alle Bauteile der Anlage samt Teilanlagen hervor; liegen sie auf
+  mehreren Geschossen, zeigt die 3D-Ansicht genau diese Geschosse.
+- **+ Bauteil** setzt ein neues Bauteil direkt in diese (Teil-)Anlage, **+ Teilanlage**
+  legt eine Ebene darunter an, **Bearbeiten** ändert Name, Gewerk, Farbe oder „Gehört zu“
+  (umhängen).
+- **Verwaltung → Anlagen**: der ganze Baum mit ↑ ↓ zum Sortieren.
+- Löschen einer Anlage: ihre Teilanlagen und Bauteile rücken eine Ebene nach oben.
+- Die Suche findet Bauteile auch über den Anlagenpfad („Heizungsanlage“ findet alle
+  Bauteile beider Stränge).
+
 ## QR-Etiketten
 - **Verwaltung → Etiketten**: Adresse und Größe wählen (mit geschätzter Lesedistanz),
   Bauteile auswählen, drucken.

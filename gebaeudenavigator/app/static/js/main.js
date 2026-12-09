@@ -8,6 +8,7 @@ import { Overlay } from './overlay.js';
 import { Panel } from './panel.js';
 import { oeffneScanner, kennungAusText } from './scanner.js';
 import { oeffneVerwaltung } from './verwaltung.js';
+import { anlagenBaum } from './anlagen.js';
 
 // --- Zustand ------------------------------------------------------------------
 
@@ -30,6 +31,7 @@ const z = {
   tuerAuswahl: null,
   deepLink: null,
   kette: null,
+  hervorgehoben: null,       // Set der Bauteil-ids einer Anlage („im Plan zeigen“)
   aktion: null,              // {art: 'setzen'|'verschieben'|'verknuepfen'|'messen', …}
   vorschau: null,
   filter: { typen: new Set(), ausserBetrieb: true, raeume: speicher('zeige_raeume') !== '0', tueren: speicher('zeige_tueren') !== '0' },
@@ -179,6 +181,7 @@ const app = {
     z.auswahl = null;
     z.tuerAuswahl = null;
     z.kette = null;
+    z.hervorgehoben = null;
     app.beendeAktion();
     overlay.aktualisiere();
   },
@@ -204,6 +207,51 @@ const app = {
     overlay.aktualisiere();
   },
 
+  // --- Anlagen ---------------------------------------------------------------
+
+  anlagenBaum: () => anlagenBaum(z.anlagen),
+
+  async ladeAnlagen() {
+    const liste = await api.get(`/api/anlagen${api.qs({ gebaeude_id: z.gebaeude.id })}`);
+    z.anlagen = new Map(liste.map((a) => [a.id, a]));
+  },
+
+  zeigeAnlagen() { panel.zeigeAnlagen(); },
+
+  zeigeAnlage(id) {
+    if (!z.anlagen.has(id)) { toast('Anlage nicht gefunden.', 'fehler'); return; }
+    panel.zeigeAnlage(id);
+  },
+
+  // Alle Bauteile der Anlage samt Teilanlagen hervorheben und ins Bild holen
+  zeigeAnlageImPlan(id) {
+    const ids = anlagenBaum(z.anlagen).nachkommen(id);
+    const liste = [...z.bauteile.values()].filter((b) => ids.has(b.anlage_id));
+    z.kette = null;
+    z.auswahl = null;
+    z.hervorgehoben = new Set(liste.map((b) => b.id));
+    if (!liste.length) { toast('Dieser Anlage sind noch keine Bauteile zugeordnet.'); overlay.aktualisiere(); return; }
+    const geschosse = [...new Set(liste.map((b) => b.geschoss_id))];
+    if (geschosse.length > 1) {
+      // über mehrere Geschosse: 3D mit genau diesen Geschossen (sonst verdecken die übrigen alles)
+      setzeModus('3d');
+      if (!geschosse.includes(z.aktivGeschoss)) {
+        const index = (id) => z.geschosse.findIndex((g) => g.id === id);
+        app.waehleGeschoss(geschosse.reduce((a, b) => (index(b) > index(a) ? b : a)));
+      }
+      setzeEbenen({ stapel: 'eigene', ausgeblendet: new Set(z.geschosse.map((g) => g.id).filter((g) => !geschosse.includes(g))) });
+    } else if (geschosse[0] !== z.aktivGeschoss) {
+      app.waehleGeschoss(geschosse[0]);
+    }
+    const xs = liste.map((b) => b.x), ys = liste.map((b) => b.y);
+    const hs = liste.map((b) => viewer.hoehe(b.geschoss_id) + (b.z || 0));
+    const mitte = (w) => (Math.min(...w) + Math.max(...w)) / 2;
+    const spanne = (w) => Math.max(...w) - Math.min(...w);
+    const naheM = Math.max(spanne(xs), spanne(ys), spanne(hs)) * 1.2 + 12;
+    viewer.fliegeZu(mitte(xs), mitte(ys), mitte(hs), { naheM, exakt: true });
+    overlay.aktualisiere();
+  },
+
   zeigeAlle3D() {
     setzeModus('3d');
     setzeEbenen({ stapel: 'alle' });
@@ -214,9 +262,11 @@ const app = {
 
   starteSetzen(vorgabe = {}) {
     if (!z.aktivGeschoss) { toast('Bitte zuerst in der Verwaltung ein Geschoss anlegen.', 'fehler'); return; }
+    const anlage = z.anlagen.get(vorgabe.anlage_id);
     const text = vorgabe.kennung
       ? `Neues Etikett ${vorgabe.kennung}: Geschoss wählen und die Stelle im Plan antippen.`
-      : 'Tippe auf die Stelle im Plan, an der das Bauteil sitzt.';
+      : anlage ? `Neues Bauteil für „${anlage.name}“: Geschoss wählen und die Stelle im Plan antippen.`
+        : 'Tippe auf die Stelle im Plan, an der das Bauteil sitzt.';
     setzeAktion({ art: 'setzen', vorgabe }, text);
   },
 
@@ -534,6 +584,7 @@ function verdrahte() {
     $('#btn-messen').classList.add('aktiv');
   });
   $('#btn-filter').addEventListener('click', zeigeFilter);
+  $('#btn-anlagen').addEventListener('click', () => app.zeigeAnlagen());
   $('#fab-neu').addEventListener('click', () => app.starteSetzen());
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;

@@ -4,6 +4,7 @@
 import * as api from './api.js';
 import { el, setze, $, toast, fehler, zahl, datum, auswahl, speicher } from './dom.js';
 import { kameraTest } from './scanner.js';
+import { anlagenBaum, anlageFormular } from './anlagen.js';
 
 const ROLLEN = [['wand', 'Wand (3D hochziehen)'], ['linie', 'Linie'], ['detail', 'Detail (nur aktives Geschoss)'], ['aus', 'ausblenden']];
 const ARTEN = [['architektur', 'Architektur'], ['tga-hls', 'TGA Heizung/Lüftung/Sanitär'], ['tga-elt', 'TGA Elektro'], ['tga-rlt', 'TGA RLT'], ['sonstiges', 'Sonstiges']];
@@ -360,40 +361,50 @@ async function zeigeTypen(ziel) {
 
 // --- Anlagen -----------------------------------------------------------------
 
-async function zeigeAnlagen(ziel) {
-  const anlagen = await api.get(`/api/anlagen${api.qs({ gebaeude_id: app.z.gebaeude.id })}`);
+async function zeigeAnlagen(ziel, offen = null) {
+  // offen: {art: 'neu'|'teil'|'bearbeiten', id} – welches Formular aufgeklappt ist
+  const liste = await api.get(`/api/anlagen${api.qs({ gebaeude_id: app.z.gebaeude.id })}`);
   if (reiter !== 'anlagen') return;
-  const zeile = (a) => {
-    const f = {
-      name: el('input', { type: 'text', value: a?.name || '', maxlength: 80, placeholder: 'z. B. Trinkwasser kalt' }),
-      gewerk: el('input', { type: 'text', value: a?.gewerk || '', maxlength: 20, placeholder: 'HLS' }),
-      farbe: el('input', { type: 'color', value: a?.farbe || '#1f6fb4', style: { width: '52px', padding: '2px' } }),
-      beschreibung: el('input', { type: 'text', value: a?.beschreibung || '', maxlength: 2000 }),
-    };
-    const daten = () => ({ name: f.name.value.trim(), gewerk: f.gewerk.value.trim(), farbe: f.farbe.value, beschreibung: f.beschreibung.value.trim() });
-    let knoepfe;
-    if (a) {
-      const s = knopf('Speichern', () => mitSperre(s, async () => {
-        try { await api.patch(`/api/anlagen/${a.id}`, daten()); geaendert = true; toast(`${f.name.value} gespeichert.`); } catch (e) { fehler(e); }
-      }));
-      const l = knopf('Löschen', async () => {
-        if (!confirm(`Anlage „${a.name}“ löschen? Die Bauteile bleiben erhalten, nur die Zuordnung entfällt.`)) return;
-        try { await api.del(`/api/anlagen/${a.id}`); geaendert = true; zeigeAnlagen(ziel); } catch (e) { fehler(e); }
-      }, 'gefahr');
-      knoepfe = el('div', { class: 'knoepfe' }, s, l);
-    } else {
-      knoepfe = knopf('Anlegen', async (ev) => mitSperre(ev.currentTarget, async () => {
-        if (!f.name.value.trim()) { toast('Namen angeben.', 'fehler'); return; }
-        try { await api.post('/api/anlagen', { gebaeude_id: app.z.gebaeude.id, ...daten() }); geaendert = true; zeigeAnlagen(ziel); } catch (e) { fehler(e); }
-      }), 'primaer');
-    }
-    return el('tr', {}, el('td', {}, f.farbe), el('td', {}, f.name), el('td', {}, f.gewerk), el('td', {}, f.beschreibung), el('td', {}, knoepfe));
-  };
+  const baum = anlagenBaum(liste);
+  const neuLaden = (o = null) => zeigeAnlagen(ziel, o).catch(fehler);
+  const fertig = () => { geaendert = true; neuLaden(); };
+  const formular = (o) => el('div', { class: 'anlage-editor-form' }, anlageFormular({
+    anlage: o.art === 'bearbeiten' ? baum.nachId.get(o.id) : null,
+    elternId: o.art === 'teil' ? o.id : null,
+    baum, gebaeudeId: app.z.gebaeude.id, beiFertig: fertig, beiAbbruch: () => neuLaden(),
+  }));
+  const verschiebe = (a, richtung) => async (ev) => mitSperre(ev.currentTarget, async () => {
+    try { await api.post(`/api/anlagen/${a.id}/verschieben`, { richtung }); geaendert = true; neuLaden(); } catch (e) { fehler(e); }
+  });
+
+  const zeilen = baum.reihenfolge.map((a) => {
+    const geschwister = baum.kinder(a.eltern_id);
+    const i = geschwister.indexOf(a);
+    const kopf = el('div', { class: 'anlage-editor-zeile', style: { '--tiefe': baum.tiefe(a.id) } },
+      el('span', { class: 'anlage-farbe', style: { '--farbe': a.farbe } }),
+      el('span', { class: 'anlage-nr', text: baum.nummer(a.id) }),
+      el('span', { class: 'anlage-name' }, a.name, a.gewerk ? el('small', { text: ` ${a.gewerk}` }) : null),
+      el('span', { class: 'anlage-zahl', text: a.bauteile ? `${a.bauteile} BT` : '', title: 'direkt zugeordnete Bauteile' }),
+      el('span', { class: 'anlage-aktionen' },
+        el('button', { class: 'icon klein', type: 'button', title: 'nach oben', 'aria-label': `${a.name} nach oben`,
+          disabled: i <= 0, onclick: verschiebe(a, -1) }, '↑'),
+        el('button', { class: 'icon klein', type: 'button', title: 'nach unten', 'aria-label': `${a.name} nach unten`,
+          disabled: i >= geschwister.length - 1, onclick: verschiebe(a, 1) }, '↓'),
+        baum.tiefe(a.id) < 7 ? knopf('+ Teilanlage', () => neuLaden({ art: 'teil', id: a.id })) : null,
+        knopf('Bearbeiten', () => neuLaden({ art: 'bearbeiten', id: a.id }))));
+    const form = offen && offen.id === a.id && offen.art !== 'neu' ? formular(offen) : null;
+    return el('li', {}, kopf, form);
+  });
+
   setze(ziel, abschnitt('Anlagen',
-    el('p', { class: 'hinweistext', text: 'Anlagen fassen Bauteile zusammen (z. B. „Heizung Strang Nord“, „UV 1OG Saal“). Die Kette „was sperrt das ab“ läuft über Verknüpfungen, nicht über Anlagen.' }),
-    el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle' },
-      el('thead', {}, el('tr', {}, ['Farbe', 'Name', 'Gewerk', 'Beschreibung', ''].map((t) => el('th', { text: t })))),
-      el('tbody', {}, anlagen.map((a) => zeile(a)), zeile(null))))));
+    el('p', { class: 'hinweistext', text: 'Anlagen sind gegliedert: Anlage → Teilanlage → … (bis 8 Ebenen), z. B. '
+      + '„1 Heizungsanlage“ mit „1.1 Heizungsstrang 1“ und „1.2 Heizungsstrang 2“. Die Nummern ergeben sich aus der '
+      + 'Reihenfolge (↑ ↓). Bauteile ordnet man in ihrer Karte einer Anlage oder Teilanlage zu. Die Kette „Was sperrt das '
+      + 'ab?“ läuft über Verknüpfungen, nicht über Anlagen.' }),
+    zeilen.length ? el('ul', { class: 'anlage-editor' }, zeilen) : el('p', { class: 'hinweistext', text: 'Noch keine Anlagen.' }),
+    offen?.art === 'neu' ? formular(offen)
+      : el('div', { class: 'knoepfe' }, knopf('+ Neue Anlage', () => neuLaden({ art: 'neu' }), 'primaer'))));
+  if (offen) ziel.querySelector('.anlage-editor-form')?.scrollIntoView({ block: 'nearest' });
 }
 
 // --- Etiketten ---------------------------------------------------------------

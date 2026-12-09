@@ -343,7 +343,8 @@ export class Viewer {
   }
 
   // Kamera sanft zu einem Punkt (Gebäudekoordinaten + Welthöhe) bewegen
-  fliegeZu(x, y, weltHoehe, { naheM = 18 } = {}) {
+  // exakt: Ausschnitt genau auf naheM (auch herauszoomen), sonst nur heran
+  fliegeZu(x, y, weltHoehe, { naheM = 18, exakt = false } = {}) {
     const s = this.steuerung, k = this.kamera;
     const zielTarget = new THREE.Vector3(x, weltHoehe, -y);
     const startTarget = s.target.clone();
@@ -352,10 +353,10 @@ export class Viewer {
     if (this.modus === '2d') {
       zielPos = new THREE.Vector3(x, weltHoehe + 500, -y);
       const noetig = Math.min(this.breite, this.hoehePx) / (PX_JE_M * naheM);
-      zielZoom = Math.max(k.zoom, noetig);
+      zielZoom = exakt ? noetig : Math.max(k.zoom, noetig);
     } else {
       const richtung = startPos.clone().sub(startTarget);
-      const abstand = Math.min(richtung.length(), naheM * 1.6);
+      const abstand = exakt ? naheM * 1.6 : Math.min(richtung.length(), naheM * 1.6);
       richtung.setLength(Math.max(abstand, 6));
       zielPos = zielTarget.clone().add(richtung);
     }

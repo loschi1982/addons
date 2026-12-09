@@ -276,7 +276,7 @@ def test_vorrat_und_etiketten(client):
 
 # --- Migration -----------------------------------------------------------------
 
-def test_migration_v1_auf_v2_mit_sicherung(daten):
+def test_migration_v1_auf_aktuell_mit_sicherung(daten):
     import sqlite3
 
     from app import db
@@ -288,12 +288,98 @@ def test_migration_v1_auf_v2_mit_sicherung(daten):
     conn.executescript("BEGIN;\n" + db.migrationen()[0] + "\nPRAGMA user_version = 1;\nCOMMIT;")
     conn.execute("INSERT INTO geschosse (gebaeude_id, name, kurz) VALUES (1, 'EG', 'EG')")
     conn.execute("INSERT INTO raeume (geschoss_id, nummer, name, x, y) VALUES (1, 'EG-1', 'Alt', 0, 0)")
+    conn.executemany("INSERT INTO anlagen (gebaeude_id, name) VALUES (1, ?)", [("Trinkwasser",), ("Heizung",), ("Lüftung",)])
     conn.commit()
     conn.close()
 
-    assert db.init_db() == len(db.migrationen()) == 2
+    assert db.init_db() == len(db.migrationen()) == 3
     with db.verbindung() as c:
+        # v3: Anlagen behalten ihre alphabetische Reihenfolge, alle auf oberster Ebene
+        assert [tuple(r) for r in c.execute("SELECT name, eltern_id FROM anlagen ORDER BY sortierung")] == [
+            ("Heizung", None), ("Lüftung", None), ("Trinkwasser", None)]
         assert c.execute("SELECT nummer, flaeche FROM raeume").fetchone()[:] == ("EG-1", None)
         assert c.execute("SELECT COUNT(*) FROM tueren").fetchone()[0] == 0
         assert c.execute("SELECT name FROM bauteiltypen WHERE schluessel='tuer'").fetchone()[0] == "Tür"
     assert list(s.backup_ordner.glob("vor-migration-v1-*.db"))
+
+
+# --- Anlagenstruktur ----------------------------------------------------------
+
+def _anlage(client, name, eltern_id=None, **extra) -> dict:
+    gid = client.get("/api/gebaeude").json()[0]["id"]
+    r = client.post("/api/anlagen", json={"gebaeude_id": gid, "name": name, "eltern_id": eltern_id, **extra})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _anlagen(client) -> list[dict]:
+    gid = client.get("/api/gebaeude").json()[0]["id"]
+    return client.get(f"/api/anlagen?gebaeude_id={gid}").json()
+
+
+def test_anlagen_baum_reihenfolge_und_zyklen(client):
+    heizung = _anlage(client, "Heizungsanlage", gewerk="HLS")
+    s1 = _anlage(client, "Heizungsstrang 1", heizung["id"])
+    s2 = _anlage(client, "Heizungsstrang 2", heizung["id"])
+    v1 = _anlage(client, "Verteiler Nord", s1["id"])
+    assert (s1["eltern_id"], s1["sortierung"], s2["sortierung"], v1["eltern_id"]) == (heizung["id"], 0, 1, s1["id"])
+
+    # Strang 2 nach oben -> Reihenfolge in der Ebene getauscht
+    assert client.post(f"/api/anlagen/{s2['id']}/verschieben", json={"richtung": -1}).status_code == 200
+    ebene = [a["name"] for a in _anlagen(client) if a["eltern_id"] == heizung["id"]]
+    assert ebene == ["Heizungsstrang 2", "Heizungsstrang 1"]
+    # am Rand passiert nichts
+    assert client.post(f"/api/anlagen/{s2['id']}/verschieben", json={"richtung": -1}).status_code == 200
+
+    # Zyklen: unter sich selbst oder unter eine eigene Teilanlage -> 422
+    assert client.patch(f"/api/anlagen/{heizung['id']}", json={"eltern_id": heizung["id"]}).status_code == 422
+    assert client.patch(f"/api/anlagen/{heizung['id']}", json={"eltern_id": v1["id"]}).status_code == 422
+    assert client.post("/api/anlagen", json={"gebaeude_id": heizung["gebaeude_id"], "name": "X", "eltern_id": 9999}).status_code == 422
+
+    # umhängen: Verteiler direkt unter die Heizungsanlage (hinten angestellt), dann auf oberste Ebene
+    r = client.patch(f"/api/anlagen/{v1['id']}", json={"eltern_id": heizung["id"]})
+    assert r.status_code == 200 and r.json()["eltern_id"] == heizung["id"] and r.json()["sortierung"] == 2
+    r = client.patch(f"/api/anlagen/{v1['id']}", json={"oberste_ebene": True, "name": "Verteiler"})
+    assert r.json()["eltern_id"] is None and r.json()["name"] == "Verteiler"
+
+
+def test_anlagen_hoechstens_acht_ebenen(client):
+    eltern = None
+    for i in range(8):
+        eltern = _anlage(client, f"Ebene {i + 1}", eltern and eltern["id"])
+    gid = eltern["gebaeude_id"]
+    r = client.post("/api/anlagen", json={"gebaeude_id": gid, "name": "Ebene 9", "eltern_id": eltern["id"]})
+    assert r.status_code == 422 and "8 Ebenen" in r.json()["detail"]
+    # ein Zweig mit zwei Ebenen passt nicht unter Ebene 7
+    a = _anlage(client, "Zweig")
+    _anlage(client, "Zweig unten", a["id"])
+    sieben = next(x for x in _anlagen(client) if x["name"] == "Ebene 7")
+    assert client.patch(f"/api/anlagen/{a['id']}", json={"eltern_id": sieben["id"]}).status_code == 422
+
+
+def test_anlage_loeschen_rueckt_nach_oben_und_suche(client):
+    g = _geschoss(client)
+    heizung = _anlage(client, "Heizungsanlage")
+    s1 = _anlage(client, "Heizungsstrang 1", heizung["id"])
+    v = _anlage(client, "Verteiler Nord", s1["id"])
+    b = _bauteil(client, g["id"], name="Schieber Vorlauf", anlage_id=s1["id"])
+    lose = _bauteil(client, g["id"], name="Pumpe", anlage_id=heizung["id"])
+
+    # Suche über den Anlagenpfad: „Heizungsanlage“ findet auch Bauteile der Teilanlagen
+    erg = client.get("/api/suche", params={"q": "Heizungsanlage"}).json()
+    assert {x["kennung"] for x in erg["bauteile"]} == {b["kennung"], lose["kennung"]}
+    assert erg["anlagen"][0]["name"] == "Heizungsanlage"
+    erg = client.get("/api/suche", params={"q": "heizung strang"}).json()
+    assert [a["name"] for a in erg["anlagen"]][:1] == ["Heizungsstrang 1"]
+    zahl = {a["name"]: a["bauteile"] for a in _anlagen(client)}
+    assert zahl == {"Heizungsanlage": 1, "Heizungsstrang 1": 1, "Verteiler Nord": 0}
+
+    # Strang löschen: Verteiler und Bauteil rücken zur Heizungsanlage
+    assert client.delete(f"/api/anlagen/{s1['id']}").status_code == 200
+    rest = {a["name"]: a for a in _anlagen(client)}
+    assert rest["Verteiler Nord"]["eltern_id"] == heizung["id"]
+    assert client.get(f"/api/bauteile/{b['id']}").json()["anlage_id"] == heizung["id"]
+    # oberste Ebene löschen: Bauteile ohne Anlage
+    assert client.delete(f"/api/anlagen/{heizung['id']}").status_code == 200
+    assert client.get(f"/api/bauteile/{lose['id']}").json()["anlage_id"] is None
+    assert _anlagen(client)[0]["eltern_id"] is None

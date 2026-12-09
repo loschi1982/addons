@@ -150,10 +150,63 @@ def typ_aendern(tid: int, daten: models.TypAenderung, _: Benutzer = Depends(bear
 
 # --- Anlagen ---------------------------------------------------------------
 
+# Anlagen bilden einen Baum: Anlage → Teilanlage → … (eltern_id). Bauteile können
+# an jeder Ebene hängen. Die Gliederungsnummer (1, 1.1, 1.2.3) ergibt sich im
+# Browser aus der Reihenfolge (sortierung je Ebene).
+
+MAX_EBENEN = 8
+_ANLAGEN_SQL = (
+    "SELECT a.*, (SELECT COUNT(*) FROM bauteile b WHERE b.anlage_id = a.id AND b.status <> 'entfernt') AS bauteile "
+    "FROM anlagen a WHERE {bedingung} ORDER BY a.sortierung, a.name, a.id"
+)
+
+
+def _anlage(conn, aid: int) -> dict:
+    row = conn.execute(_ANLAGEN_SQL.format(bedingung="a.id=?"), (aid,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Anlage nicht gefunden.")
+    return dict(row)
+
+
+def _ebene(conn, aid: int) -> int:
+    """1 = oberste Ebene."""
+    return conn.execute(
+        "WITH RECURSIVE k(id, eltern_id, n) AS (SELECT id, eltern_id, 1 FROM anlagen WHERE id=? "
+        "UNION ALL SELECT a.id, a.eltern_id, k.n + 1 FROM anlagen a JOIN k ON a.id = k.eltern_id WHERE k.n < 64) "
+        "SELECT MAX(n) FROM k", (aid,)).fetchone()[0] or 0
+
+
+def _unterbaum(conn, aid: int) -> dict[int, int]:
+    """Anlage selbst + alle Teilanlagen -> relative Tiefe (0 = sie selbst)."""
+    return {r[0]: r[1] for r in conn.execute(
+        "WITH RECURSIVE b(id, n) AS (SELECT id, 0 FROM anlagen WHERE id=? "
+        "UNION ALL SELECT a.id, b.n + 1 FROM anlagen a JOIN b ON a.eltern_id = b.id WHERE b.n < 64) "
+        "SELECT id, MIN(n) FROM b GROUP BY id", (aid,))}
+
+
+def _naechste_sortierung(conn, gebaeude_id: int, eltern_id: int | None) -> int:
+    return conn.execute("SELECT COALESCE(MAX(sortierung) + 1, 0) FROM anlagen WHERE gebaeude_id=? AND eltern_id IS ?",
+                        (gebaeude_id, eltern_id)).fetchone()[0]
+
+
+def _pruefe_eltern(conn, gebaeude_id: int, eltern_id: int, aid: int | None = None) -> None:
+    eltern = conn.execute("SELECT gebaeude_id FROM anlagen WHERE id=?", (eltern_id,)).fetchone()
+    if eltern is None or eltern[0] != gebaeude_id:
+        raise HTTPException(422, "Übergeordnete Anlage nicht gefunden.")
+    unten = 1
+    if aid is not None:
+        teil = _unterbaum(conn, aid)
+        if eltern_id in teil:
+            raise HTTPException(422, "Eine Anlage kann nicht unter sich selbst oder einer ihrer Teilanlagen hängen.")
+        unten = max(teil.values()) + 1
+    if _ebene(conn, eltern_id) + unten > MAX_EBENEN:
+        raise HTTPException(422, f"Höchstens {MAX_EBENEN} Ebenen.")
+
+
 @router.get("/anlagen")
 def anlagen(gebaeude_id: int):
     with db.verbindung() as conn:
-        return [dict(r) for r in conn.execute("SELECT * FROM anlagen WHERE gebaeude_id=? ORDER BY name", (gebaeude_id,))]
+        return [dict(r) for r in conn.execute(_ANLAGEN_SQL.format(bedingung="a.gebaeude_id=?"), (gebaeude_id,))]
 
 
 @router.post("/anlagen", status_code=201)
@@ -161,26 +214,56 @@ def anlage_neu(daten: models.AnlageNeu, _: Benutzer = Depends(bearbeiter)):
     with db.verbindung() as conn:
         if not conn.execute("SELECT 1 FROM gebaeude WHERE id=?", (daten.gebaeude_id,)).fetchone():
             raise HTTPException(404, "Gebäude nicht gefunden.")
+        if daten.eltern_id is not None:
+            _pruefe_eltern(conn, daten.gebaeude_id, daten.eltern_id)
         cur = conn.execute(
-            "INSERT INTO anlagen (gebaeude_id, name, gewerk, farbe, beschreibung) VALUES (?,?,?,?,?)",
-            (daten.gebaeude_id, daten.name, daten.gewerk, daten.farbe, daten.beschreibung),
+            "INSERT INTO anlagen (gebaeude_id, name, gewerk, farbe, beschreibung, eltern_id, sortierung) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (daten.gebaeude_id, daten.name, daten.gewerk, daten.farbe, daten.beschreibung, daten.eltern_id,
+             _naechste_sortierung(conn, daten.gebaeude_id, daten.eltern_id)),
         )
-        return dict(conn.execute("SELECT * FROM anlagen WHERE id=?", (cur.lastrowid,)).fetchone())
+        return _anlage(conn, cur.lastrowid)
 
 
 @router.patch("/anlagen/{aid}")
 def anlage_aendern(aid: int, daten: models.AnlageAenderung, _: Benutzer = Depends(bearbeiter)):
     with db.verbindung() as conn:
-        _update(conn, "anlagen", aid, _aenderungen(daten.model_dump()))
-        row = conn.execute("SELECT * FROM anlagen WHERE id=?", (aid,)).fetchone()
-        if row is None:
-            raise HTTPException(404, "Anlage nicht gefunden.")
-        return dict(row)
+        alt = _anlage(conn, aid)
+        felder = _aenderungen(daten.model_dump(exclude={"eltern_id", "oberste_ebene"}))
+        neue_eltern = None if daten.oberste_ebene else (daten.eltern_id if daten.eltern_id is not None else alt["eltern_id"])
+        if neue_eltern != alt["eltern_id"]:
+            if neue_eltern is not None:
+                _pruefe_eltern(conn, alt["gebaeude_id"], neue_eltern, aid)
+            # in der neuen Ebene hinten anstellen
+            felder.update(eltern_id=neue_eltern, sortierung=_naechste_sortierung(conn, alt["gebaeude_id"], neue_eltern))
+        _update(conn, "anlagen", aid, felder)
+        return _anlage(conn, aid)
+
+
+@router.post("/anlagen/{aid}/verschieben")
+def anlage_verschieben(aid: int, daten: models.AnlageVerschieben, _: Benutzer = Depends(bearbeiter)):
+    """Innerhalb derselben Ebene eine Position nach oben/unten."""
+    with db.verbindung() as conn:
+        a = _anlage(conn, aid)
+        ebene = [r[0] for r in conn.execute(
+            "SELECT id FROM anlagen WHERE gebaeude_id=? AND eltern_id IS ? ORDER BY sortierung, name, id",
+            (a["gebaeude_id"], a["eltern_id"]))]
+        i = ebene.index(aid)
+        j = i + daten.richtung
+        if 0 <= j < len(ebene):
+            ebene[i], ebene[j] = ebene[j], ebene[i]
+        conn.executemany("UPDATE anlagen SET sortierung=? WHERE id=?", [(n, x) for n, x in enumerate(ebene)])
+    return {"ok": True}
 
 
 @router.delete("/anlagen/{aid}")
 def anlage_loeschen(aid: int, _: Benutzer = Depends(bearbeiter)):
+    """Teilanlagen und Bauteile rücken eine Ebene nach oben (oberste Ebene: Bauteile ohne Anlage)."""
     with db.verbindung() as conn:
-        conn.execute("UPDATE bauteile SET anlage_id=NULL WHERE anlage_id=?", (aid,))
+        a = _anlage(conn, aid)
+        basis = _naechste_sortierung(conn, a["gebaeude_id"], a["eltern_id"])
+        conn.execute("UPDATE anlagen SET eltern_id=?, sortierung=sortierung + ? WHERE eltern_id=?",
+                     (a["eltern_id"], basis, aid))
+        conn.execute("UPDATE bauteile SET anlage_id=? WHERE anlage_id=?", (a["eltern_id"], aid))
         conn.execute("DELETE FROM anlagen WHERE id=?", (aid,))
     return {"ok": True}

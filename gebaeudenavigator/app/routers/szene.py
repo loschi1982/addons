@@ -46,7 +46,8 @@ def szene(gebaeude_id: int | None = None):
             d = dict(t)
             d["felder"] = json.loads(d["felder"] or "[]")
             typen.append(d)
-        anlagen = [dict(r) for r in conn.execute("SELECT * FROM anlagen WHERE gebaeude_id=? ORDER BY name", (gid,))]
+        anlagen = [dict(r) for r in conn.execute(
+            "SELECT * FROM anlagen WHERE gebaeude_id=? ORDER BY sortierung, name, id", (gid,))]
         bauteile = [
             bauteil_kurz(r) for r in conn.execute(
                 "SELECT * FROM bauteile WHERE gebaeude_id=? AND status<>'entfernt' ORDER BY kennung", (gid,)
@@ -83,17 +84,19 @@ def _norm(text: str) -> str:
 def suche(q: str, gebaeude_id: int | None = None, limit: int = 30):
     begriffe = [_norm(w) for w in q.split() if w.strip()]
     if not begriffe:
-        return {"bauteile": [], "raeume": [], "tueren": []}
+        return {"bauteile": [], "raeume": [], "tueren": [], "anlagen": []}
     with db.verbindung() as conn:
         gid = _gebaeude_id(conn, gebaeude_id)
         typen = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM bauteiltypen")}
-        anlagen = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM anlagen WHERE gebaeude_id=?", (gid,))}
+        anlagen = {r["id"]: dict(r) for r in conn.execute(
+            "SELECT id, eltern_id, name, gewerk, beschreibung, sortierung FROM anlagen WHERE gebaeude_id=?", (gid,))}
+        pfad = {aid: _anlagen_pfad(anlagen, aid) for aid in anlagen}
         treffer = []
         for r in conn.execute("SELECT * FROM bauteile WHERE gebaeude_id=? AND status<>'entfernt'", (gid,)):
             kenn = _norm(r["kennung"])
             text = _norm(" ".join([
                 r["kennung"], r["name"], r["raum"], r["zugang"], r["beschreibung"],
-                typen.get(r["typ_id"], ""), anlagen.get(r["anlage_id"], ""),
+                typen.get(r["typ_id"], ""), " ".join(pfad.get(r["anlage_id"], [])),
                 " ".join(json.loads(r["felder"] or "{}").values()),
             ]))
             if not all(b in text for b in begriffe):
@@ -129,4 +132,23 @@ def suche(q: str, gebaeude_id: int | None = None, limit: int = 30):
             if all(b in _norm(r["nummer"]) for b in begriffe):
                 tueren.append(dict(r))
         tueren.sort(key=lambda t: (_norm(t["nummer"]) != " ".join(begriffe), t["nummer"]))
-    return {"bauteile": [t[2] for t in treffer[:limit]], "raeume": raeume[:20], "tueren": tueren[:20]}
+        # Anlagen: eigener Name zuerst, dann über den Pfad („Heizung Strang 2“)
+        gef = []
+        for aid, a in anlagen.items():
+            eigen = _norm(f"{a['name']} {a['gewerk']} {a['beschreibung']}")
+            if all(b in _norm(" ".join(pfad[aid])) + " " + eigen for b in begriffe):
+                gef.append((not all(b in eigen for b in begriffe), len(pfad[aid]), a["sortierung"], a["name"],
+                            {"id": aid, "name": a["name"], "eltern_id": a["eltern_id"]}))
+        gef.sort(key=lambda g: g[:4])
+    return {"bauteile": [t[2] for t in treffer[:limit]], "raeume": raeume[:20], "tueren": tueren[:20],
+            "anlagen": [g[4] for g in gef[:20]]}
+
+
+def _anlagen_pfad(anlagen: dict, aid) -> list[str]:
+    """Namen von der obersten Anlage bis zu dieser (zyklensicher)."""
+    namen, gesehen = [], set()
+    while aid in anlagen and aid not in gesehen:
+        gesehen.add(aid)
+        namen.append(anlagen[aid]["name"])
+        aid = anlagen[aid]["eltern_id"]
+    return namen[::-1]

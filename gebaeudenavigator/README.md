@@ -8,6 +8,7 @@ beschrieben und verknüpft werden.
 - DWG/DXF-Upload je Geschoss, automatische Umwandlung (LibreDWG + ezdxf), Layer-Rollen
 - Ansicht 2D / 3D (Geschosse aus- und einblendbar, auseinanderziehbar), Raum- und Türnummern aus dem Plan
 - Bauteile mit Typ, Zugang, Feldern, Fotos, Historie
+- Anlagenstruktur: Anlage → Teilanlage → … (z. B. 1 Heizungsanlage, 1.1 Heizungsstrang 1), im Plan hervorheben
 - Verknüpfungen „versorgt“ → *Was sperrt das ab?* / *Was hängt dran?*
 - QR-Etiketten inkl. Vorrat, Scanner, Suche mit Hinfliegen
 - Anmeldung über Home Assistant, Bearbeiter-Liste

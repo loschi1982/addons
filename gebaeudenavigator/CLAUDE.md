@@ -91,6 +91,16 @@ gebaeudenavigator/
     nur Wände/Kappen mit 22 % Deckkraft, **keine** Plan-Linien. Sichtbarkeit für Pins immer
     über `viewer.istSichtbar()`. localStorage `ebenen_stapel|ebenen_aus|ebenen_spreizung`.
     Leiste: `.ansicht-wahl` ist `sticky` rechts (am Handy scrollen die Chips darunter durch).
+13. **Anlagenstruktur** (Migration v3): `anlagen.eltern_id` + `sortierung` je Ebene, max.
+    8 Ebenen (`stamm.MAX_EBENEN`), Zyklen per `WITH RECURSIVE` abgewiesen (422). Die
+    Gliederungsnummer (1.2.3) wird **nicht** gespeichert, sondern in `anlagen.js anlagenBaum`
+    aus der Reihenfolge berechnet; Bauteile bekommen keine Gliederungsnummer (Kennung bleibt
+    das feste Merkmal fürs QR-Etikett). Umsortieren: `POST /api/anlagen/{id}/verschieben`.
+    Umhängen: PATCH `eltern_id` bzw. `oberste_ebene` (hinten angestellt). Löschen: Teilanlagen
+    und Bauteile rücken eine Ebene hoch. Suche: Bauteile über den ganzen Anlagenpfad, eigene
+    Trefferliste `anlagen`. „Im Plan zeigen“ (`app.zeigeAnlageImPlan`): `z.hervorgehoben`
+    (Pins `.in-anlage`, Rest blass); über mehrere Geschosse → 3D mit `stapel: 'eigene'` nur
+    für die betroffenen Geschosse. Formular `anlageFormular` wird von Panel und Verwaltung geteilt.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -110,7 +120,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 ## Status
 - [x] P0 Machbarkeit: DWG AC1027/AC1032 → DXF < 1 s, EG-Plan 101 × 54 m, 41 Layer, 97 Räume
 - [x] Backend: Geschosse, Pläne/Umwandlung/Layer-Rollen, Bauteile, Verknüpfungen, Ketten,
-      Anhänge, Suche, Vorrat, Etiketten, Diagnose (46 Tests)
+      Anhänge, Suche, Vorrat, Etiketten, Diagnose (49 Tests)
+- [x] 0.3.0 Anlagenstruktur (Anlage → Teilanlage → …), Anlagen-Übersicht/-Karte, Baum-Editor
 - [x] Frontend: 2D/3D/aufgeklappt, Pins, Räume, Suche + Hinfliegen, Karte/Sheet, Formular,
       Setzen/Verschieben/Messen, Kette, Verknüpfen, Fotos, Scanner, Verwaltung, Diagnose
 - [x] Lokal mit echter EG-DWG im Browser geprüft (PC + Handy-Viewport, Deep-Links)

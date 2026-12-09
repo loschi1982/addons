@@ -308,3 +308,36 @@ pre.diagnose { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius
 
 .lade { display: inline-block; width: 16px; height: 16px; border: 2px solid #cbd5e1; border-top-color: var(--primaer); border-radius: 50%; animation: dreh 0.8s linear infinite; vertical-align: middle; }
 @keyframes dreh { to { transform: rotate(360deg); } }
+
+/* Anlagen (Baum) ------------------------------------------------------------ */
+.marker.in-anlage { box-shadow: 0 0 0 3px var(--primaer), 0 0 0 5px #fff; z-index: 4; }
+.anlagen-baum { list-style: none; margin: 4px 0 0; padding: 0; }
+.anlage-kopf {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 0; background: transparent;
+  padding: 8px 8px 8px calc(8px + var(--tiefe, 0) * 18px); border-radius: 8px; border-bottom: 1px solid #f0f2f5;
+}
+.anlage-kopf:hover { background: #f7f9fb; }
+.anlage-farbe { width: 10px; height: 10px; border-radius: 50%; background: var(--farbe); flex: none; }
+.anlage-nr { font-weight: 600; color: var(--grau); font-variant-numeric: tabular-nums; min-width: 2.2em; }
+.anlage-name { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.anlage-name small { color: var(--grau); font-weight: 400; }
+.anlage-zahl { color: var(--grau); font-size: 13px; font-variant-numeric: tabular-nums; }
+.anlage-zahl:not(:empty) { background: var(--hinter); border-radius: 10px; padding: 0 7px; }
+nav.pfad { color: var(--grau); font-size: 13px; margin: -4px 0 6px; }
+.beschreibung { white-space: pre-wrap; margin: 6px 0; }
+.aufbau .teilanlage { border-left: 3px solid var(--farbe); margin: 8px 0 0 2px; padding-left: 8px; }
+.aufbau .teilanlage > .anlage-kopf { padding-left: 4px; border-bottom: 0; font-size: 15px; }
+.aufbau .teilanlage .hinweistext { margin: 0 0 4px 22px; font-size: 13px; }
+.formular input.farbwahl { width: 56px; height: 40px; padding: 2px; }
+
+/* Verwaltung: Anlagen-Editor */
+.anlage-editor { list-style: none; margin: 8px 0; padding: 0; }
+.anlage-editor > li { border-bottom: 1px solid #eef0f3; }
+.anlage-editor-zeile {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 6px 4px 6px calc(4px + var(--tiefe, 0) * 22px);
+}
+.anlage-aktionen { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.anlage-aktionen .knopf { padding: 4px 10px; font-size: 14px; }
+.anlage-aktionen .icon:disabled { opacity: .3; cursor: default; }
+.anlage-editor-form { background: var(--hinter); border-radius: 10px; padding: 4px 12px 2px; margin: 4px 0 10px; max-width: 560px; }
