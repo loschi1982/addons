@@ -9,7 +9,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from app.cad.dxf_lesen import lese_dxf, raum_aus_attributen, schaetze_einheit
+from app.cad.dxf_lesen import (
+    lese_dxf, raeume_zusammenfassen, raum_aus_attributen, robuste_ausdehnung, schaetze_einheit,
+    tuer_aus_attributen,
+)
 from app.cad.geometrie_format import (
     Transformation, baue_ansicht, bereinige_segmente, lade_meta, lese_ansicht, speichere_roh, ursprung_vorschlag,
 )
@@ -133,9 +136,110 @@ def test_bereinige_segmente_entfernt_umgedrehte_dubletten():
 
 
 def test_raumstempel_attribute():
-    assert raum_aus_attributen({"RAUM:RAUMNUMMER": "A-02-50", "RAUM:RAUMBEZEICHNUNG1": "Treppe 10"}) == ("A-02-50", "Treppe 10")
-    assert raum_aus_attributen({"ROOM_NUMBER": "EG-312", "ROOM_NAME": "Büro"}) == ("EG-312", "Büro")
-    assert raum_aus_attributen({"TUERNR": "T-1"}) is None
+    def raum(att, block=""):
+        r = raum_aus_attributen(att, block)
+        return r and (r["nummer"], r["name"], r["flaeche"])
+
+    assert raum({"RAUM:RAUMNUMMER": "A-02-50", "RAUM:RAUMBEZEICHNUNG1": "Treppe 10"}) == ("A-02-50", "Treppe 10", None)
+    assert raum({"ROOM_NUMBER": "EG-312", "ROOM_NAME": "Büro"}) == ("EG-312", "Büro", None)
+    assert raum({"TUERNR": "T-1"}) is None
+    # Elbphilharmonie: Bezeichnung in zwei Zeilen, Nettofläche mit Einheit, Flächenart ist keine Fläche
+    assert raum({"RAUM:RAUMBEZEICHNUNG2": "01B", "RAUM:RAUMBEZEICHNUNG1": "Treppe", "RAUM:RAUMNUMMER": "A-07-61b",
+                 "RAUM:DIN-FLAECHENART": "9.2", "RAUM:NETTOFLMITM2": "11,08 m²", "RAUM:PERIMETERMITM": "18,32 m"},
+                "Raumstempel-100-2") == ("A-07-61b", "Treppe 01B", 11.08)
+    # nur Nummer: Raumstempel nur, wenn der Block so heißt
+    assert raum({"RAUM:RAUMNUMMER": "A-07-49", "RAUM:MAT_BODEN": "290"}, "Raumstempel-Mat") == ("A-07-49", "", None)
+    assert raum({"WANDQ:BAUTEIL": "W117", "WANDQ:RAUMNUMMER": "A-07-05c", "WANDQ:MANUELL": ""}, "wq_ab_1n") is None
+    # Türstempel tragen auch die Raumnummer -> Tür, kein Raum
+    tuer = {"TUER:BRANDSCHUTZ": "EI30 CS", "TUER:RAUMTUERNUMMER": "A-07-59a-01", "TUER:RAUMNUMMER": "A-07-59a"}
+    assert raum(tuer, "Tuerstmp") is None
+    assert tuer_aus_attributen(tuer) == "A-07-59a-01"
+    assert tuer_aus_attributen({"TÜRNUMMER": "F-07-01"}) == "F-07-01"
+    assert tuer_aus_attributen({"RAUM:RAUMNUMMER": "A-07-49"}) is None
+
+
+def test_raeume_zusammenfassen_bevorzugt_stempel_mit_namen():
+    raeume = raeume_zusammenfassen([
+        {"nummer": "A-07-49", "name": "", "flaeche": None, "x": 1, "y": 1},
+        {"nummer": "A-07-49", "name": "Büro", "flaeche": None, "x": 2, "y": 2},
+        {"nummer": "A-07-50", "name": "Flur", "flaeche": None, "x": 3, "y": 3},
+        {"nummer": "A-07-50", "name": "", "flaeche": 12.5, "x": 4, "y": 4},
+    ])
+    assert [(r["nummer"], r["name"], r["flaeche"], r["x"]) for r in raeume] == [
+        ("A-07-49", "Büro", None, 2), ("A-07-50", "Flur", 12.5, 3)]
+
+
+def test_ausdehnung_und_einheit_aus_waenden(tmp_path):
+    """Kopf sagt mm, gezeichnet in m, Lageplan 500 m daneben: Wände bestimmen Ausdehnung und Einheit."""
+    import ezdxf
+
+    doc = ezdxf.new("R2018")
+    doc.header["$INSUNITS"] = 4
+    msp = doc.modelspace()
+    for i in range(80):   # Wandzug 80 × 40 m aus vielen Stücken
+        msp.add_line((i, 0), (i + 1, 0), dxfattribs={"layer": "A-WA-CONC"})
+        msp.add_line((i, 40), (i + 1, 40), dxfattribs={"layer": "A-WA-CONC"})
+    for i in range(400):  # viel Streuinhalt weit weg
+        msp.add_line((500 + i, 300), (501 + i, 301), dxfattribs={"layer": "S-BUILDINGS"})
+    for i in range(12):   # dichtes Wanddetail 150 m unter dem Grundriss (mehr als 0,5 % der Wandpunkte)
+        msp.add_line((-60, -150 + i * 0.2), (-58, -150 + i * 0.2), dxfattribs={"layer": "A-WA-CONC"})
+    stempel = doc.blocks.new("Raumstempel-100-1")
+    for i, tag in enumerate(("RAUM:RAUMNUMMER", "RAUM:RAUMBEZEICHNUNG1", "RAUM:NETTOFLMITM2")):
+        stempel.add_attdef(tag, (0, -i))
+    ref = msp.add_blockref("Raumstempel-100-1", (10, 10), dxfattribs={"layer": "L-TEXT"})
+    ref.add_auto_attribs({"RAUM:RAUMNUMMER": "A-07-11", "RAUM:RAUMBEZEICHNUNG1": "Büro", "RAUM:NETTOFLMITM2": "28,55 m²"})
+    msp.add_blockref("Raumstempel-100-1", (12, 10)).add_auto_attribs({"RAUM:RAUMNUMMER": "A-07-11"})
+    tuer = doc.blocks.new("Tuerstmp")
+    tuer.add_attdef("TUER:RAUMTUERNUMMER", (0, 0))
+    tuer.add_attdef("TUER:RAUMNUMMER", (0, -1))
+    msp.add_blockref("Tuerstmp", (20, 1), dxfattribs={"layer": "l-text-door"}).add_auto_attribs(
+        {"TUER:RAUMTUERNUMMER": "A-07-11-01", "TUER:RAUMNUMMER": "A-07-11"})
+    pfad = tmp_path / "eph.dxf"
+    doc.saveas(pfad)
+
+    erg = lese_dxf(str(pfad))
+    assert erg.einheit == "m"
+    assert erg.bbox == pytest.approx((0, 0, 80, 40), abs=1)
+    assert [(r["nummer"], r["name"], r["flaeche"], r["x"]) for r in erg.raeume] == [("A-07-11", "Büro", 28.55, 10)]
+    assert [(t["nummer"], t["x"], t["y"]) for t in erg.tueren] == [("A-07-11-01", 20, 1)]
+    meta = speichere_roh(erg, tmp_path / "roh")
+    _, header = baue_ansicht(tmp_path / "roh", meta, {}, Transformation())
+    assert header["bbox"] == pytest.approx([0, 0, 80, 40], abs=1)
+
+
+def test_flaechenschraffur_auf_wandlayer_fuellt_keine_wand(tmp_path):
+    import ezdxf
+
+    doc = ezdxf.new("R2018")
+    msp = doc.modelspace()
+    wand = msp.add_hatch(dxfattribs={"layer": "l-hatch-wa-plast"})
+    wand.paths.add_polyline_path([(0, 0), (20, 0), (20, 10), (0, 10)], is_closed=True)       # Wandzug 0,5 m
+    wand.paths.add_polyline_path([(0.5, 0.5), (19.5, 0.5), (19.5, 9.5), (0.5, 9.5)], is_closed=True)
+    flaeche = msp.add_hatch(dxfattribs={"layer": "l-hatch-wa-plast"})
+    flaeche.paths.add_polyline_path([(30, 0), (60, 0), (60, 30), (30, 30)], is_closed=True)  # 900 m² voll
+    pfad = tmp_path / "plan.dxf"
+    doc.saveas(pfad)
+    erg = lese_dxf(str(pfad))
+    assert sorted(np.unique(erg.layer["l-hatch-wa-plast"].dicke_array()).round(2)) == [0.5, 15.0]
+    meta = speichere_roh(erg, tmp_path / "roh")
+    _, h_wand, tri_wand = lese_ansicht(baue_ansicht(tmp_path / "roh", meta, {}, Transformation())[0])
+    _, h_linie, tri_linie = lese_ansicht(baue_ansicht(tmp_path / "roh", meta, {"l-hatch-wa-plast": "linie"}, Transformation())[0])
+    assert _flaeche(tri_wand.astype(np.float64)) == pytest.approx(200 - 19 * 9, rel=1e-4)   # nur der Wandzug
+    assert _flaeche(tri_linie.astype(np.float64)) == pytest.approx(29 + 900, rel=1e-4)      # als Linie alles
+
+
+def test_robuste_ausdehnung_behaelt_abgesetzten_gebaeudeteil():
+    def linien(x0, y0, x1, y1, n):
+        xs = np.linspace(x0, x1, n)
+        return np.column_stack([xs, np.full(n, y0), xs, np.full(n, y1)])
+
+    haupt = linien(0, 0, 50, 45, 400)
+    anbau = linien(66, 15, 71, 35, 20)       # 15 m daneben, wenige Wände (LH-Untergeschoss)
+    weit = linien(-60, -150, -58, -148, 30)  # weit abgesetzt, dicht (> 0,5 % der Punkte)
+    for seg in (np.concatenate([haupt, anbau]), np.concatenate([haupt, anbau, weit])):
+        x0, y0, x1, y1 = robuste_ausdehnung(seg)
+        assert (x0, y0, y1) == pytest.approx((0, 0, 45), abs=0.5)
+        assert 69 < x1 <= 71                 # Anbau gehört dazu, Wanddetail nicht
 
 
 @pytest.mark.parametrize("name, erwartet", [
@@ -143,9 +247,19 @@ def test_raumstempel_attribute():
     ("SWP-Reviöffnungen", "linie"), ("A_Einbaumöbel", "detail"), ("SWP-Achsen", "detail"),
     ("SWP-Raumstempel", "aus"), ("SWP-Text", "aus"), ("Bemaßung", "aus"), ("SWP-Neu", "aus"),
     ("LAE20_201203_Dachaufsicht Plankopf_1_0", "aus"), ("H-HELP", "aus"), ("Technik", "linie"),
+    # Elbphilharmonie
+    ("A-WA-CONC", "wand"), ("l-hatch-wa-brick", "wand"), ("A-WA-TILE", "linie"), ("a-wa-insul", "detail"),
+    ("l-wall-quality", "aus"), ("f-wall-lighting", "detail"), ("610_Moeblierung", "detail"),
+    ("410_Saniobjekte", "detail"), ("A-VIEW-Seats", "detail"), ("A-VIEW", "linie"),
 ])
 def test_layer_vorschlag(name, erwartet):
     assert schlage_vor(name, {"LINE": 5, "HATCH": 1}, hat_flaechen=False) == erwartet
+
+
+def test_layer_vorschlag_schraffuren():
+    assert schlage_vor("l-hatch-wa-conc", {"HATCH": 5}, hat_flaechen=True) == "wand"
+    assert schlage_vor("l-hatch-wa-insul", {"HATCH": 5, "LINE": 1}, hat_flaechen=True) == "aus"
+    assert schlage_vor("Bodenmarkierung", {"HATCH": 5}, hat_flaechen=True) == "aus"
 
 
 def test_layer_vorschlag_ausgeschaltet_und_nur_text():

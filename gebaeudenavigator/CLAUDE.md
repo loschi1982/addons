@@ -58,8 +58,24 @@ gebaeudenavigator/
    (`aktualisiere_ansicht(abschluss=True)`). Beim Start: hängende Jobs → „fehler“.
 3. **Einheit**: `$INSUNITS` nur, wenn die Ausdehnung plausibel ist (5–2000 m), sonst
    die Einheit mit Ausdehnung am nächsten an ~100 m (Elbphilharmonie-DWG hatte falsches INSUNITS).
+   Ausdehnung (Einheit, Ursprung, Bodenplatte, 2D-Einpassen) **aus den Wand-Layern**, sobald
+   ≥ 50 Wand-Segmente da sind (`MIN_WANDSEGMENTE`) – EPH-Pläne haben Lageplan/Tabellen weit
+   neben dem Gebäude, über alle Layer kam dort „dm“ heraus. `robuste_ausdehnung`: Raster
+   20 × 20 über die 0,5–99,5-%-Ausdehnung, Zellen bis 5 Zellen Abstand = ein Bereich;
+   abgesetzte Bereiche < 10 % der Punkte des größten fallen weg (EPH-EG: Wanddetail 140 m
+   unter dem Grundriss), abgesetzte Gebäudeteile bleiben (LH-UG: Anbau 15 m daneben).
+   Strengere Regeln (Reichweite 2, „halbe Größe des größten Bereichs“) schnitten bei LH-UG3
+   und EPH-OG22…26 echte Teile ab – mit `bbox_pruefen`-artigem Vergleich über beide Plansätze prüfen.
 4. **Wände**: in den LH-Plänen kommen sie aus **Schraffuren** (Umrandung + Earcut-Dreiecke
    = dunkle Kappe), Layer-Rollen `wand | linie | detail | aus` mit Namensvorschlag.
+   EPH (englische Layernamen): `A-WA-CONC/BRICK/PLAST` + `l-hatch-wa-*` → Namensglied `wa`
+   zählt als Wand; `_KEINE_WAND` schließt Dämmung, Fliesen, Bekleidung, Wandleuchten und
+   `l-wall-quality` (Etiketten) aus. Dämmschraffuren → aus, Möbel/Sanitär/Sitze → detail.
+   **Flächenfüllungen auf Wand-Layern**: je Schraffur-Polygon mittlere Dicke 2·Fläche/Umfang
+   (`roh.npz` `dicke_<i>`, Planeinheiten); in der Ansicht füllt Rolle `wand` nur bis
+   `MAX_WANDDICKE_M` = 3,5 m (EPH `l-hatch-wa-plast`: 4–7 m, z. B. 2300 m² Vollschraffur in
+   OG07; LH-UG2 hat einen vollen 6,5 × 6,4-m-Block = 3,2 m, bleibt). Als `linie` bleibt alles.
+   Alte `roh.npz` ohne `dicke_*` → kein Filter.
 5. **Räume**: Raumstempel-Blöcke mit Attributen ROOMNUMBER/RAUMNUMMER + ROOMNAME/…
    (EG-Plan: 97 Räume) **und** lose TEXT/MTEXT-Stempel (SWP-Pläne der anderen Geschosse):
    Nummer `EG-208`/`1.OG-316`, Name = nächster Text 0,3–4 h darüber (|dx| ≤ 3 h),
@@ -67,6 +83,12 @@ gebaeudenavigator/
    Geschosskürzel** (Streukopien wie UG-115 im 2.OG) werden verworfen, wenn das Hauptkürzel
    ≥ 10 Räume hat und die Minderheit ≤ 10 % ist → Warnung am Plan.
    Raum eines neuen Bauteils = nächster Raumstempel ≤ 12 m (Näherung, keine Raumpolygone).
+   **Attribut-Stempel** (`raum_aus_attributen`): viele Etiketten tragen auch eine Raumnummer
+   (EPH: Türstempel `Tuerstmp`, Wand-/Bodenqualität `wq_ab_*`/`bdq_ab_*`) → Raumstempel nur
+   ohne Türnummer-Attribut und mit Name, Fläche oder „Raum/Room“ im Blocknamen. Name =
+   alle Bezeichnungs-Attribute (BEZEICHNUNG1 + 2), Fläche aus NETTOFL…/FLAECHE/AREA
+   („28,55 m²“; nicht DIN-FLAECHENART). Je Nummer ein Stempel (`raeume_zusammenfassen`,
+   der mit Namen gewinnt – EPH hat zusätzlich `Raumstempel-Mat` nur mit Nummer).
 6. **QR-Link** = `<qr_basis>?b=LH-0042`. Im HA-Panel steht `?b=` in der **äußeren** URL;
    `main.js` liest `window.top.location` (gleicher Ursprung), entfernt den Parameter und
    merkt den Fund in `z.deepLink` (Diagnose zeigt ihn). Unbekannte Kennung aus dem
@@ -83,8 +105,10 @@ gebaeudenavigator/
     Türkarte → „Als Bauteil übernehmen“ (Typ `tuer`, Kennung = Türnummer). Kürzel wie
     TS5/E/MoS werden bewusst nicht übernommen (Rico).
     Raum der Tür (`main.js raumFuerTuer`): zuerst aus der Nummer (T-EG-208.1 → EG-208.1 →
-    EG-208; T-EG-106A → EG-106; Punkte im Kürzel egal: 1OG = 1.OG), sonst nächster Stempel
-    ≤ 8 m. LH: ~90 % über die Nummer; Rest sind Treppenhaustüren mit Nachbarkürzel
+    EG-208; T-EG-106A → EG-106; Punkte im Kürzel egal: 1OG = 1.OG; EPH A-07-59a-01 →
+    A-07-59a), sonst nächster Stempel ≤ 8 m. EPH-Türen kommen aus Block-Attributen
+    (`tuer_aus_attributen`: TUERNUMMER/TUERNR/DOORNUMBER, z. B. TUER:RAUMTUERNUMMER);
+    Brandschutz (TUER:BRANDSCHUTZ) wird noch nicht übernommen (bräuchte Migration). LH: ~90 % über die Nummer; Rest sind Treppenhaustüren mit Nachbarkürzel
     (T-1OG-… im EG), T-UK-/T-DA-Nummern oder Flure ohne Stempel.
 12. **Ebenen in 3D** (`viewer.setzeEbenen`, Fenster `#ebenen` in `main.js`): `stapel`
     `einzeln | darunter | alle | eigene` (+ `ausgeblendet`), Standard **darunter** (alle 7
@@ -149,10 +173,17 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 ## Status
 - [x] P0 Machbarkeit: DWG AC1027/AC1032 → DXF < 1 s, EG-Plan 101 × 54 m, 41 Layer, 97 Räume
 - [x] Backend: Geschosse, Pläne/Umwandlung/Layer-Rollen, Bauteile, Verknüpfungen, Ketten,
-      Anhänge, Suche, Vorrat, Etiketten, Diagnose (52 Tests)
+      Anhänge, Suche, Vorrat, Etiketten, Diagnose (67 Tests)
 - [x] 0.3.0 Anlagenstruktur (Anlage → Teilanlage → …), Anlagen-Übersicht/-Karte, Baum-Editor
 - [x] 0.4.0 Fließschema je Anlage (automatisch), Strang verbinden im Plan, Pfeile im Plan
 - [x] 0.4.1 Basisimage fest Alpine 3.20; 0.5.0 mehrere Gebäude
+- [x] 0.5.1 Elbphilharmonie-Plansatz (29 DWG UG02…OG26, OneDrive `01_Elbphilharmonie/
+      Dokumentation/Planunterlagen/731 Allgemein/DWG`) lokal geprüft: alle lesbar,
+      Umwandlung 5–140 s, Worker bis ~1,1 GB RAM; Einheit/Wände/Raum- und Türstempel angepasst.
+      Ergebnis: überall „m“, 4139 Räume (alle mit Name + Fläche), 1874 Türen, Ansicht
+      0,1–3,8 MB je Geschoss (OG13–17 groß wegen Hotel-/Wohnungsmöblierung → „detail“).
+      LH-Plansatz unverändert (340 Räume, 523 Türen); nur `SWP-Möblierung` jetzt „detail“
+- [ ] EPH auf HA: Geschossnamen/OKFF-Höhen von Rico (Test lokal UG02…OG26, Höhe i × 4 m)
 - [x] Frontend: 2D/3D/aufgeklappt, Pins, Räume, Suche + Hinfliegen, Karte/Sheet, Formular,
       Setzen/Verschieben/Messen, Kette, Verknüpfen, Fotos, Scanner, Verwaltung, Diagnose
 - [x] Lokal mit echter EG-DWG im Browser geprüft (PC + Handy-Viewport, Deep-Links)

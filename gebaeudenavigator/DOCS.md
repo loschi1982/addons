@@ -32,8 +32,9 @@ Das Add-on erscheint in der Seitenleiste für **alle** Benutzer (nicht nur Admin
    **Höhe OKFF** und **Geschosshöhe** aus Schnitt/Plankopf eintragen (die Vorlage
    enthält nur Schätzwerte).
 2. Je Geschoss den **Architektur-Grundriss** hochladen (DWG bis 150 MB oder DXF).
-   Die Umwandlung dauert wenige Sekunden. Raumstempel (Nummer, Name, Fläche) und
-   Türnummern (`T-EG-208.1`) werden dabei automatisch erkannt.
+   Die Umwandlung dauert wenige Sekunden, große Pläne (Elbphilharmonie) bis etwa zwei Minuten.
+   Raumstempel (Nummer, Name, Fläche) und Türnummern (`T-EG-208.1` als Text oder
+   Türstempel-Blöcke wie `A-07-59a-01`) werden dabei automatisch erkannt.
 3. **Layer & Einstellungen**: prüfen, welche Layer als *Wand* (3D), *Linie*, *Detail*
    oder *aus* dargestellt werden. Die Vorschläge kommen aus den Layernamen.
    Warnungen beachten: Fehlen Wände, sind sie oft als externe Referenz (XREF) nicht

@@ -110,9 +110,10 @@ const app = {
     if (!q) return;
     try {
       const erg = await api.get(`/api/suche${api.qs({ q, gebaeude_id: z.gebaeude.id })}`);
-      const gross = q.toUpperCase();
+      const gross = q.trim().toUpperCase();
       if (erg.bauteile.length && erg.bauteile[0].kennung === gross) app.zeigeBauteil(erg.bauteile[0].id);
-      else if (erg.tueren?.length && erg.tueren[0].nummer === gross && !erg.bauteile.length) app.zeigeTuer(erg.tueren[0].id);
+      // Türnummern können Kleinbuchstaben haben (EPH: A-07-59a-01)
+      else if (erg.tueren?.length && erg.tueren[0].nummer.toUpperCase() === gross && !erg.bauteile.length) app.zeigeTuer(erg.tueren[0].id);
       // genaue Kennung eines anderen Gebäudes (EP-0042 in der Laeiszhalle gesucht) → hin
       else if (!erg.bauteile.length && erg.andere_gebaeude?.length && /^[A-Z0-9]+-\d+$/.test(gross)) app.zeigeKennung(gross);
       else panel.zeigeTreffer(erg, q);
@@ -230,6 +231,11 @@ const app = {
         });
         if (r) return r;
       }
+    } else {
+      // Elbphilharmonie: Raumnummer + laufende Türnummer (A-07-59a-01 → A-07-59a)
+      const i = t.nummer.lastIndexOf('-');
+      const r = i > 0 && z.raeume.find((x) => x.geschoss_id === t.geschoss_id && x.nummer === t.nummer.slice(0, i));
+      if (r) return r;
     }
     return naechsterRaum(t.geschoss_id, t.x, t.y, 8);
   },

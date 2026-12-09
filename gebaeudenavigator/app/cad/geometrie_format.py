@@ -28,13 +28,17 @@ from pathlib import Path
 
 import numpy as np
 
-from .dxf_lesen import Ergebnis
+from .dxf_lesen import MIN_WANDSEGMENTE, Ergebnis, robuste_ausdehnung
 from .layer_vorschlag import schlage_vor
 
 MAGIC = b"GNV1"
 ROLLEN_REIHENFOLGE = {"wand": 0, "linie": 1, "detail": 2}
 MIN_LAENGE_M = 0.005     # kürzere Segmente fallen weg
 RASTER_M = 0.001         # auf 1 mm runden
+#: Schraffur-Polygone mit größerer mittlerer Dicke (2·Fläche/Umfang) füllen keine Wand.
+#: EPH: Wände < 2,5 m, Flächenfüllungen (l-hatch-wa-plast) 4–7 m; LH-UG2 hat einen
+#: 6,5 × 6,4 m vollen Block (3,2 m), der als Block sichtbar bleiben soll.
+MAX_WANDDICKE_M = 3.5
 
 
 # ---------------------------------------------------------------------------
@@ -50,6 +54,7 @@ def speichere_roh(erg: Ergebnis, ordner: Path) -> dict:
         seg, tri = d.seg_array(), d.tri_array()
         arrays[f"seg_{i}"] = seg
         arrays[f"tri_{i}"] = tri
+        arrays[f"dicke_{i}"] = d.dicke_array()
         status = erg.layer_status.get(name, {})
         layer_liste.append({
             "name": name,
@@ -164,6 +169,10 @@ def baue_ansicht(ordner: Path, meta: dict, layer_config: dict, t: Transformation
         rolle = layer_config.get(l["name"], l["vorschlag"])
         seg = roh[f"seg_{l['index']}"]
         tri = roh[f"tri_{l['index']}"]
+        dicke = roh[f"dicke_{l['index']}"] if f"dicke_{l['index']}" in roh.files else None
+        if rolle == "wand" and dicke is not None and len(dicke) == len(tri):
+            # Flächenfüllungen auf Wand-Layern (EPH: 2300 m² Vollschraffur) sind keine Wandquerschnitte
+            tri = tri[dicke * t.faktor <= MAX_WANDDICKE_M]
         if len(seg):
             seg = t.punkte(seg.reshape(-1, 2)).reshape(-1, 4)
         if len(tri):
@@ -181,14 +190,13 @@ def baue_ansicht(ordner: Path, meta: dict, layer_config: dict, t: Transformation
     seg_alle = np.concatenate(seg_teile) if seg_teile else np.zeros((0, 4))
     tri_alle = np.concatenate(tri_teile) if tri_teile else np.zeros((0, 6))
 
-    # Ausdehnung aus Wänden + Linien (ohne Details)
-    haupt = [s for s, g in zip(seg_teile, gruppen) if g["rolle"] != "detail" and len(s)]
+    # Ausdehnung aus den Wänden (Streuinhalte neben dem Gebäude zählen nicht),
+    # ohne genug Wände aus Wänden + Linien (ohne Details)
+    haupt = [s for s, g in zip(seg_teile, gruppen) if g["rolle"] == "wand" and len(s)]
+    if sum(len(s) for s in haupt) < MIN_WANDSEGMENTE:
+        haupt = [s for s, g in zip(seg_teile, gruppen) if g["rolle"] != "detail" and len(s)]
     if haupt:
-        h = np.concatenate(haupt)
-        xs = np.concatenate([h[:, 0], h[:, 2]])
-        ys = np.concatenate([h[:, 1], h[:, 3]])
-        bbox = [float(np.percentile(xs, 0.5)), float(np.percentile(ys, 0.5)),
-                float(np.percentile(xs, 99.5)), float(np.percentile(ys, 99.5))]
+        bbox = list(robuste_ausdehnung(np.concatenate(haupt)))
     else:
         bbox = [0.0, 0.0, 0.0, 0.0]
 

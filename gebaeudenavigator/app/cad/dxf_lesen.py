@@ -5,8 +5,8 @@ Ergebnis je Layer:
 - ``dreiecke``: Füllflächen aus Schraffuren (x1, y1, x2, y2, x3, y3) – für Wände
   ergeben die Schraffuren genau den Wandquerschnitt (inkl. Öffnungen)
 
-Dazu Raumstempel (Blöcke mit Raumnummer-Attribut), Texte, Warnungen und ein
-Vorschlag für die Einheit.
+Dazu Raum- und Türstempel (Blöcke mit Attributen oder lose Texte), Texte,
+Warnungen und ein Vorschlag für die Einheit.
 
 Fallen, die hier bewusst behandelt werden (siehe P0-Analyse):
 - Objekte auf Layer „0“ in Blöcken erben den Layer der Blockreferenz.
@@ -32,6 +32,8 @@ from ezdxf.math import Vec2
 from ezdxf.math.triangulation import mapbox_earcut_2d
 from ezdxf.path import nesting
 
+from .layer_vorschlag import schlage_vor
+
 #: $INSUNITS -> (Name, Faktor auf Meter)
 EINHEITEN = {
     1: ("Zoll", 0.0254),
@@ -51,6 +53,12 @@ MAX_TEXTE = 20000
 
 _NUMMER_SCHLUESSEL = ("ROOMNUMBER", "RAUMNUMMER", "RAUMNR")
 _NAME_SCHLUESSEL = ("ROOMNAME", "RAUMNAME", "RAUMBEZEICHNUNG", "BEZEICHNUNG")
+_FLAECHE_SCHLUESSEL = ("NETTOFL", "FLAECHE", "AREA", "NGF", "NRF", "NUF")
+#: z. B. RAUM:DIN-FLAECHENART = „9.2“ ist keine Fläche
+_KEINE_FLAECHE = ("ART", "PERIMETER", "TYP", "NAME", "BEZ")
+_TUER_SCHLUESSEL = ("TUERNUMMER", "TUERNR", "DOORNUMBER", "DOORNO")
+#: Ab so vielen Wand-Segmenten bestimmen die Wände die Ausdehnung (sonst alle Layer)
+MIN_WANDSEGMENTE = 50
 
 _IGNORIERT = {
     "DIMENSION", "ARC_DIMENSION", "LARGE_RADIAL_DIMENSION", "LEADER", "MULTILEADER",
@@ -64,6 +72,9 @@ _IGNORIERT = {
 class LayerDaten:
     segmente: list = field(default_factory=list)   # Liste von np.ndarray (k, 4)
     dreiecke: list = field(default_factory=list)   # Liste von np.ndarray (k, 6)
+    #: je Dreieck die mittlere Dicke seines Schraffur-Polygons (2·Fläche/Umfang, Planeinheiten);
+    #: trennt Wandquerschnitte von Flächenfüllungen auf Wand-Layern
+    dicken: list = field(default_factory=list)     # Liste von np.ndarray (k,)
     anzahl: Counter = field(default_factory=Counter)
 
     def seg_array(self) -> np.ndarray:
@@ -75,6 +86,11 @@ class LayerDaten:
         if not self.dreiecke:
             return np.zeros((0, 6), dtype=np.float64)
         return np.concatenate(self.dreiecke).astype(np.float64)
+
+    def dicke_array(self) -> np.ndarray:
+        if not self.dicken:
+            return np.zeros((0,), dtype=np.float64)
+        return np.concatenate(self.dicken).astype(np.float64)
 
 
 @dataclass
@@ -178,33 +194,107 @@ def _schraffur(e, toleranz: float, daten: LayerDaten) -> None:
         struktur = nesting.make_polygon_structure(pfade)
     except Exception:
         return
-    tri = []
     for aussen, loecher in _polygone(struktur):
         ring = _ring(aussen, toleranz)
         if len(ring) < 3:
             continue
         ringe_loch = [r for r in (_ring(l, toleranz) for l in loecher) if len(r) >= 3]
         try:
-            for d in mapbox_earcut_2d(ring, ringe_loch):
-                tri.append((d[0].x, d[0].y, d[1].x, d[1].y, d[2].x, d[2].y))
+            tri = np.array([(d[0].x, d[0].y, d[1].x, d[1].y, d[2].x, d[2].y)
+                            for d in mapbox_earcut_2d(ring, ringe_loch)], dtype=np.float64)
         except Exception:
             continue
-    if tri:
-        daten.dreiecke.append(np.array(tri, dtype=np.float64))
+        if not len(tri):
+            continue
+        daten.dreiecke.append(tri)
+        daten.dicken.append(np.full(len(tri), _mittlere_dicke(tri, [ring, *ringe_loch])))
+
+
+def _mittlere_dicke(tri: np.ndarray, ringe: list[list[Vec2]]) -> float:
+    """2·Fläche/Umfang – bei einem Wandzug ≈ Wanddicke, bei einer Flächenfüllung viel größer."""
+    flaeche = float(np.sum(0.5 * np.abs(
+        (tri[:, 2] - tri[:, 0]) * (tri[:, 5] - tri[:, 1]) - (tri[:, 4] - tri[:, 0]) * (tri[:, 3] - tri[:, 1]))))
+    umfang = sum(a.distance(b) for r in ringe for a, b in zip(r, r[1:] + r[:1]))
+    return 2 * flaeche / umfang if umfang > 0 else 0.0
+
+
+_UMLAUTE = str.maketrans({"Ä": "AE", "Ö": "OE", "Ü": "UE"})
 
 
 def _schluessel(tag: str) -> str:
-    return re.sub(r"[^A-Z0-9]", "", tag.upper())
+    return re.sub(r"[^A-Z0-9]", "", (tag or "").upper().translate(_UMLAUTE))
 
 
-def raum_aus_attributen(attribute: dict[str, str]) -> tuple[str, str] | None:
-    """(Nummer, Name) aus Block-Attributen, wenn es ein Raumstempel ist."""
-    norm = {_schluessel(k): (v or "").strip() for k, v in attribute.items()}
-    nummer = next((v for k, v in norm.items() if v and any(s in k for s in _NUMMER_SCHLUESSEL)), "")
+def _flaeche_wert(text: str) -> float | None:
+    """„28,55 m²“ / „12.5“ / „1.234,5 m2“ -> Zahl, sonst None."""
+    m = re.search(r"\d[\d.,]*", text or "")
+    if not m:
+        return None
+    s = m.group(0).rstrip(".,")
+    if "," in s:
+        s = s.replace(".", "").replace(",", ".")
+    try:
+        wert = float(s)
+    except ValueError:
+        return None
+    return wert if 0 < wert < 100000 else None
+
+
+def tuer_aus_attributen(attribute: dict[str, str]) -> str | None:
+    """Türnummer aus Block-Attributen (z. B. TUER:RAUMTUERNUMMER = A-07-59a-01)."""
+    for k, v in attribute.items():
+        v = (v or "").strip()
+        if v and any(s in _schluessel(k) for s in _TUER_SCHLUESSEL):
+            return v[:60]
+    return None
+
+
+def raum_aus_attributen(attribute: dict[str, str], block: str = "") -> dict | None:
+    """Nummer, Name und Fläche aus Block-Attributen, wenn es ein Raumstempel ist.
+
+    Viele Etiketten tragen ebenfalls eine Raumnummer (Türstempel, Wand- und
+    Bodenqualitäten der Elbphilharmonie). Als Raumstempel zählt ein Block nur,
+    wenn er keine Türnummer hat und zusätzlich einen Namen, eine Fläche oder
+    „Raum“/„Room“ im Blocknamen.
+    """
+    norm = sorted((_schluessel(k), (v or "").strip()) for k, v in attribute.items())
+    if any(s in k for k, _ in norm for s in _TUER_SCHLUESSEL):
+        return None
+    nummer = next((v for k, v in norm if v and any(s in k for s in _NUMMER_SCHLUESSEL)), "")
     if not nummer:
         return None
-    name = next((v for k, v in norm.items() if v and any(s in k for s in _NAME_SCHLUESSEL)), "")
-    return nummer, name
+    namen = [v for k, v in norm if v and v != nummer and any(s in k for s in _NAME_SCHLUESSEL)]
+    name = " ".join(" ".join(dict.fromkeys(namen)).split())
+    flaeche = None
+    for k, v in norm:
+        if any(s in k for s in _FLAECHE_SCHLUESSEL) and not any(s in k for s in _KEINE_FLAECHE):
+            flaeche = _flaeche_wert(v)
+            if flaeche is not None:
+                break
+    blk = _schluessel(block)
+    if not (name or flaeche is not None or "RAUM" in blk or "ROOM" in blk):
+        return None
+    return {"nummer": nummer, "name": name[:120], "flaeche": flaeche}
+
+
+def raeume_zusammenfassen(raeume: list[dict]) -> list[dict]:
+    """Je Raumnummer ein Stempel (z. B. Raumstempel + Materialstempel desselben Raums).
+
+    Bevorzugt wird der Stempel mit Namen; eine fehlende Fläche kommt aus der Dublette.
+    """
+    nach_nummer: dict[str, dict] = {}
+    for r in raeume:
+        alt = nach_nummer.get(r["nummer"])
+        if alt is None:
+            nach_nummer[r["nummer"]] = dict(r)
+        elif not alt["name"] and r["name"]:
+            neu = dict(r)
+            if neu.get("flaeche") is None:
+                neu["flaeche"] = alt.get("flaeche")
+            nach_nummer[r["nummer"]] = neu
+        elif alt.get("flaeche") is None and r.get("flaeche") is not None:
+            alt["flaeche"] = r["flaeche"]
+    return list(nach_nummer.values())
 
 
 #: Raumnummern wie EG-312, 1.OG-100, UK-321, EG-308.1, UG-106A
@@ -271,9 +361,9 @@ def raeume_aus_texten(texte: list[dict], bekannt: Iterable[str] = ()) -> tuple[l
     return raeume, fremd
 
 
-def tueren_aus_texten(texte: list[dict]) -> list[dict]:
+def tueren_aus_texten(texte: list[dict], bekannt: Iterable[str] = ()) -> list[dict]:
     """Türnummern (``T-EG-321.1``) aus Texten, je Nummer einmal."""
-    gesehen: set[str] = set()
+    gesehen: set[str] = set(bekannt)
     tueren = []
     for t in texte:
         nummer = t["text"].strip()
@@ -292,6 +382,7 @@ class _Leser:
         self.doc = doc
         self.layer: dict[str, LayerDaten] = {}
         self.raeume: list[dict] = []
+        self.tueren: list[dict] = []
         self.texte: list[dict] = []
         self.xrefs: set[str] = set()
         self.proxies = 0
@@ -345,6 +436,7 @@ class _Leser:
                 (v[0].x, v[0].y, v[1].x, v[1].y, v[2].x, v[2].y),
                 (v[0].x, v[0].y, v[2].x, v[2].y, v[3].x, v[3].y),
             ], dtype=np.float64))
+            d.dicken.append(np.zeros(2))
         elif typ == "TEXT":
             self.text(layer, e.dxf.insert, e.dxf.text, e.dxf.get("height", 0.0))
         elif typ == "MTEXT":
@@ -363,10 +455,15 @@ class _Leser:
             self.xrefs.add(e.dxf.name)
             return
         if e.attribs:
-            raum = raum_aus_attributen({a.dxf.tag: a.dxf.text for a in e.attribs})
-            if raum:
+            attribute = {a.dxf.tag: a.dxf.text for a in e.attribs}
+            tuer = tuer_aus_attributen(attribute)
+            raum = None if tuer else raum_aus_attributen(attribute, e.dxf.name)
+            if tuer or raum:
                 p = e.ocs().to_wcs(e.dxf.insert)
-                self.raeume.append({"nummer": raum[0], "name": raum[1], "flaeche": None, "x": p.x, "y": p.y, "layer": layer})
+                if tuer:
+                    self.tueren.append({"nummer": tuer, "x": p.x, "y": p.y, "layer": layer})
+                else:
+                    self.raeume.append({**raum, "x": p.x, "y": p.y, "layer": layer})
         if tiefe >= MAX_TIEFE:
             self.zu_tief += 1
             return
@@ -375,16 +472,77 @@ class _Leser:
             self.entities(ins.virtual_entities(), layer, tiefe + 1)
 
 
-def _robuste_bbox(layer: dict[str, LayerDaten]) -> tuple[float, float, float, float] | None:
-    teile = [d.seg_array() for d in layer.values()]
+def _robuste_bbox(layer: dict[str, LayerDaten],
+                  status: dict[str, dict] | None = None) -> tuple[float, float, float, float] | None:
+    """Ausdehnung (0,5–99,5 %-Perzentil) – aus den Wand-Layern, wenn es genug davon gibt.
+
+    Pläne enthalten oft Inhalte weit neben dem Gebäude (Lageplan, Legenden, Tabellen);
+    über alle Layer wäre die Ausdehnung dann zu groß und die Einheit falsch geschätzt.
+    """
+    status = status or {}
+    wand = [d for name, d in layer.items()
+            if schlage_vor(name, dict(d.anzahl), bool(d.dreiecke), status.get(name)) == "wand"]
+    quelle = wand if sum(len(s) for d in wand for s in d.segmente) >= MIN_WANDSEGMENTE else layer.values()
+    teile = [d.seg_array() for d in quelle]
     teile = [t for t in teile if len(t)]
     if not teile:
         return None
-    alle = np.concatenate(teile)
-    xs = np.concatenate([alle[:, 0], alle[:, 2]])
-    ys = np.concatenate([alle[:, 1], alle[:, 3]])
+    return robuste_ausdehnung(np.concatenate(teile))
+
+
+def robuste_ausdehnung(seg: np.ndarray, raster: int = 20,
+                       reichweite: int = 5) -> tuple[float, float, float, float] | None:
+    """Ausdehnung von Segmenten ohne weit abgesetzte Streuinhalte (einheitenunabhängig).
+
+    Raster (5 % der 0,5–99,5-%-Ausdehnung je Zelle); belegte Zellen bis 5 Zellen Abstand
+    bilden einen Bereich – Lücken bis gut ein Fünftel der Ausdehnung werden überbrückt
+    (LH-Anbau 15 m neben dem 70-m-Untergeschoss). Abgesetzte Bereiche mit weniger als
+    10 % der Punkte des größten fallen weg (EPH-EG: dichtes Wanddetail 140 m unter dem
+    Grundriss). Vom Rest wieder das 0,5–99,5-%-Perzentil.
+    """
+    if not len(seg):
+        return None
+    xs = np.concatenate([seg[:, 0], seg[:, 2]])
+    ys = np.concatenate([seg[:, 1], seg[:, 3]])
     x0, x1 = np.percentile(xs, [0.5, 99.5])
     y0, y1 = np.percentile(ys, [0.5, 99.5])
+    kante = max(x1 - x0, y1 - y0)
+    if kante <= 0:
+        return float(x0), float(y0), float(x1), float(y1)
+    innen = (xs >= x0) & (xs <= x1) & (ys >= y0) & (ys <= y1)
+    xs, ys = xs[innen], ys[innen]
+    zelle = kante / raster
+    ix = np.minimum(((xs - x0) / zelle).astype(np.int64), raster)
+    iy = np.minimum(((ys - y0) / zelle).astype(np.int64), raster)
+    code = ix * (raster + 1) + iy
+    zellen, anzahl = np.unique(code, return_counts=True)
+    masse = dict(zip(zellen.tolist(), anzahl.tolist()))
+    bereich: dict[int, int] = {}
+    massen: list[int] = []
+    for start in masse:
+        if start in bereich:
+            continue
+        nr = len(massen)
+        bereich[start] = nr
+        offen, summe = [start], 0
+        while offen:
+            c = offen.pop()
+            summe += masse[c]
+            cx, cy = divmod(c, raster + 1)
+            for dx in range(-reichweite, reichweite + 1):
+                for dy in range(-reichweite, reichweite + 1):
+                    nx, ny = cx + dx, cy + dy
+                    n = nx * (raster + 1) + ny
+                    if 0 <= nx <= raster and 0 <= ny <= raster and n in masse and n not in bereich:
+                        bereich[n] = nr
+                        offen.append(n)
+        massen.append(summe)
+    behalten = {nr for nr, m in enumerate(massen) if m >= 0.1 * max(massen)}
+    if len(behalten) < len(massen):
+        auswahl = np.isin(code, [c for c, nr in bereich.items() if nr in behalten])
+        xs, ys = xs[auswahl], ys[auswahl]
+        x0, x1 = np.percentile(xs, [0.5, 99.5])
+        y0, y1 = np.percentile(ys, [0.5, 99.5])
     return float(x0), float(y0), float(x1), float(y1)
 
 
@@ -405,6 +563,7 @@ def lese_dxf(pfad: str) -> Ergebnis:
     leser.entities(msp, None, 0)
 
     warnungen: list[str] = []
+    leser.raeume = raeume_zusammenfassen(leser.raeume)
     raeume_text, fremd = raeume_aus_texten(leser.texte, {r["nummer"] for r in leser.raeume})
     leser.raeume.extend(raeume_text)
     if fremd:
@@ -412,7 +571,14 @@ def lese_dxf(pfad: str) -> Ergebnis:
             f"{len(fremd)} Raumstempel mit fremdem Geschosskürzel ignoriert: {', '.join(fremd[:8])}"
             + (" …" if len(fremd) > 8 else "") + "."
         )
-    tueren = tueren_aus_texten(leser.texte)
+    # Türstempel-Blöcke (Elbphilharmonie), dann Texte T-… (Laeiszhalle) – je Nummer einmal
+    tueren: list[dict] = []
+    nummern: set[str] = set()
+    for d in leser.tueren:
+        if d["nummer"] not in nummern:
+            nummern.add(d["nummer"])
+            tueren.append(d)
+    tueren += tueren_aus_texten(leser.texte, nummern)
     if leser.xrefs:
         warnungen.append(
             "Externe Referenzen sind nicht eingebunden (Inhalt fehlt im Plan): "
@@ -431,7 +597,7 @@ def lese_dxf(pfad: str) -> Ergebnis:
     for lay in doc.layers:
         layer_status[lay.dxf.name] = {"aus": bool(lay.is_off()), "gefroren": bool(lay.is_frozen())}
 
-    bbox = _robuste_bbox(leser.layer)
+    bbox = _robuste_bbox(leser.layer, layer_status)
     plankante = max(bbox[2] - bbox[0], bbox[3] - bbox[1]) if bbox else 0.0
     insunits = int(doc.header.get("$INSUNITS", 0) or 0)
     einheit, faktor, hinweis = schaetze_einheit(insunits, plankante)
