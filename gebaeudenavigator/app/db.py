@@ -185,9 +185,25 @@ def _seed_v1() -> str:
     return "\n".join(zeilen)
 
 
+#: v2: Türnummern aus dem Plan (wie Räume), Raumfläche, Bauteiltyp „Tür“
+_V2 = """
+CREATE TABLE tueren (
+    id           INTEGER PRIMARY KEY,
+    geschoss_id  INTEGER NOT NULL REFERENCES geschosse(id),
+    nummer       TEXT NOT NULL,
+    x            REAL NOT NULL,
+    y            REAL NOT NULL
+);
+CREATE INDEX ix_tueren_geschoss ON tueren(geschoss_id);
+ALTER TABLE raeume ADD COLUMN flaeche REAL;
+INSERT OR IGNORE INTO bauteiltypen (schluessel, name, gewerk, symbol, farbe, felder, sortierung)
+VALUES ('tuer', 'Tür', 'BAU', 'T', '#6d4c41', '["Schließung", "Brandschutz"]', 95);
+"""
+
+
 def migrationen() -> list[str]:
     """Liste der Migrationsskripte; Index i hebt von Version i auf i+1."""
-    return [_V1 + _seed_v1()]
+    return [_V1 + _seed_v1(), _V2]
 
 
 def jetzt() -> str:

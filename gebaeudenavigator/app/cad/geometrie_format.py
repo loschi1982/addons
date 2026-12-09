@@ -64,6 +64,7 @@ def speichere_roh(erg: Ergebnis, ordner: Path) -> dict:
     meta = {
         "layer": layer_liste,
         "raeume": erg.raeume,
+        "tueren": erg.tueren,
         "texte_anzahl": len(erg.texte),
         "warnungen": erg.warnungen,
         "insunits": erg.insunits,
@@ -194,9 +195,15 @@ def baue_ansicht(ordner: Path, meta: dict, layer_config: dict, t: Transformation
     raeume = []
     for r in meta.get("raeume", []):
         p = t.punkte(np.array([r["x"], r["y"]]))
-        raeume.append({"nummer": r["nummer"], "name": r["name"], "x": round(float(p[0]), 3), "y": round(float(p[1]), 3)})
+        raeume.append({"nummer": r["nummer"], "name": r["name"], "flaeche": r.get("flaeche"),
+                       "x": round(float(p[0]), 3), "y": round(float(p[1]), 3)})
+    tueren = []
+    for d in meta.get("tueren", []):
+        p = t.punkte(np.array([d["x"], d["y"]]))
+        tueren.append({"nummer": d["nummer"], "x": round(float(p[0]), 3), "y": round(float(p[1]), 3)})
 
-    header = {"version": 1, "bbox": bbox, "gruppen": gruppen, "raeume": raeume, "segmente": int(s0), "dreiecke": int(t0)}
+    header = {"version": 1, "bbox": bbox, "gruppen": gruppen, "raeume": raeume, "tueren": tueren,
+              "segmente": int(s0), "dreiecke": int(t0)}
     kopf = json.dumps(header, ensure_ascii=False).encode("utf-8")
     kopf += b" " * ((4 - len(kopf) % 4) % 4)
     daten = (

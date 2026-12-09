@@ -8,9 +8,10 @@ import { kameraTest } from './scanner.js';
 const ROLLEN = [['wand', 'Wand (3D hochziehen)'], ['linie', 'Linie'], ['detail', 'Detail (nur aktives Geschoss)'], ['aus', 'ausblenden']];
 const ARTEN = [['architektur', 'Architektur'], ['tga-hls', 'TGA Heizung/Lüftung/Sanitär'], ['tga-elt', 'TGA Elektro'], ['tga-rlt', 'TGA RLT'], ['sonstiges', 'Sonstiges']];
 const STATUS = { neu: ['wartet', 'laeuft'], laeuft: ['wird umgewandelt …', 'laeuft'], fertig: ['fertig', 'ok'], fehler: ['Fehler', 'fehler'] };
+// Plansatz Laeiszhalle (Übersichtsgrundrisse UG 3 … DG); Höhen nur geschätzt
 const VORLAGE = [
-  ['Untergeschoss', 'UG', -4.5], ['Erdgeschoss', 'EG', 0], ['1. Obergeschoss', '1OG', 4.5],
-  ['2. Obergeschoss', '2OG', 9], ['3. Obergeschoss', '3OG', 13.5], ['Dachgeschoss', 'DG', 18],
+  ['Untergeschoss 3', 'UG3', -12], ['Untergeschoss 2', 'UG2', -8], ['Untergeschoss 1', 'UG1', -4],
+  ['Erdgeschoss', 'EG', 0], ['1. Obergeschoss', '1OG', 4.5], ['2. Obergeschoss', '2OG', 9], ['Dachgeschoss (3.OG)', 'DG', 13.5],
 ];
 
 let app = null;
@@ -131,10 +132,10 @@ async function zeigePlaene(ziel) {
 
   const vorlage = geschosse.length ? null : el('div', { class: 'warnung' },
     'Noch keine Geschosse. ',
-    knopf('Vorlage anlegen (UG, EG, 1OG–3OG, DG)', async (ev) => mitSperre(ev.currentTarget, async () => {
+    knopf('Vorlage Laeiszhalle anlegen (UG 3 … DG)', async (ev) => mitSperre(ev.currentTarget, async () => {
       try {
         for (const [i, [name, kurz, hoehe]] of VORLAGE.entries()) {
-          await api.post('/api/geschosse', { gebaeude_id: z.gebaeude.id, name, kurz, sortierung: i, hoehe_m: hoehe, geschosshoehe_m: 4.5 });
+          await api.post('/api/geschosse', { gebaeude_id: z.gebaeude.id, name, kurz, sortierung: i, hoehe_m: hoehe, geschosshoehe_m: 4 });
         }
         geaendert = true;
         toast('Geschosse angelegt – Höhen bitte aus Schnitt/Plankopf korrigieren.', 'info', 6000);
@@ -295,7 +296,7 @@ async function layerDialog(planId, ziel) {
     abschnitt(null,
       el('div', { class: 'knoepfe' }, knopf('← zurück', () => zeigePlaene(ziel))),
       el('h3', { text: `Layer: ${p.dateiname}` }),
-      el('p', { class: 'hinweistext', text: `${m.layer.length} Layer · ${m.raeume} Raumstempel erkannt · DXF ${m.dxf_version || '?'}${m.dauer_s ? ` · Umwandlung ${zahl(m.dauer_s, 1)} s` : ''}` }),
+      el('p', { class: 'hinweistext', text: `${m.layer.length} Layer · ${m.raeume} Raumstempel · ${m.tueren ?? 0} Türnummern erkannt · DXF ${m.dxf_version || '?'}${m.dauer_s ? ` · Umwandlung ${zahl(m.dauer_s, 1)} s` : ''}` }),
       (m.warnungen || []).length ? el('div', { class: 'warnung' }, m.warnungen.map((w) => el('div', { text: w }))) : null),
     abschnitt('Maßstab und Lage',
       el('p', { class: 'hinweistext', text: [

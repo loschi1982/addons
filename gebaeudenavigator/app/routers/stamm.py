@@ -97,6 +97,7 @@ def geschoss_loeschen(gid: int, _: Benutzer = Depends(bearbeiter)):
             raise HTTPException(409, "Im Geschoss gibt es entfernte Bauteile mit Historie – Geschoss bitte behalten.")
         plan_ids = [r["id"] for r in conn.execute("SELECT id FROM plaene WHERE geschoss_id=?", (gid,))]
         conn.execute("DELETE FROM raeume WHERE geschoss_id=?", (gid,))
+        conn.execute("DELETE FROM tueren WHERE geschoss_id=?", (gid,))
         conn.execute("DELETE FROM plaene WHERE geschoss_id=?", (gid,))
         conn.execute("DELETE FROM geschosse WHERE id=?", (gid,))
     for pid in plan_ids:

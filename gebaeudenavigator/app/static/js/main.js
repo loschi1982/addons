@@ -20,13 +20,16 @@ const z = {
   anlagen: new Map(),
   bauteile: new Map(),
   raeume: [],
+  tueren: [],
   aktivGeschoss: null,
   stapel: speicher('stapel') || 'alle',
   auswahl: null,
+  tuerAuswahl: null,
+  deepLink: null,
   kette: null,
   aktion: null,              // {art: 'setzen'|'verschieben'|'verknuepfen'|'messen', …}
   vorschau: null,
-  filter: { typen: new Set(), ausserBetrieb: true },
+  filter: { typen: new Set(), ausserBetrieb: true, raeume: speicher('zeige_raeume') !== '0', tueren: speicher('zeige_tueren') !== '0' },
   geschossNachId(id) { return this.geschosse.find((g) => g.id === id); },
   filterOk(b) {
     if (this.filter.typen.has(b.typ_id)) return false;
@@ -53,6 +56,7 @@ const app = {
     z.anlagen = new Map(s.anlagen.map((a) => [a.id, a]));
     z.bauteile = new Map(s.bauteile.map((b) => [b.id, b]));
     z.raeume = s.raeume;
+    z.tueren = s.tueren || [];
     $('#geb-name').textContent = z.gebaeude.name;
     document.title = `Gebäudenavigator – ${z.gebaeude.name}`;
     if (!z.geschossNachId(z.aktivGeschoss)) {
@@ -107,8 +111,9 @@ const app = {
     }
   },
 
-  zeigeRaum(nummer) {
-    const raum = z.raeume.find((r) => r.nummer === nummer && r.geschoss_id === z.aktivGeschoss)
+  zeigeRaum(nummer, geschossId) {
+    const gid = geschossId ?? z.aktivGeschoss;
+    const raum = z.raeume.find((r) => r.nummer === nummer && r.geschoss_id === gid)
       || z.raeume.find((r) => r.nummer === nummer);
     if (!raum) { toast(`Raum ${nummer} nicht gefunden.`, 'fehler'); return; }
     if (raum.geschoss_id !== z.aktivGeschoss) app.waehleGeschoss(raum.geschoss_id);
@@ -116,8 +121,59 @@ const app = {
     panel.zeigeRaum(raum);
   },
 
+  zeigeTuer(id, { fliegen = true } = {}) {
+    const t = z.tueren.find((x) => x.id === id);
+    if (!t) return;
+    if (t.geschoss_id !== z.aktivGeschoss) app.waehleGeschoss(t.geschoss_id);
+    z.auswahl = null;
+    z.tuerAuswahl = id;
+    if (fliegen) viewer.fliegeZu(t.x, t.y, viewer.hoehe(t.geschoss_id), { naheM: 12 });
+    overlay.aktualisiere();
+    panel.zeigeTuer(t);
+  },
+
+  // Tür aus dem Plan als Bauteil anlegen (Kennung = Türnummer, Position = Türnummer im Plan)
+  uebernehmeTuer(t) {
+    const typ = [...z.typen.values()].find((x) => x.schluessel === 'tuer');
+    z.vorschau = { x: t.x, y: t.y, geschoss_id: t.geschoss_id };
+    overlay.aktualisiere();
+    panel.formular(null, {
+      kennung: t.nummer, name: `Tür ${t.nummer}`, typ_id: typ?.id, geschoss_id: t.geschoss_id,
+      x: round(t.x), y: round(t.y), raum: app.raumFuerTuer(t)?.nummer || '',
+    });
+  },
+
+  naechsterRaum: (gid, x, y, maxM) => naechsterRaum(gid, x, y, maxM),
+
+  // Raum einer Tür: zuerst aus der Türnummer (T-EG-208.1 -> EG-208.1 / EG-208;
+  // Türen schreiben „1OG“, Räume „1.OG“), sonst der nächste Raumstempel
+  raumFuerTuer(t) {
+    const m = /^T-([A-Z0-9.]+)-(.+)$/.exec(t.nummer);
+    if (m) {
+      const kurz = m[1].replaceAll('.', '');
+      const teile = m[2].split('.');
+      const imGeschoss = z.raeume.filter((r) => r.geschoss_id === t.geschoss_id);
+      // T-EG-208.1 → EG-208.1, EG-208; T-EG-106A → EG-106A, EG-106
+      const kandidaten = [];
+      for (let n = teile.length; n >= 1; n--) {
+        const nr = teile.slice(0, n).join('.');
+        kandidaten.push(nr);
+        if (/\d[A-Z]$/.test(nr)) kandidaten.push(nr.slice(0, -1));
+      }
+      for (const nr of kandidaten) {
+        const r = imGeschoss.find((x) => {
+          const i = x.nummer.lastIndexOf('-');
+          return x.nummer.slice(0, i).replaceAll('.', '') === kurz && x.nummer.slice(i + 1) === nr;
+        });
+        if (r) return r;
+      }
+    }
+    return naechsterRaum(t.geschoss_id, t.x, t.y, 8);
+  },
+
   auswahlAufheben() {
     z.auswahl = null;
+    z.tuerAuswahl = null;
     z.kette = null;
     app.beendeAktion();
     overlay.aktualisiere();
@@ -198,6 +254,7 @@ overlay = new Overlay(viewer, z, {
     app.zeigeBauteil(id, { fliegen: false });
   },
   beiRaum: (nummer) => app.zeigeRaum(nummer),
+  beiTuer: (id) => app.zeigeTuer(id, { fliegen: false }),
 });
 
 // --- Pläne laden ----------------------------------------------------------
@@ -382,8 +439,9 @@ function verdrahte() {
     if (!q) return;
     try {
       const erg = await api.get(`/api/suche${api.qs({ q, gebaeude_id: z.gebaeude.id })}`);
-      const exakt = erg.bauteile.length && erg.bauteile[0].kennung === q.toUpperCase();
-      if (exakt) app.zeigeBauteil(erg.bauteile[0].id);
+      const gross = q.toUpperCase();
+      if (erg.bauteile.length && erg.bauteile[0].kennung === gross) app.zeigeBauteil(erg.bauteile[0].id);
+      else if (erg.tueren?.length && erg.tueren[0].nummer === gross && !erg.bauteile.length) app.zeigeTuer(erg.tueren[0].id);
       else panel.zeigeTreffer(erg, q);
     } catch (e) { fehler(e); }
   };
@@ -415,10 +473,22 @@ function zeigeFilter() {
   });
   const ausser = el('input', { type: 'checkbox', checked: z.filter.ausserBetrieb });
   ausser.addEventListener('change', () => { z.filter.ausserBetrieb = ausser.checked; overlay.aktualisiere(); });
+  const schalter = (schluessel, text) => {
+    const cb = el('input', { type: 'checkbox', checked: z.filter[schluessel] });
+    cb.addEventListener('change', () => {
+      z.filter[schluessel] = cb.checked;
+      speicher(`zeige_${schluessel}`, cb.checked ? '1' : '0');
+      overlay.aktualisiere();
+    });
+    return el('label', { style: { display: 'flex', gap: '10px', marginTop: '8px' } }, cb, text);
+  };
   panel.zeige(
     el('h2', { text: 'Filter' }),
     el('ul', { class: 'liste' }, zeilen),
     el('label', { style: { display: 'flex', gap: '10px', marginTop: '12px' } }, ausser, 'Bauteile „außer Betrieb“ zeigen'),
+    el('h3', { text: 'Beschriftung im 2D-Plan' }),
+    schalter('raeume', 'Raumnummern'),
+    schalter('tueren', 'Türnummern (beim Hineinzoomen)'),
     el('div', { class: 'knoepfe' },
       el('button', { class: 'knopf', type: 'button', onclick: () => { z.filter.typen.clear(); zeigeFilter(); overlay.aktualisiere(); } }, 'Alle zeigen')),
   );

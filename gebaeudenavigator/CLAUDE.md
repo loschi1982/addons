@@ -58,8 +58,12 @@ gebaeudenavigator/
 4. **Wände**: in den LH-Plänen kommen sie aus **Schraffuren** (Umrandung + Earcut-Dreiecke
    = dunkle Kappe), Layer-Rollen `wand | linie | detail | aus` mit Namensvorschlag.
 5. **Räume**: Raumstempel-Blöcke mit Attributen ROOMNUMBER/RAUMNUMMER + ROOMNAME/…
-   (EG-Plan: 97 Räume). Raum eines neuen Bauteils = nächster Raumstempel ≤ 12 m
-   (Näherung, keine Raumpolygone).
+   (EG-Plan: 97 Räume) **und** lose TEXT/MTEXT-Stempel (SWP-Pläne der anderen Geschosse):
+   Nummer `EG-208`/`1.OG-316`, Name = nächster Text 0,3–4 h darüber (|dx| ≤ 3 h),
+   Fläche = Zahl 0,5–4 h darunter (`raeume.flaeche`). Stempel mit **fremdem
+   Geschosskürzel** (Streukopien wie UG-115 im 2.OG) werden verworfen, wenn das Hauptkürzel
+   ≥ 10 Räume hat und die Minderheit ≤ 10 % ist → Warnung am Plan.
+   Raum eines neuen Bauteils = nächster Raumstempel ≤ 12 m (Näherung, keine Raumpolygone).
 6. **QR-Link** = `<qr_basis>?b=LH-0042`. Im HA-Panel steht `?b=` in der **äußeren** URL;
    `main.js` liest `window.top.location` (gleicher Ursprung), entfernt den Parameter und
    merkt den Fund in `z.deepLink` (Diagnose zeigt ihn). Unbekannte Kennung aus dem
@@ -70,6 +74,15 @@ gebaeudenavigator/
    Kameras → Bildmitte/Hinfliegen landen im freien Bereich (Handy: über dem Sheet).
 10. Während Setzen/Verschieben/Messen sind Pins durchlässig (`#overlay.durchlaessig`),
     damit man direkt neben ein vorhandenes Bauteil setzen kann.
+11. **Türen** (Migration v2, Tabelle `tueren`): Texte `T-<Kürzel>-<Nr>` werden wie Räume
+    als Plan-Ebene gespeichert (nur aktiver Architekturplan), nicht als Bauteile.
+    2D-Beschriftung ab Zoom > 22 px/m, Filter-Schalter (localStorage `zeige_tueren`).
+    Türkarte → „Als Bauteil übernehmen“ (Typ `tuer`, Kennung = Türnummer). Kürzel wie
+    TS5/E/MoS werden bewusst nicht übernommen (Rico).
+    Raum der Tür (`main.js raumFuerTuer`): zuerst aus der Nummer (T-EG-208.1 → EG-208.1 →
+    EG-208; T-EG-106A → EG-106; Punkte im Kürzel egal: 1OG = 1.OG), sonst nächster Stempel
+    ≤ 8 m. LH: ~90 % über die Nummer; Rest sind Treppenhaustüren mit Nachbarkürzel
+    (T-1OG-… im EG), T-UK-/T-DA-Nummern oder Flure ohne Stempel.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -89,12 +102,17 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 ## Status
 - [x] P0 Machbarkeit: DWG AC1027/AC1032 → DXF < 1 s, EG-Plan 101 × 54 m, 41 Layer, 97 Räume
 - [x] Backend: Geschosse, Pläne/Umwandlung/Layer-Rollen, Bauteile, Verknüpfungen, Ketten,
-      Anhänge, Suche, Vorrat, Etiketten, Diagnose (42 Tests)
+      Anhänge, Suche, Vorrat, Etiketten, Diagnose (46 Tests)
 - [x] Frontend: 2D/3D/aufgeklappt, Pins, Räume, Suche + Hinfliegen, Karte/Sheet, Formular,
       Setzen/Verschieben/Messen, Kette, Verknüpfen, Fotos, Scanner, Verwaltung, Diagnose
 - [x] Lokal mit echter EG-DWG im Browser geprüft (PC + Handy-Viewport, Deep-Links)
 - [ ] Erster Build auf HA (Build-Dauer LibreDWG!), Ingress-Header, `panel_admin: false`
 - [ ] Auf HA prüfen: `?b=` übersteht HA-Login-Umweg? Kamera in HA-App (Android/iOS)?
       Upload-Größe durch Ingress? → Diagnose-Reiter
-- [ ] Kompletter Plansatz von Rico: liegen die Geschosse deckungsgleich? OKFF-Höhen
+- [x] Kompletter LH-Plansatz (OneDrive `Laeiszhalle/`, 7 DWG UG3…DG): alle Geschosse
+      **deckungsgleich** (Raster-Korrelation: Versatz 0,0 m, DG ≤ 0,1 m) → kein Versatz nötig.
+      Wände automatisch erkannt (A_Wände_Schraffur, A_Mauer, _SWP_Büroausbau-Wände).
+      340 Räume, ~520 Türen, Umwandlung 1–3 s je Plan (0.2.0)
+- [ ] OKFF-Höhen: nicht in den Grundrissen (kein Schnitt) → Vorlage hat Schätzwerte
+      (UG3 −12 … DG 13,5 m); Rico liefert echte Höhen oder einen Schnitt
 - [ ] Danach: TGA-Pläne als Ebenen (Zwei-Punkt-Ausrichtung), EM-Zähler, HA-Live-Werte, Offline

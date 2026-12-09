@@ -78,7 +78,7 @@ svg { fill: currentColor; }
 #buehne { position: relative; overflow: hidden; min-height: 0; }
 #leinwand { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 #overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-#overlay.durchlaessig .marker, #overlay.durchlaessig .raum-label { pointer-events: none; }
+#overlay.durchlaessig .marker, #overlay.durchlaessig .raum-label, #overlay.durchlaessig .tuer-label { pointer-events: none; }
 #overlay-linien { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 #overlay-linien line { stroke: var(--kette); stroke-width: 4; stroke-linecap: round; }
 #overlay-linien line.mess { stroke: #0b57d0; stroke-width: 2.5; stroke-dasharray: 6 4; }
@@ -116,6 +116,12 @@ svg { fill: currentColor; }
   text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff;
 }
 .raum-label small { display: block; font-weight: 400; font-size: 10px; color: #556; }
+.tuer-label {
+  position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer;
+  font: 500 10px/1.25 system-ui; color: #5d4037; white-space: nowrap;
+  background: rgba(255, 255, 255, .88); border: 1px solid #d7ccc8; border-radius: 3px; padding: 0 3px;
+}
+.tuer-label.gewaehlt { background: #5d4037; color: #fff; border-color: #5d4037; }
 
 #hinweis {
   position: absolute; top: 10px; left: 10px; right: 10px; margin: 0 auto; width: fit-content; z-index: 20;

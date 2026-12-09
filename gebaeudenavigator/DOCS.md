@@ -13,10 +13,13 @@ miteinander verknüpft werden.
 Das Add-on erscheint in der Seitenleiste für **alle** Benutzer (nicht nur Admins).
 
 ## Erste Schritte (am PC)
-1. **⚙ Verwaltung → Geschosse & Pläne**: Geschosse anlegen (Vorlage oder einzeln).
-   **Höhe OKFF** und **Geschosshöhe** aus Schnitt/Plankopf eintragen.
+1. **⚙ Verwaltung → Geschosse & Pläne**: Geschosse anlegen – **„Vorlage Laeiszhalle
+   anlegen“** legt UG3 … DG auf einmal an, oder einzeln.
+   **Höhe OKFF** und **Geschosshöhe** aus Schnitt/Plankopf eintragen (die Vorlage
+   enthält nur Schätzwerte).
 2. Je Geschoss den **Architektur-Grundriss** hochladen (DWG bis 150 MB oder DXF).
-   Die Umwandlung dauert wenige Sekunden.
+   Die Umwandlung dauert wenige Sekunden. Raumstempel (Nummer, Name, Fläche) und
+   Türnummern (`T-EG-208.1`) werden dabei automatisch erkannt.
 3. **Layer & Einstellungen**: prüfen, welche Layer als *Wand* (3D), *Linie*, *Detail*
    oder *aus* dargestellt werden. Die Vorschläge kommen aus den Layernamen.
    Warnungen beachten: Fehlen Wände, sind sie oft als externe Referenz (XREF) nicht
@@ -27,6 +30,9 @@ Das Add-on erscheint in der Seitenleiste für **alle** Benutzer (nicht nur Admin
 - **+ Bauteil** → Stelle im Plan antippen → Name, Typ und **Zugang** (Pflicht:
   „Wie kommt man ran?“) eintragen. Der Raum wird aus dem nächsten Raumstempel vorgeschlagen.
 - Karte des Bauteils: **Foto**, **Bearbeiten**, **Verschieben**, **Verknüpfen**, **Etikett**.
+- **Türen** aus dem Plan: Türnummer im Plan antippen (oder suchen) → Karte mit Raum und
+  Bauteilen in der Nähe. **Als Bauteil übernehmen** macht daraus ein Bauteil vom Typ *Tür*
+  (Kennung = Türnummer, Raum vorbelegt) – dann mit Fotos, Schließung, Etikett usw.
 - **Verknüpfen** mit Richtung: „versorgt“ (z. B. Schieber → Strang → Pumpe,
   HV → UV), „gehört zu“, „siehe auch“.
 - **Was sperrt das ab?** zeigt die Kette stromaufwärts, **Was hängt dran?** stromabwärts –
@@ -43,10 +49,10 @@ Das Add-on erscheint in der Seitenleiste für **alle** Benutzer (nicht nur Admin
   **Verwaltung → Diagnose** nachsehen, ob die Kennung angekommen ist.
 
 ## Ansicht
-- **2D** (Standard am Handy): Grundriss von oben, Raumnummern beim Hineinzoomen.
+- **2D** (Standard am Handy): Grundriss von oben, Raum- und Türnummern beim Hineinzoomen.
 - **3D**: *Eins* = nur das gewählte Geschoss, *Alle* = übereinander, *Auf* = auseinandergezogen.
-- **Suche** nach Kennung, Name, Raum oder Typ – die Ansicht fliegt hin.
-- **Filter** blendet Bauteiltypen aus.
+- **Suche** nach Kennung, Name, Raum, Typ oder Türnummer – die Ansicht fliegt hin.
+- **Filter** blendet Bauteiltypen aus, ebenso die Raum- und Türnummern im 2D-Plan.
 
 ## Daten
 Alles liegt im Add-on-Ordner `/data` (Datenbank, Pläne, Fotos) und ist damit im

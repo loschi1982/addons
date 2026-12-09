@@ -7,21 +7,25 @@ import { el } from './dom.js';
 const SVG = 'http://www.w3.org/2000/svg';
 
 export class Overlay {
-  constructor(viewer, zustand, { beiMarker, beiRaum }) {
+  constructor(viewer, zustand, { beiMarker, beiRaum, beiTuer }) {
     this.viewer = viewer;
     this.z = zustand;
     this.beiMarker = beiMarker;
     this.beiRaum = beiRaum;
+    this.beiTuer = beiTuer;
     this.markerEbene = document.getElementById('overlay-marker');
     this.raumEbene = document.getElementById('overlay-raeume');
     this.linien = document.getElementById('overlay-linien');
     this.marker = new Map();        // bauteil_id -> Element
     this.raumPool = [];
+    this.tuerPool = [];
     this.markerEbene.addEventListener('click', (ev) => {
       const m = ev.target.closest('.marker');
       if (m) { ev.stopPropagation(); this.beiMarker(Number(m.dataset.id)); }
     });
     this.raumEbene.addEventListener('click', (ev) => {
+      const t = ev.target.closest('.tuer-label');
+      if (t) { ev.stopPropagation(); this.beiTuer(Number(t.dataset.id)); return; }
       const r = ev.target.closest('.raum-label');
       if (r) { ev.stopPropagation(); this.beiRaum(r.dataset.nummer); }
     });
@@ -79,6 +83,7 @@ export class Overlay {
       m.classList.toggle('mit-etikett', mitEtikett);
     }
     this._raeume(pxm);
+    this._tueren(pxm);
     this._linien(positionen);
   }
 
@@ -94,7 +99,7 @@ export class Overlay {
   _raeume(pxm) {
     const v = this.viewer, z = this.z;
     let n = 0;
-    if (v.modus === '2d' && pxm > 5) {
+    if (v.modus === '2d' && pxm > 5 && z.filter.raeume) {
       const mitName = pxm > 16;
       const h = v.hoehe(z.aktivGeschoss);
       for (const r of z.raeume) {
@@ -115,6 +120,29 @@ export class Overlay {
       }
     }
     for (let i = n; i < this.raumPool.length; i++) this.raumPool[i].hidden = true;
+  }
+
+  // Türnummern aus dem Plan: nur in 2D und erst bei stärkerem Zoom (liegen dicht)
+  _tueren(pxm) {
+    const v = this.viewer, z = this.z;
+    let n = 0;
+    if (v.modus === '2d' && pxm > 22 && z.filter.tueren) {
+      const h = v.hoehe(z.aktivGeschoss);
+      for (const t of z.tueren) {
+        if (t.geschoss_id !== z.aktivGeschoss) continue;
+        const p = v.projiziere(t.x, t.y, h);
+        if (!p || p.x < -40 || p.y < -20 || p.x > v.breite + 40 || p.y > v.hoehePx + 20) continue;
+        if (n >= 400) break;
+        let e = this.tuerPool[n];
+        if (!e) { e = el('div', { class: 'tuer-label' }); this.tuerPool.push(e); this.raumEbene.append(e); }
+        if (e.dataset.id !== String(t.id)) { e.dataset.id = String(t.id); e.textContent = t.nummer; }
+        e.classList.toggle('gewaehlt', z.tuerAuswahl === t.id);
+        e.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -100%)`;
+        e.hidden = false;
+        n++;
+      }
+    }
+    for (let i = n; i < this.tuerPool.length; i++) this.tuerPool[i].hidden = true;
   }
 
   _linien(positionen) {

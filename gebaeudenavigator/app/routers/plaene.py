@@ -36,6 +36,7 @@ def _plan_dict(row, mit_meta: bool = False) -> dict:
             "einheit_faktor": meta.get("einheit_faktor"),
             "einheit_hinweis": meta.get("einheit_hinweis"),
             "raeume": len(meta.get("raeume", [])),
+            "tueren": len(meta.get("tueren", [])),
             "bbox": meta.get("bbox"),
             "dxf_version": meta.get("dxf_version"),
             "dauer_s": meta.get("dauer_s"),
@@ -180,6 +181,7 @@ def plan_loeschen(pid: int, _: Benutzer = Depends(bearbeiter)):
         conn.execute("DELETE FROM plaene WHERE id=?", (pid,))
         if row["aktiv"] and row["art"] == "architektur":
             conn.execute("DELETE FROM raeume WHERE geschoss_id=?", (row["geschoss_id"],))
+            conn.execute("DELETE FROM tueren WHERE geschoss_id=?", (row["geschoss_id"],))
     shutil.rmtree(jobs.plan_ordner(pid), ignore_errors=True)
     return {"ok": True}
 

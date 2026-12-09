@@ -110,7 +110,7 @@ def aktualisiere_ansicht(plan_id: int, abschluss: bool = False) -> str:
     """Baut die Ansichtsdatei aus Rohdaten + aktueller Konfiguration neu.
 
     Legt beim ersten Plan eines Gebäudes dessen Ursprung fest und übernimmt
-    die Raumstempel in die Tabelle ``raeume`` (wenn der Plan aktiv ist).
+    Raumstempel und Türnummern in ``raeume``/``tueren`` (wenn der Plan aktiv ist).
     ``abschluss=True``: Aufruf am Ende der Umwandlung – setzt den Status auf "fertig".
     """
     erwartet = "laeuft" if abschluss else "fertig"
@@ -158,7 +158,12 @@ def aktualisiere_ansicht(plan_id: int, abschluss: bool = False) -> str:
         if aktiv and plan["art"] == "architektur":
             conn.execute("DELETE FROM raeume WHERE geschoss_id=?", (plan["geschoss_id"],))
             conn.executemany(
-                "INSERT INTO raeume (geschoss_id, nummer, name, x, y) VALUES (?, ?, ?, ?, ?)",
-                [(plan["geschoss_id"], r["nummer"], r["name"], r["x"], r["y"]) for r in header["raeume"]],
+                "INSERT INTO raeume (geschoss_id, nummer, name, flaeche, x, y) VALUES (?, ?, ?, ?, ?, ?)",
+                [(plan["geschoss_id"], r["nummer"], r["name"], r.get("flaeche"), r["x"], r["y"]) for r in header["raeume"]],
+            )
+            conn.execute("DELETE FROM tueren WHERE geschoss_id=?", (plan["geschoss_id"],))
+            conn.executemany(
+                "INSERT INTO tueren (geschoss_id, nummer, x, y) VALUES (?, ?, ?, ?)",
+                [(plan["geschoss_id"], d["nummer"], d["x"], d["y"]) for d in header["tueren"]],
             )
     return h

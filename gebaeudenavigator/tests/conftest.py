@@ -52,6 +52,18 @@ def baue_test_dxf(pfad, einheit_mm: bool = False, mit_xref: bool = True) -> None
     ref = msp.add_blockref("RAUMSTEMPEL", p(4, 4), dxfattribs={"layer": "SWP-Raumstempel"})
     ref.add_auto_attribs({"ROOM_NUMBER": "EG-101", "ROOM_NAME": "Heizungsraum"})
 
+    # Aufgelöster Raumstempel wie in den LH-Türplänen: Name 0,23 über der Nummer,
+    # „F:“ + Fläche 0,2 darunter – alles lose MTEXTe auf dem Stempel-Layer
+    def mtext(text, x, y, h, layer):
+        msp.add_mtext(text, dxfattribs={"layer": layer, "insert": p(x, y), "char_height": h * f})
+
+    mtext("Technik Lüftung", 15, 6.23, 0.125, "SWP-Raumstempel")
+    mtext("EG-102", 15, 6, 0.1, "SWP-Raumstempel")
+    mtext("F: ", 15, 5.8, 0.1, "SWP-Raumstempel")
+    mtext("12,50", 15.38, 5.8, 0.1, "SWP-Raumstempel")
+    mtext("T-EG-102.1", 14, 0.5, 0.125, "SWP-Türnummer")
+    mtext("TS5 ", 14.3, 0.2, 0.125, "SWP-Türnummer")      # Kürzel -> kein Türnummer-Muster
+
     pl = msp.add_lwpolyline([(*p(12, 2), 0, 0, 1.0), (*p(14, 2), 0, 0, 0)], format="xyseb",
                             dxfattribs={"layer": "A_Treppen"})
     pl.closed = False

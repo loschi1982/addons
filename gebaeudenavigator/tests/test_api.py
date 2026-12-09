@@ -194,6 +194,23 @@ def test_plan_upload_dxf_bis_ansicht(client, test_dxf):
     eg = szene["geschosse"][0]
     assert eg["plan"]["ansicht_hash"] == plan["ansicht_hash"]
     assert szene["raeume"][0]["nummer"] == "EG-101"
+    raum = next(r for r in szene["raeume"] if r["nummer"] == "EG-102")
+    assert (raum["name"], raum["flaeche"]) == ("Technik Lüftung", 12.5)
+    assert [t["nummer"] for t in szene["tueren"]] == ["T-EG-102.1"]
+    # Türen/Räume relativ zum Gebäude-Ursprung wie die Geometrie
+    tuer = szene["tueren"][0]
+    assert abs(tuer["x"]) < 100 and abs(tuer["y"]) < 100
+    assert plan["meta"]["tueren"] == 1
+
+    # Suche findet die Tür über Nummer und Teilnummer
+    assert client.get("/api/suche", params={"q": "t-eg-102.1"}).json()["tueren"][0]["nummer"] == "T-EG-102.1"
+    assert client.get("/api/suche", params={"q": "102.1"}).json()["tueren"]
+    # Tür als Bauteil übernehmen: Kennung = Türnummer, Typ „Tür“ aus Migration 2
+    tuer_typ = next(t for t in szene["typen"] if t["schluessel"] == "tuer")
+    b = client.post("/api/bauteile", json={"kennung": "T-EG-102.1", "name": "Tür T-EG-102.1", "typ_id": tuer_typ["id"],
+                                           "geschoss_id": eg["id"], "x": tuer["x"], "y": tuer["y"], "zugang": "Flur"})
+    assert b.status_code == 201, b.text
+    assert b.json()["kennung"] == "T-EG-102.1"
 
     roh = client.get(f"/api/plaene/{plan['id']}/ansicht/{plan['ansicht_hash']}").content
     header, seg, tri = lese_ansicht(gzip.decompress(roh))
@@ -255,3 +272,28 @@ def test_vorrat_und_etiketten(client):
     info = client.get("/api/etiketten/info", params={"basis": basis}).json()
     assert [g["cm"] for g in info["groessen"]] == [2, 3, 4, 5, 6]
     assert client.get("/api/etiketten", params={"kennungen": "LH-0002", "basis": "javascript:alert(1)"}).status_code == 400
+
+
+# --- Migration -----------------------------------------------------------------
+
+def test_migration_v1_auf_v2_mit_sicherung(daten):
+    import sqlite3
+
+    from app import db
+    from app.config import get_settings
+
+    s = get_settings()
+    s.daten_ordner.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(s.db_pfad)
+    conn.executescript("BEGIN;\n" + db.migrationen()[0] + "\nPRAGMA user_version = 1;\nCOMMIT;")
+    conn.execute("INSERT INTO geschosse (gebaeude_id, name, kurz) VALUES (1, 'EG', 'EG')")
+    conn.execute("INSERT INTO raeume (geschoss_id, nummer, name, x, y) VALUES (1, 'EG-1', 'Alt', 0, 0)")
+    conn.commit()
+    conn.close()
+
+    assert db.init_db() == len(db.migrationen()) == 2
+    with db.verbindung() as c:
+        assert c.execute("SELECT nummer, flaeche FROM raeume").fetchone()[:] == ("EG-1", None)
+        assert c.execute("SELECT COUNT(*) FROM tueren").fetchone()[0] == 0
+        assert c.execute("SELECT name FROM bauteiltypen WHERE schluessel='tuer'").fetchone()[0] == "Tür"
+    assert list(s.backup_ordner.glob("vor-migration-v1-*.db"))

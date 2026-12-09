@@ -45,13 +45,44 @@ def test_block_inhalt_auf_layer_0_erbt_layer_und_lage(test_dxf):
 
 def test_raumstempel_warnungen_und_bemassung(test_dxf):
     erg = lese_dxf(str(test_dxf))
-    assert len(erg.raeume) == 1
     r = erg.raeume[0]
     assert (r["nummer"], r["name"]) == ("EG-101", "Heizungsraum")
     assert (r["x"] - UTM_X, r["y"] - UTM_Y) == pytest.approx((4, 4))
     assert any("Vorababgabe_Test" in w for w in erg.warnungen)
     assert not len(erg.layer["Bemaßung"].seg_array())   # Bemaßung wird nicht gezeichnet
     assert erg.layer["Bemaßung"].anzahl["DIMENSION"] == 1
+
+
+@pytest.mark.parametrize("mm", [False, True])
+def test_raumstempel_und_tueren_aus_losen_texten(tmp_path, mm):
+    pfad = tmp_path / "plan.dxf"
+    baue_test_dxf(pfad, einheit_mm=mm)
+    erg = lese_dxf(str(pfad))
+    f = 1000.0 if mm else 1.0
+    nach_nummer = {r["nummer"]: r for r in erg.raeume}
+    assert set(nach_nummer) == {"EG-101", "EG-102"}
+    r = nach_nummer["EG-102"]
+    assert (r["name"], r["flaeche"]) == ("Technik Lüftung", 12.5)
+    assert (r["x"] / f - UTM_X, r["y"] / f - UTM_Y) == pytest.approx((15, 6))
+    assert [t["nummer"] for t in erg.tueren] == ["T-EG-102.1"]
+    assert (erg.tueren[0]["x"] / f - UTM_X, erg.tueren[0]["y"] / f - UTM_Y) == pytest.approx((14, 0.5))
+
+
+def test_fremde_raumstempel_nur_bei_klarer_mehrheit():
+    from app.cad.dxf_lesen import raeume_aus_texten
+
+    def t(text, x, y=0.0):
+        return {"layer": "SWP-Raumstempel", "x": x, "y": y, "text": text, "h": 0.1}
+
+    viele = [t(f"1.OG-{100 + i}", i * 5) for i in range(20)] + [t("UG-310", 200)]
+    raeume, fremd = raeume_aus_texten(viele)
+    assert fremd == ["UG-310"] and len(raeume) == 20
+    # Wenige Stempel: nichts verwerfen (keine sichere Mehrheit)
+    raeume, fremd = raeume_aus_texten([t("EG-1", 0), t("UG-2", 10)])
+    assert fremd == [] and len(raeume) == 2
+    # Muster: Punkt im Kürzel, Unterraum, Buchstabe; Türnummer ist kein Raum
+    raeume, _ = raeume_aus_texten([t("3.OG-302", 0), t("EG-308.1", 5), t("UG-106A", 10), t("T-EG-321.1", 15)])
+    assert [r["nummer"] for r in raeume] == ["3.OG-302", "EG-308.1", "UG-106A"]
 
 
 def test_bogen_wird_abgeflacht(test_dxf):

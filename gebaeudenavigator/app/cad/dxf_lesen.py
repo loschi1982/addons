@@ -81,6 +81,7 @@ class LayerDaten:
 class Ergebnis:
     layer: dict[str, LayerDaten]
     raeume: list[dict]
+    tueren: list[dict]
     texte: list[dict]
     warnungen: list[str]
     layer_status: dict[str, dict]
@@ -206,6 +207,82 @@ def raum_aus_attributen(attribute: dict[str, str]) -> tuple[str, str] | None:
     return nummer, name
 
 
+#: Raumnummern wie EG-312, 1.OG-100, UK-321, EG-308.1, UG-106A
+_RAUMNUMMER = re.compile(r"^[A-Z0-9][A-Z0-9.]{0,5}-\d{1,4}(?:\.[0-9A-Z]{1,3}|[A-Z])?$")
+#: Türnummern wie T-EG-321.1, T-1OG-309.3, T-UK-216.2.1, T-EG-106A
+_TUERNUMMER = re.compile(r"^T-[A-Z0-9][A-Z0-9.]{0,5}-\d[0-9A-Z.]*$")
+_FLAECHE = re.compile(r"^\d{1,5}(?:[.,]\d{1,2})?$")
+_BUCHSTABE = re.compile(r"[A-Za-zÄÖÜäöüß]")
+
+
+def _kuerzel(nummer: str) -> str:
+    return nummer.rsplit("-", 1)[0]
+
+
+def raeume_aus_texten(texte: list[dict], bekannt: Iterable[str] = ()) -> tuple[list[dict], list[str]]:
+    """Raumstempel aus losen Texten (aufgelöste Stempel-Blöcke) auf Layern mit „raum“ im Namen.
+
+    Nummer = Text im Muster ``EG-312``; Name = nächster Text knapp darüber,
+    Fläche = Zahl knapp darunter (Abstände relativ zur Texthöhe). Stempel mit
+    fremdem Geschosskürzel (vereinzelte Reste anderer Geschosse) werden verworfen
+    und als zweites Ergebnis zurückgegeben.
+    """
+    nach_layer: dict[str, list[dict]] = {}
+    for t in texte:
+        if "raum" in t["layer"].casefold():
+            nach_layer.setdefault(t["layer"], []).append(t)
+    gesehen = set(bekannt)
+    raeume: list[dict] = []
+    for ts in nach_layer.values():
+        hoehen = sorted(t["h"] for t in ts if t["h"] > 0)
+        h_typisch = hoehen[len(hoehen) // 2] if hoehen else 1.0
+        for n in ts:
+            nummer = n["text"].strip()
+            if not _RAUMNUMMER.match(nummer) or nummer in gesehen:
+                continue
+            h = n["h"] if n["h"] > 0 else h_typisch
+            name, flaeche, best_n, best_f = "", None, None, None
+            for t in ts:
+                if t is n:
+                    continue
+                dx, dy = t["x"] - n["x"], t["y"] - n["y"]
+                text = t["text"].strip()
+                if (0.3 * h < dy < 4 * h and abs(dx) <= 3 * h and _BUCHSTABE.search(text)
+                        and not _RAUMNUMMER.match(text) and not text.startswith("F:")):
+                    abstand = dy + abs(dx)
+                    if best_n is None or abstand < best_n:
+                        best_n, name = abstand, " ".join(text.split())
+                elif -4 * h < dy < -0.5 * h and -h <= dx <= 10 * h and _FLAECHE.match(text):
+                    abstand = -dy + abs(dx)
+                    if best_f is None or abstand < best_f:
+                        best_f, flaeche = abstand, float(text.replace(",", "."))
+            gesehen.add(nummer)
+            raeume.append({"nummer": nummer, "name": name[:120], "flaeche": flaeche,
+                           "x": n["x"], "y": n["y"], "layer": n["layer"]})
+    # Vereinzelte Stempel mit fremdem Kürzel (z. B. „UG-310“ im 1.OG-Plan) verwerfen
+    zaehler = Counter(_kuerzel(r["nummer"]) for r in raeume)
+    fremd: list[str] = []
+    if zaehler:
+        haupt, n_haupt = zaehler.most_common(1)[0]
+        if n_haupt >= 10:
+            weg = {k for k, n in zaehler.items() if k != haupt and n <= 0.1 * len(raeume)}
+            fremd = sorted(r["nummer"] for r in raeume if _kuerzel(r["nummer"]) in weg)
+            raeume = [r for r in raeume if _kuerzel(r["nummer"]) not in weg]
+    return raeume, fremd
+
+
+def tueren_aus_texten(texte: list[dict]) -> list[dict]:
+    """Türnummern (``T-EG-321.1``) aus Texten, je Nummer einmal."""
+    gesehen: set[str] = set()
+    tueren = []
+    for t in texte:
+        nummer = t["text"].strip()
+        if _TUERNUMMER.match(nummer) and nummer not in gesehen:
+            gesehen.add(nummer)
+            tueren.append({"nummer": nummer, "x": t["x"], "y": t["y"], "layer": t["layer"]})
+    return tueren
+
+
 # ---------------------------------------------------------------------------
 # Durchlauf
 # ---------------------------------------------------------------------------
@@ -289,7 +366,7 @@ class _Leser:
             raum = raum_aus_attributen({a.dxf.tag: a.dxf.text for a in e.attribs})
             if raum:
                 p = e.ocs().to_wcs(e.dxf.insert)
-                self.raeume.append({"nummer": raum[0], "name": raum[1], "x": p.x, "y": p.y, "layer": layer})
+                self.raeume.append({"nummer": raum[0], "name": raum[1], "flaeche": None, "x": p.x, "y": p.y, "layer": layer})
         if tiefe >= MAX_TIEFE:
             self.zu_tief += 1
             return
@@ -328,6 +405,14 @@ def lese_dxf(pfad: str) -> Ergebnis:
     leser.entities(msp, None, 0)
 
     warnungen: list[str] = []
+    raeume_text, fremd = raeume_aus_texten(leser.texte, {r["nummer"] for r in leser.raeume})
+    leser.raeume.extend(raeume_text)
+    if fremd:
+        warnungen.append(
+            f"{len(fremd)} Raumstempel mit fremdem Geschosskürzel ignoriert: {', '.join(fremd[:8])}"
+            + (" …" if len(fremd) > 8 else "") + "."
+        )
+    tueren = tueren_aus_texten(leser.texte)
     if leser.xrefs:
         warnungen.append(
             "Externe Referenzen sind nicht eingebunden (Inhalt fehlt im Plan): "
@@ -357,6 +442,7 @@ def lese_dxf(pfad: str) -> Ergebnis:
     return Ergebnis(
         layer=leser.layer,
         raeume=leser.raeume,
+        tueren=tueren,
         texte=leser.texte,
         warnungen=warnungen,
         layer_status=layer_status,

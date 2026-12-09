@@ -1,4 +1,4 @@
-"""Alles, was die Ansicht zum Start braucht, plus Suche und Räume."""
+"""Alles, was die Ansicht zum Start braucht, plus Suche (Bauteile, Räume, Türen)."""
 
 from __future__ import annotations
 
@@ -54,15 +54,22 @@ def szene(gebaeude_id: int | None = None):
         ]
         raeume = [
             dict(r) for r in conn.execute(
-                "SELECT r.id, r.geschoss_id, r.nummer, r.name, r.x, r.y FROM raeume r "
+                "SELECT r.id, r.geschoss_id, r.nummer, r.name, r.flaeche, r.x, r.y FROM raeume r "
                 "JOIN geschosse g ON g.id = r.geschoss_id WHERE g.gebaeude_id=? ORDER BY r.nummer",
+                (gid,),
+            )
+        ]
+        tueren = [
+            dict(r) for r in conn.execute(
+                "SELECT t.id, t.geschoss_id, t.nummer, t.x, t.y FROM tueren t "
+                "JOIN geschosse g ON g.id = t.geschoss_id WHERE g.gebaeude_id=? ORDER BY t.nummer",
                 (gid,),
             )
         ]
         alle_gebaeude = [dict(r) for r in conn.execute("SELECT id, name, kurz FROM gebaeude ORDER BY id")]
     return {
         "gebaeude": geb, "alle_gebaeude": alle_gebaeude, "geschosse": geschosse,
-        "typen": typen, "anlagen": anlagen, "bauteile": bauteile, "raeume": raeume,
+        "typen": typen, "anlagen": anlagen, "bauteile": bauteile, "raeume": raeume, "tueren": tueren,
     }
 
 
@@ -76,7 +83,7 @@ def _norm(text: str) -> str:
 def suche(q: str, gebaeude_id: int | None = None, limit: int = 30):
     begriffe = [_norm(w) for w in q.split() if w.strip()]
     if not begriffe:
-        return {"bauteile": [], "raeume": []}
+        return {"bauteile": [], "raeume": [], "tueren": []}
     with db.verbindung() as conn:
         gid = _gebaeude_id(conn, gebaeude_id)
         typen = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM bauteiltypen")}
@@ -104,7 +111,7 @@ def suche(q: str, gebaeude_id: int | None = None, limit: int = 30):
         treffer.sort(key=lambda t: (t[0], t[1]))
         raeume = []
         for r in conn.execute(
-            "SELECT r.id, r.geschoss_id, r.nummer, r.name, r.x, r.y FROM raeume r "
+            "SELECT r.id, r.geschoss_id, r.nummer, r.name, r.flaeche, r.x, r.y FROM raeume r "
             "JOIN geschosse g ON g.id = r.geschoss_id WHERE g.gebaeude_id=?",
             (gid,),
         ):
@@ -112,4 +119,14 @@ def suche(q: str, gebaeude_id: int | None = None, limit: int = 30):
             if all(b in text for b in begriffe):
                 raeume.append(dict(r))
         raeume.sort(key=lambda r: (_norm(r["nummer"]) != " ".join(begriffe), r["nummer"]))
-    return {"bauteile": [t[2] for t in treffer[:limit]], "raeume": raeume[:20]}
+        # Türen: nur über die Nummer (z. B. „T-EG-208“ oder „208.1“)
+        tueren = []
+        for r in conn.execute(
+            "SELECT t.id, t.geschoss_id, t.nummer, t.x, t.y FROM tueren t "
+            "JOIN geschosse g ON g.id = t.geschoss_id WHERE g.gebaeude_id=?",
+            (gid,),
+        ):
+            if all(b in _norm(r["nummer"]) for b in begriffe):
+                tueren.append(dict(r))
+        tueren.sort(key=lambda t: (_norm(t["nummer"]) != " ".join(begriffe), t["nummer"]))
+    return {"bauteile": [t[2] for t in treffer[:limit]], "raeume": raeume[:20], "tueren": tueren[:20]}

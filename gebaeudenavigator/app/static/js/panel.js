@@ -56,7 +56,7 @@ export class Panel {
 
   zeigeTreffer(erg, q) {
     const teile = [el('h2', { text: `Suche „${q}“` })];
-    if (!erg.bauteile.length && !erg.raeume.length) {
+    if (!erg.bauteile.length && !erg.raeume.length && !erg.tueren?.length) {
       teile.push(el('p', { class: 'hinweistext', text: 'Nichts gefunden.' }));
     }
     if (erg.bauteile.length) {
@@ -65,10 +65,17 @@ export class Panel {
     }
     if (erg.raeume.length) {
       teile.push(el('h3', { text: `Räume (${erg.raeume.length})` }));
-      teile.push(el('ul', { class: 'liste' }, erg.raeume.map((r) => el('li', { onclick: () => this.app.zeigeRaum(r.nummer) },
+      teile.push(el('ul', { class: 'liste' }, erg.raeume.map((r) => el('li', { onclick: () => this.app.zeigeRaum(r.nummer, r.geschoss_id) },
         el('span', { class: 'typ-punkt', style: { '--farbe': '#8796a8' } }, 'R'),
         el('div', { class: 'haupt' }, el('div', { text: r.nummer }),
           el('div', { class: 'neben', text: [r.name, this.z.geschossNachId(r.geschoss_id)?.kurz].filter(Boolean).join(' · ') }))))));
+    }
+    if (erg.tueren?.length) {
+      teile.push(el('h3', { text: `Türen (${erg.tueren.length})` }));
+      teile.push(el('ul', { class: 'liste' }, erg.tueren.map((t) => el('li', { onclick: () => this.app.zeigeTuer(t.id) },
+        el('span', { class: 'typ-punkt', style: { '--farbe': '#6d4c41' } }, 'T'),
+        el('div', { class: 'haupt' }, el('div', { text: t.nummer }),
+          el('div', { class: 'neben', text: this.z.geschossNachId(t.geschoss_id)?.name || '' }))))));
     }
     this.zeige(...teile);
   }
@@ -317,12 +324,42 @@ export class Panel {
       el('div', { class: 'kopfzeile' }, el('span', { class: 'typ-punkt', style: { '--farbe': '#8796a8' } }, 'R'),
         el('div', {}, el('div', { class: 'kennung-gross', text: raum.nummer }), el('div', { class: 'unterzeile', text: g?.name || '' }))),
       el('h2', { text: raum.name || 'Raum' }),
+      raum.flaeche ? el('p', { class: 'hinweistext', text: `Fläche laut Plan: ${zahl(raum.flaeche)} m²` }) : null,
       this.darf ? el('div', { class: 'knoepfe' }, el('button', {
         class: 'knopf primaer', type: 'button', onclick: () => this.app.starteSetzen({ raum: raum.nummer }),
       }, '+ Bauteil in diesem Raum')) : null,
       el('h3', { text: `Bauteile im Raum (${liste.length})` }),
       liste.length ? el('ul', { class: 'liste' }, liste.map((b) => this.bauteilZeile(b)))
         : el('p', { class: 'hinweistext', text: 'Noch keine Bauteile mit dieser Raumnummer.' }),
+    );
+  }
+
+  // --- Türen (aus dem Plan) -------------------------------------------------
+
+  zeigeTuer(t) {
+    const z = this.z;
+    const g = z.geschossNachId(t.geschoss_id);
+    const raum = this.app.raumFuerTuer(t);
+    const bauteil = [...z.bauteile.values()].find((b) => b.kennung === t.nummer);
+    const nah = [...z.bauteile.values()]
+      .filter((b) => b.geschoss_id === t.geschoss_id && b.kennung !== t.nummer)
+      .map((b) => ({ b, d: Math.hypot(b.x - t.x, b.y - t.y) }))
+      .filter((x) => x.d <= 6)
+      .sort((a, c) => a.d - c.d);
+    this.zeige(
+      el('div', { class: 'kopfzeile' }, el('span', { class: 'typ-punkt', style: { '--farbe': '#6d4c41' } }, 'T'),
+        el('div', {}, el('div', { class: 'kennung-gross', text: t.nummer }),
+          el('div', { class: 'unterzeile', text: ['Tür aus dem Plan', g?.name].filter(Boolean).join(' · ') }))),
+      raum ? el('p', {}, 'Raum: ', el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); this.app.zeigeRaum(raum.nummer, raum.geschoss_id); } },
+        `${raum.nummer}${raum.name ? ` (${raum.name})` : ''}`)) : null,
+      el('div', { class: 'knoepfe' },
+        bauteil
+          ? el('button', { class: 'knopf primaer', type: 'button', onclick: () => this.app.zeigeBauteil(bauteil.id) }, 'Bauteil öffnen')
+          : (this.darf ? el('button', { class: 'knopf primaer', type: 'button', onclick: () => this.app.uebernehmeTuer(t) }, 'Als Bauteil übernehmen') : null)),
+      bauteil ? null : el('p', { class: 'hinweistext', text: 'Als Bauteil bekommt die Tür eine eigene Karte mit Fotos, Zugang, QR-Etikett und Verknüpfungen.' }),
+      el('h3', { text: `Bauteile in der Nähe (${nah.length})` }),
+      nah.length ? el('ul', { class: 'liste' }, nah.map(({ b, d }) => this.bauteilZeile(b, `${zahl(d, 1)} m`)))
+        : el('p', { class: 'hinweistext', text: 'Keine Bauteile im Umkreis von 6 m.' }),
     );
   }
 
