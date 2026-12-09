@@ -50,7 +50,11 @@ Das Add-on erscheint in der Seitenleiste für **alle** Benutzer (nicht nur Admin
 
 ## Ansicht
 - **2D** (Standard am Handy): Grundriss von oben, Raum- und Türnummern beim Hineinzoomen.
-- **3D**: *Eins* = nur das gewählte Geschoss, *Alle* = übereinander, *Auf* = auseinandergezogen.
+- **3D**: Über **Ebenen** wählen, welche Geschosse zu sehen sind – *Nur gewähltes*,
+  *Mit darunter* (Standard: gewähltes Geschoss und alles darunter, wie ein Schnitt durchs Haus)
+  oder *Alle* – oder einzelne Geschosse per Haken aus- und einblenden.
+  **Auseinanderziehen** (Schieberegler) spreizt die Geschosse um bis zu 30 m.
+  Das gewählte Geschoss wird voll gezeichnet, die anderen nur als blasse Wände.
 - **Suche** nach Kennung, Name, Raum, Typ oder Türnummer – die Ansicht fliegt hin.
 - **Filter** blendet Bauteiltypen aus, ebenso die Raum- und Türnummern im 2D-Plan.
 

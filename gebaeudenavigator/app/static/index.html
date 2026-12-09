@@ -42,11 +42,11 @@
         <button type="button" data-modus="2d">2D</button>
         <button type="button" data-modus="3d">3D</button>
       </div>
-      <div class="segment" id="stapel-wahl" role="group" aria-label="Geschosse in 3D">
-        <button type="button" data-stapel="einzeln" title="Nur das gewählte Geschoss">Eins</button>
-        <button type="button" data-stapel="alle" title="Alle Geschosse übereinander">Alle</button>
-        <button type="button" data-stapel="aufgeklappt" title="Geschosse auseinandergezogen">Auf</button>
-      </div>
+      <button id="btn-ebenen" class="ebenen-knopf" type="button" aria-expanded="false" aria-controls="ebenen"
+              title="Geschosse ein-/ausblenden und auseinanderziehen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 1 8l11 6 11-6-11-6zm-8.2 9.6L1 13.1l11 6 11-6-2.8-1.5-8.2 4.5-8.2-4.5zm0 5L1 18.1l11 6 11-6-2.8-1.5-8.2 4.5-8.2-4.5z"/></svg>
+        Ebenen
+      </button>
     </div>
   </nav>
 
@@ -57,6 +57,7 @@
       <div id="overlay-raeume"></div>
       <div id="overlay-marker"></div>
     </div>
+    <div id="ebenen" class="ebenen-pop" role="dialog" aria-label="Geschosse in 3D" hidden></div>
     <div id="hinweis" hidden></div>
     <div id="leer" class="leer" hidden></div>
     <button id="fab-neu" class="fab" type="button" hidden>+ Bauteil</button>

@@ -61,7 +61,6 @@ export class Overlay {
   aktualisiere() {
     const v = this.viewer;
     const z = this.z;
-    const dreiD = v.modus === '3d';
     const pxm = v.pixelJeMeter();
     const mitEtikett = pxm > 9;
     const kette = z.kette ? new Set(z.kette.knoten.map((k) => k.id)) : null;
@@ -69,7 +68,7 @@ export class Overlay {
 
     for (const [id, m] of this.marker) {
       const b = z.bauteile.get(id);
-      const sichtbarGeschoss = b && (b.geschoss_id === z.aktivGeschoss || (dreiD && z.stapel !== 'einzeln'));
+      const sichtbarGeschoss = b && v.istSichtbar(b.geschoss_id);
       const gefiltert = b && !z.filterOk(b);
       if (!b || !sichtbarGeschoss || (gefiltert && id !== z.auswahl)) { m.hidden = true; continue; }
       const p = v.projiziere(b.x, b.y, this.weltHoehe(b));

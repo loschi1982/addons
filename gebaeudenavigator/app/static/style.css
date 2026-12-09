@@ -57,7 +57,7 @@ svg { fill: currentColor; }
 
 /* Leiste ------------------------------------------------------------------ */
 #leiste {
-  display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--karte);
+  display: flex; align-items: center; gap: 8px; padding: 6px 0 6px 10px; background: var(--karte);
   border-bottom: 1px solid var(--rand); overflow-x: auto; scrollbar-width: none;
 }
 #leiste::-webkit-scrollbar { display: none; }
@@ -68,11 +68,58 @@ svg { fill: currentColor; }
 }
 .chip.aktiv { background: var(--primaer); border-color: var(--primaer); color: #fff; }
 .chip .zahl { font-size: 12px; opacity: .75; margin-left: 4px; }
-.ansicht-wahl { display: flex; gap: 6px; }
+/* 2D/3D + Ebenen bleiben rechts stehen, die Geschoss-Chips scrollen darunter durch */
+.ansicht-wahl {
+  display: flex; gap: 6px; position: sticky; right: 0; z-index: 1; flex: none;
+  background: var(--karte); padding: 0 10px 0 6px;   /* rechter Rand der Leiste liegt hier */
+}
+@media (max-width: 700px) { .ansicht-wahl { box-shadow: -10px 0 8px -8px rgba(16, 24, 40, .25); } }
 .segment { display: inline-flex; border: 1px solid var(--rand); border-radius: 8px; overflow: hidden; }
 .segment button { border: 0; background: #fff; padding: 5px 10px; font-weight: 500; }
 .segment button + button { border-left: 1px solid var(--rand); }
 .segment button.aktiv { background: var(--primaer); color: #fff; }
+.segment.voll { display: flex; }
+.segment.voll button { flex: 1; padding: 6px 4px; font-size: 14px; }
+
+/* Ebenen in 3D: Knopf in der Leiste + Fenster oben rechts */
+.ebenen-knopf {
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-weight: 500;
+  border: 1px solid var(--rand); background: #fff; border-radius: 8px; padding: 5px 10px;
+}
+.ebenen-knopf svg { width: 18px; height: 18px; color: var(--primaer); }
+.ebenen-knopf.angepasst { border-color: var(--primaer); color: var(--primaer); }
+.ebenen-knopf.offen { background: var(--primaer); border-color: var(--primaer); color: #fff; }
+.ebenen-knopf.offen svg { color: #fff; }
+.ebenen-pop {
+  position: absolute; top: 8px; right: 8px; z-index: 35; width: 280px; max-width: calc(100% - 16px);
+  max-height: calc(100% - 16px); overflow-y: auto;
+  background: var(--karte); border-radius: 12px; box-shadow: var(--schatten); padding: 6px 12px 12px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.ebenen-pop > * { flex-shrink: 0; }
+.ebenen-kopf { display: flex; align-items: center; justify-content: space-between; }
+.ebenen-liste { display: flex; flex-direction: column; }
+.ebene {
+  display: flex; align-items: center; gap: 10px; padding: 6px 4px; border-radius: 6px; cursor: pointer;
+}
+.ebene + .ebene { border-top: 1px solid var(--hinter); }
+.ebene input { width: 18px; height: 18px; margin: 0; accent-color: var(--primaer); }
+.ebene strong { min-width: 42px; }
+.ebene span { color: var(--grau); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ebene.gewaehlt { background: var(--primaer-hell); cursor: default; }
+.ebene.gewaehlt span { color: var(--primaer); font-weight: 600; }
+.ebenen-regler { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; font-weight: 500; }
+.ebenen-regler input { grid-column: 1 / -1; grid-row: 2; width: 100%; accent-color: var(--primaer); }
+.ebenen-regler output { color: var(--grau); font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) {
+  /* Handy: kompakt, damit das Modell sichtbar bleibt – Geschosse als Chips */
+  .ebenen-pop { left: 8px; right: 8px; width: auto; max-height: 60%; gap: 8px; padding-bottom: 10px; }
+  .ebenen-liste { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+  .ebene, .ebene + .ebene { border: 1px solid var(--rand); border-radius: 16px; padding: 4px 10px 4px 8px; gap: 6px; }
+  .ebene strong { min-width: 0; font-weight: 500; }
+  .ebene span { display: none; }
+  .ebene.gewaehlt { border-color: var(--primaer); }
+}
 
 /* Bühne ------------------------------------------------------------------- */
 #buehne { position: relative; overflow: hidden; min-height: 0; }

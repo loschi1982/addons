@@ -11,6 +11,9 @@ import { oeffneVerwaltung } from './verwaltung.js';
 
 // --- Zustand ------------------------------------------------------------------
 
+const STAPEL = ['einzeln', 'darunter', 'alle', 'eigene'];   // Geschosse in 3D
+const SPREIZUNG_MAX = 30;                                     // m je Geschoss
+
 const z = {
   info: null,
   gebaeude: null,
@@ -22,7 +25,7 @@ const z = {
   raeume: [],
   tueren: [],
   aktivGeschoss: null,
-  stapel: speicher('stapel') || 'alle',
+  ebenen: ladeEbenen(),      // 3D: {stapel, ausgeblendet:Set, spreizung}
   auswahl: null,
   tuerAuswahl: null,
   deepLink: null,
@@ -78,6 +81,7 @@ const app = {
     speicher('geschoss', String(id));
     viewer.setzeAktiv(id);
     zeichneGeschossWahl();
+    zeichneEbenen();
     zeigeLeer();
     if (einpassen) viewer.einpassen();
     overlay.aktualisiere();
@@ -202,7 +206,7 @@ const app = {
 
   zeigeAlle3D() {
     setzeModus('3d');
-    setzeStapel('alle');
+    setzeEbenen({ stapel: 'alle' });
     viewer.einpassen();
   },
 
@@ -305,17 +309,91 @@ function zeigeLeer() {
 function setzeModus(modus) {
   speicher('modus', modus);
   for (const b of document.querySelectorAll('#modus-wahl button')) b.classList.toggle('aktiv', b.dataset.modus === modus);
-  $('#stapel-wahl').hidden = modus !== '3d';
+  $('#btn-ebenen').hidden = modus !== '3d';
+  if (modus !== '3d') zeigeEbenenFenster(false);
   if (viewer.modus !== modus) viewer.setzeModus(modus);
   overlay.aktualisiere();
 }
 
-function setzeStapel(stapel) {
-  z.stapel = stapel;
-  speicher('stapel', stapel);
-  for (const b of document.querySelectorAll('#stapel-wahl button')) b.classList.toggle('aktiv', b.dataset.stapel === stapel);
-  viewer.setzeStapel(stapel);
-  overlay.aktualisiere();
+// --- Ebenen in 3D: ein-/ausblenden, auseinanderziehen ------------------------
+
+function ladeEbenen() {
+  let aus = [];
+  try { aus = JSON.parse(speicher('ebenen_aus') || '[]'); } catch { /* kaputt → leer */ }
+  const stapel = speicher('ebenen_stapel');
+  return {
+    stapel: STAPEL.includes(stapel) ? stapel : 'darunter',
+    ausgeblendet: new Set(Array.isArray(aus) ? aus.filter(Number.isInteger) : []),
+    spreizung: Math.min(SPREIZUNG_MAX, Math.max(0, Number(speicher('ebenen_spreizung')) || 0)),
+  };
+}
+
+function setzeEbenen(aenderung, { neuZeichnen = true } = {}) {
+  Object.assign(z.ebenen, aenderung);
+  speicher('ebenen_stapel', z.ebenen.stapel);
+  speicher('ebenen_aus', JSON.stringify([...z.ebenen.ausgeblendet]));
+  speicher('ebenen_spreizung', String(z.ebenen.spreizung));
+  viewer.setzeEbenen(z.ebenen);
+  $('#btn-ebenen').classList.toggle('angepasst', z.ebenen.stapel !== 'darunter' || z.ebenen.spreizung > 0);
+  if (neuZeichnen) zeichneEbenen();
+  overlay?.aktualisiere();
+}
+
+function zeigeEbenenFenster(an) {
+  const pop = $('#ebenen');
+  pop.hidden = !an;
+  $('#btn-ebenen').setAttribute('aria-expanded', String(an));
+  $('#btn-ebenen').classList.toggle('offen', an);
+  zeichneEbenen();
+}
+
+function zeichneEbenen() {
+  const pop = $('#ebenen');
+  if (pop.hidden) return;
+  const e = z.ebenen;
+  const vorgabe = (wert, text, titel) => el('button', {
+    type: 'button', class: e.stapel === wert ? 'aktiv' : '', title: titel,
+    onclick: () => setzeEbenen({ stapel: wert }),
+  }, text);
+
+  // oben im Haus = oben in der Liste
+  const zeilen = [...z.geschosse].reverse().map((g) => {
+    const gewaehlt = g.id === z.aktivGeschoss;
+    const cb = el('input', { type: 'checkbox', checked: viewer.istSichtbar(g.id), disabled: gewaehlt });
+    cb.addEventListener('change', () => {
+      // aktuellen Stand übernehmen und dieses Geschoss umschalten
+      const aus = new Set(z.geschosse.filter((x) => !viewer.istSichtbar(x.id)).map((x) => x.id));
+      if (cb.checked) aus.delete(g.id); else aus.add(g.id);
+      setzeEbenen({ stapel: aus.size ? 'eigene' : 'alle', ausgeblendet: aus });
+    });
+    return el('label', { class: 'ebene' + (gewaehlt ? ' gewaehlt' : '') }, cb,
+      el('strong', { text: g.kurz }), el('span', { text: gewaehlt ? 'gewählt' : g.name }));
+  });
+
+  const text = (m) => (m ? `${m} m` : 'aus');
+  const wert = el('output', { text: text(e.spreizung) });
+  const regler = el('input', {
+    type: 'range', min: '0', max: String(SPREIZUNG_MAX), step: '1', value: String(e.spreizung),
+    'aria-label': 'Geschosse auseinanderziehen (zusätzlicher Abstand je Geschoss)',
+  });
+  regler.addEventListener('input', () => {
+    const m = Number(regler.value);
+    wert.textContent = text(m);
+    setzeEbenen({ spreizung: m }, { neuZeichnen: false });
+  });
+
+  setze(pop,
+    el('div', { class: 'ebenen-kopf' },
+      el('strong', { text: 'Geschosse in 3D' }),
+      el('button', { class: 'icon klein', type: 'button', 'aria-label': 'Schließen', onclick: () => zeigeEbenenFenster(false) }, '✕')),
+    el('div', { class: 'segment voll' },
+      vorgabe('einzeln', 'Nur gewähltes', 'Nur das gewählte Geschoss'),
+      vorgabe('darunter', 'Mit darunter', 'Gewähltes Geschoss und alle darunter – wie ein Schnitt durchs Haus'),
+      vorgabe('alle', 'Alle', 'Alle Geschosse')),
+    el('div', { class: 'ebenen-liste' }, zeilen),
+    el('label', { class: 'ebenen-regler' },
+      el('span', { text: 'Auseinanderziehen' }), regler, wert),
+  );
 }
 
 function setzeAktion(aktion, text) {
@@ -430,7 +508,7 @@ function verdrahte() {
   });
 
   for (const b of document.querySelectorAll('#modus-wahl button')) b.addEventListener('click', () => setzeModus(b.dataset.modus));
-  for (const b of document.querySelectorAll('#stapel-wahl button')) b.addEventListener('click', () => setzeStapel(b.dataset.stapel));
+  $('#btn-ebenen').addEventListener('click', () => zeigeEbenenFenster($('#ebenen').hidden));
 
   const suche = $('#suche');
   let timer = null;
@@ -457,7 +535,11 @@ function verdrahte() {
   });
   $('#btn-filter').addEventListener('click', zeigeFilter);
   $('#fab-neu').addEventListener('click', () => app.starteSetzen());
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && z.aktion) app.beendeAktion(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('#ebenen').hidden) zeigeEbenenFenster(false);
+    else if (z.aktion) app.beendeAktion();
+  });
 }
 
 function zeigeFilter() {
@@ -505,7 +587,7 @@ async function start() {
   }
   $('#fab-neu').hidden = !z.info.darf_bearbeiten;
   const modus = speicher('modus') || (istHandy() ? '2d' : '3d');
-  setzeStapel(z.stapel);
+  setzeEbenen({});
   setzeModus(modus);
   try {
     await app.ladeSzene({ einpassen: true });

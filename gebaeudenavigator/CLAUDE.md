@@ -83,6 +83,14 @@ gebaeudenavigator/
     EG-208; T-EG-106A → EG-106; Punkte im Kürzel egal: 1OG = 1.OG), sonst nächster Stempel
     ≤ 8 m. LH: ~90 % über die Nummer; Rest sind Treppenhaustüren mit Nachbarkürzel
     (T-1OG-… im EG), T-UK-/T-DA-Nummern oder Flure ohne Stempel.
+12. **Ebenen in 3D** (`viewer.setzeEbenen`, Fenster `#ebenen` in `main.js`): `stapel`
+    `einzeln | darunter | alle | eigene` (+ `ausgeblendet`), Standard **darunter** (alle 7
+    Geschosse übereinander waren ein grauer Brei – Rico). `spreizung` 0–30 m je Geschoss
+    (absoluter Index, Kamera wird um die Höhenänderung des gewählten Geschosses mitgeführt;
+    beim Geschosswechsel in 3D fährt die Kamera senkrecht mit, `_hebe`). Andere Geschosse
+    nur Wände/Kappen mit 22 % Deckkraft, **keine** Plan-Linien. Sichtbarkeit für Pins immer
+    über `viewer.istSichtbar()`. localStorage `ebenen_stapel|ebenen_aus|ebenen_spreizung`.
+    Leiste: `.ansicht-wahl` ist `sticky` rechts (am Handy scrollen die Chips darunter durch).
 
 ## Entwicklung (lokal, Windows)
 ```bash

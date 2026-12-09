@@ -15,8 +15,8 @@ const FARBE = {
   hintergrund: 0xeef0f3, linie: 0x2f3742, detail: 0x9aa3ae, flaeche: 0xcdd6e0,
   wand: 0xdcd6cc, kappe: 0x3a3f47, boden: 0xffffff,
 };
-const SPREIZUNG_M = 9;        // zusätzlicher Abstand je Geschoss im aufgeklappten Modus
 const PX_JE_M = 10;           // Orthokamera: Pixel je Meter bei Zoom 1
+const DECKKRAFT_ANDERE = 0.22;  // nicht gewählte Geschosse in 3D
 
 export class Viewer {
   constructor(canvas, beiRender) {
@@ -39,7 +39,11 @@ export class Viewer {
     this.geschosse = [];                   // sortiert (unten -> oben)
     this.ebenen = new Map();               // geschoss_id -> { gruppe, teile, materialien }
     this.modus = '3d';
-    this.stapel = 'alle';
+    // Welche Geschosse zeigt 3D? 'einzeln' | 'darunter' (gewähltes + alle darunter)
+    // | 'alle' | 'eigene' (alle außer `ausgeblendet`). Das gewählte ist immer sichtbar.
+    this.stapel = 'darunter';
+    this.ausgeblendet = new Set();
+    this.spreizung = 0;                    // zusätzlicher Abstand je Geschoss in 3D (m)
     this.aktiv = null;
     this.bbox = null;                      // [minx, miny, maxx, maxy] in Gebäudekoordinaten
     this._angefordert = false;
@@ -126,22 +130,66 @@ export class Viewer {
     if (einpassen) this.einpassen();
   }
 
-  setzeStapel(stapel) {
+  setzeEbenen({ stapel = this.stapel, ausgeblendet = this.ausgeblendet, spreizung = this.spreizung } = {}) {
+    const vorher = this.hoehe(this.aktiv);
     this.stapel = stapel;
+    this.ausgeblendet = new Set(ausgeblendet);
+    this.spreizung = Math.max(0, Number(spreizung) || 0);
+    // Beim Auseinanderziehen bleibt das gewählte Geschoss im Bild: Kamera mitführen
+    const d = this.hoehe(this.aktiv) - vorher;
+    if (d && this.modus === '3d' && this.steuerung) {
+      this.steuerung.target.y += d;
+      this.kamera.position.y += d;
+      this.steuerung.update();
+    }
     this.aktualisiereDarstellung();
   }
 
   setzeAktiv(geschossId) {
+    const vorher = this.aktiv != null && this._index(this.aktiv) >= 0 ? this.hoehe(this.aktiv) : null;
     this.aktiv = geschossId;
     this.aktualisiereDarstellung();
+    // 3D: Kamera fährt mit auf die Höhe des neuen Geschosses (Blickwinkel bleibt)
+    if (vorher !== null && this.modus === '3d' && this.steuerung) this._hebe(this.hoehe(geschossId) - vorher);
   }
 
-  // Anzeigehöhe eines Geschosses (im aufgeklappten Modus gespreizt)
+  _hebe(d) {
+    if (!d) return;
+    const s = this.steuerung, k = this.kamera;
+    const t0 = performance.now(), ty = s.target.y, py = k.position.y;
+    cancelAnimationFrame(this._flug);
+    const schritt = (jetzt) => {
+      const f = Math.min(1, (jetzt - t0) / 400);
+      const e = 1 - (1 - f) ** 3;
+      s.target.y = ty + d * e;
+      k.position.y = py + d * e;
+      s.update();
+      this.anfordern();
+      if (f < 1) this._flug = requestAnimationFrame(schritt);
+    };
+    this._flug = requestAnimationFrame(schritt);
+  }
+
+  _index(geschossId) {
+    return this.geschosse.findIndex((g) => g.id === geschossId);
+  }
+
+  istSichtbar(geschossId) {
+    if (geschossId === this.aktiv) return true;
+    if (this.modus !== '3d') return false;
+    switch (this.stapel) {
+      case 'einzeln': return false;
+      case 'darunter': return this._index(geschossId) <= this._index(this.aktiv);
+      case 'eigene': return !this.ausgeblendet.has(geschossId);
+      default: return true;
+    }
+  }
+
+  // Anzeigehöhe eines Geschosses (in 3D um die Spreizung auseinandergezogen)
   hoehe(geschossId) {
-    const i = this.geschosse.findIndex((g) => g.id === geschossId);
+    const i = this._index(geschossId);
     if (i < 0) return 0;
-    const g = this.geschosse[i];
-    return g.hoehe_m + (this.modus === '3d' && this.stapel === 'aufgeklappt' ? i * SPREIZUNG_M : 0);
+    return this.geschosse[i].hoehe_m + (this.modus === '3d' ? i * this.spreizung : 0);
   }
 
   // --- Geschosse ----------------------------------------------------------
@@ -237,19 +285,20 @@ export class Viewer {
       if (!e) continue;
       if (e.teile.waende) this._wandHoehe(e, g);
       const istAktiv = g.id === this.aktiv;
-      const sichtbar = istAktiv || (dreiD && this.stapel !== 'einzeln');
-      e.gruppe.visible = sichtbar;
+      e.gruppe.visible = this.istSichtbar(g.id);
       e.gruppe.position.y = this.hoehe(g.id);
       const t = e.teile;
       const zeige = (o, an) => { if (o) o.visible = an; };
+      // Andere Geschosse nur als Rohbau (Wände + Wandkappen) – sonst überlagern
+      // sich die Plan-Linien aller Etagen zu einem grauen Brei.
       zeige(t.waende, dreiD);
       zeige(t.kappen, true);
       zeige(t.wandlinien, true);
-      zeige(t.linien, true);
+      zeige(t.linien, istAktiv);
       zeige(t.flaechen, istAktiv);
       zeige(t.details, istAktiv);
       zeige(t.boden, istAktiv);
-      const deckkraft = istAktiv ? 1 : 0.22;
+      const deckkraft = istAktiv ? 1 : DECKKRAFT_ANDERE;
       for (const m of e.materialien) {
         if (m === t.boden?.material) continue;
         m.transparent = deckkraft < 1;
