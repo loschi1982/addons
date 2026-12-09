@@ -8,7 +8,7 @@ ARG BUILD_FROM=alpine:3.20
 FROM alpine:3.20 AS libredwg
 ARG LIBREDWG_VERSION=0.15
 ARG LIBREDWG_SHA256=fa24ad4798fcb68ac3432bc6658f037a58d094bde764fa2ca32d86a25266b48d
-RUN apk add --no-cache build-base curl xz linux-headers
+RUN apk add --no-cache build-base curl xz linux-headers pkgconf
 RUN curl -fsSL -o /tmp/libredwg.tar.xz \
         "https://github.com/LibreDWG/libredwg/releases/download/${LIBREDWG_VERSION}/libredwg-${LIBREDWG_VERSION}.tar.xz" \
  && echo "${LIBREDWG_SHA256}  /tmp/libredwg.tar.xz" | sha256sum -c - \
