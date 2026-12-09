@@ -183,13 +183,19 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       Ergebnis: überall „m“, 4139 Räume (alle mit Name + Fläche), 1874 Türen, Ansicht
       0,1–3,8 MB je Geschoss (OG13–17 groß wegen Hotel-/Wohnungsmöblierung → „detail“).
       LH-Plansatz unverändert (340 Räume, 523 Türen); nur `SWP-Möblierung` jetzt „detail“
-- [ ] EPH auf HA: Geschossnamen/OKFF-Höhen von Rico (Test lokal UG02…OG26, Höhe i × 4 m)
+- [x] EPH auf HA eingepflegt (2026-12-09, Gebäude „Elbphilharmonie“ Kürzel EPH): Geschosse
+      UG02…OG26 mit **Platzhalter**-Höhen i × 4 m (EG = 0), Umwandlung auf HA 13–150 s je Plan,
+      streng nacheinander (das Add-on startet jeden Upload sofort parallel – keine Warteschlange).
+      OG13 erst nach 0.5.2 (413, s. o.)
+- [ ] EPH: echte Geschossnamen/OKFF-Höhen von Rico
 - [x] Frontend: 2D/3D/aufgeklappt, Pins, Räume, Suche + Hinfliegen, Karte/Sheet, Formular,
       Setzen/Verschieben/Messen, Kette, Verknüpfen, Fotos, Scanner, Verwaltung, Diagnose
 - [x] Lokal mit echter EG-DWG im Browser geprüft (PC + Handy-Viewport, Deep-Links)
 - [x] Erster Build auf HA (2026-12-09, 0.4.0, ≈ 8 min), Add-on läuft, Panel in der Seitenleiste
-- [ ] Auf HA prüfen: `?b=` übersteht HA-Login-Umweg? Kamera in HA-App (Android/iOS)?
-      Upload-Größe durch Ingress? → Diagnose-Reiter
+- [ ] Auf HA prüfen: `?b=` übersteht HA-Login-Umweg? Kamera in HA-App (Android/iOS)? → Diagnose-Reiter
+- [x] Upload-Größe durch Ingress: der Supervisor puffert Ingress-Requests komplett und lehnt
+      > 16 MB mit **413** ab (kommt gar nicht im Add-on an) → `ingress_stream: true` in
+      `config.yaml` (0.5.2). Gefunden beim EPH-Import (OG13-DWG 17 MB)
 - [x] Kompletter LH-Plansatz (OneDrive `Laeiszhalle/`, 7 DWG UG3…DG): alle Geschosse
       **deckungsgleich** (Raster-Korrelation: Versatz 0,0 m, DG ≤ 0,1 m) → kein Versatz nötig.
       Wände automatisch erkannt (A_Wände_Schraffur, A_Mauer, _SWP_Büroausbau-Wände).
