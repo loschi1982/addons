@@ -29,7 +29,7 @@ gebaeudenavigator/
 │   ├── config.py      # Settings aus GN_*-Umgebung (bei jedem Aufruf frisch gelesen)
 │   ├── auth.py        # Benutzer aus X-Remote-User-*; bearbeiter-Liste (leer = alle)
 │   ├── db.py models.py kennung.py jobs.py aks_katalog.py aks_import.py
-│   ├── cad/           # dxf_lesen (Rekursion, Einheiten, Räume), layer_vorschlag, aks,
+│   ├── cad/           # dxf_lesen (Rekursion, Einheiten, Räume), layer_vorschlag, aks, medien,
 │   │                  # geometrie_format (roh.npz, GNV1-Ansicht), worker (Unterprozess)
 │   ├── routers/       # system stamm plaene bauteile szene etiketten aks
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
@@ -188,6 +188,24 @@ gebaeudenavigator/
     `zugang` ist Pflicht → Platzhalter „noch nicht erfasst (aus TGA-Plan übernommen)“.
     Panel-Formular behält Felder, die kein Typ-Feld sind (vorher gingen sie beim Speichern
     verloren). Katalog und Plandaten **nie ins Repository** (öffentlich) – Tests synthetisch.
+17. **Leitungen aus TGA-Plänen** (0.7.0, keine Migration): Rolle `leitung` (nur TGA-Pläne,
+    Rollen dort `leitung | linie | detail | aus`, nie `wand`). Vorschlag `schlage_vor_tga`
+    (in `jobs._konvertiere` nach der Umwandlung, überschreibt `vorschlag` in meta.json):
+    TGA-Layer = Namensglied KG `41x…48x` oder Medium (`cad/medien.py`, Reihenfolge =
+    Vorrang, `FETT` allein zählt nicht – „fette Linie“); `_ISO`, Text/Bemaßung,
+    Strangbezeichnung, `…$0$…` (gebundene Fremd-XREFs) → aus; Objekt/Gerät/NovaObj → linie.
+    **EPH-Proxys**: Ersatzgrafik je Rohrstück ist ein **Polyface-Netz** (Zylindermantel,
+    z = Höhe über FFB in mm), kein Linienzug. `netz_draufsicht` (nur innerhalb von Proxys,
+    `_Leser.im_proxy`; andere Netze bleiben ignoriert): SVD-Hauptachse, Radien gleich →
+    Rohr → Achse als Strecke, Achse fast senkrecht → Kreis mit Rohrradius (Fallleitung),
+    sonst konvexe Hülle von oben (Formstück). GNV1-Gruppen mit `medium`, Header `medien`
+    (Name/Farbe/Segmente = Legende). Szene liefert je Geschoss `tga` (aktive, fertige TGA-Pläne);
+    der Client lädt deren Ansicht nur fürs aktive Geschoss und nur bei „Leitungen an“
+    (`main.js ladeLeitungen`, localStorage `zeige_leitungen`/`leitungen_aus`).
+    Viewer: Leitungen als `LineSegments2` (vendored `vendor/three/lines/`, 2,5 px – 1-px-Linien
+    gingen in 176 000 EPH-Grundrisslinien unter), Grundriss-Linien solange blasser;
+    Segmente > 10 m außerhalb der Architektur-bbox fallen weg (Planlegende).
+    EPH-EG: 43 Leitungs-Layer, ~19 000 Segmente, Umwandlung ~60 s.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -241,5 +259,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       EPH-Wasser lokal: 31 Anlagen, 103 Teilanlagen, 409 Bauteile mit AKS, 670 Armaturen.
       EPH-Wasserpläne (`410 Wasser - Gas/DWG`, 29 DWG, mm, Architektur als Block ×1000 bei 0/0):
       Rohre sind Proxy-Objekte (Linien fehlen noch), Umwandlung lokal 30–130 s je Plan
-- [ ] TGA-Rohre als Plan-Ebene (Proxy-Grafik), weitere Gewerke (Heizung, Kälte, Strom)
+- [x] 0.7.0 TGA-Rohre als Plan-Ebene „Leitungen“ (Proxy-Netze → Achsen, Farbe je Medium,
+      Legende/Filter); lokal mit EPH-EG Architektur + TGA geprüft (2D/3D/Handy)
+- [ ] EPH-TGA-Pläne auf HA neu umwandeln (vor 0.7 ohne Rohre)
+- [ ] Leitungen in echter Höhe (z aus den Proxy-Netzen), weitere Gewerke (Heizung, Kälte, Strom)
 - [ ] Danach: HA-Live-Werte, Offline

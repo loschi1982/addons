@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 
 BauteilStatus = Literal["in_betrieb", "ausser_betrieb"]
 VerknuepfungsArt = Literal["versorgt", "gehoert_zu", "siehe_auch"]
-Rolle = Literal["wand", "linie", "detail", "aus"]
+Rolle = Literal["wand", "linie", "detail", "aus", "leitung"]
 
 _KENNUNG_ZEICHEN = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./")
 

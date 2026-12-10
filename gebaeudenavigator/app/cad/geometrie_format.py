@@ -30,9 +30,10 @@ import numpy as np
 
 from .dxf_lesen import MIN_WANDSEGMENTE, Ergebnis, robuste_ausdehnung
 from .layer_vorschlag import schlage_vor
+from .medien import SONSTIGE, beschreibung, medium
 
 MAGIC = b"GNV1"
-ROLLEN_REIHENFOLGE = {"wand": 0, "linie": 1, "detail": 2}
+ROLLEN_REIHENFOLGE = {"wand": 0, "linie": 1, "detail": 2, "leitung": 3}
 MIN_LAENGE_M = 0.005     # kürzere Segmente fallen weg
 RASTER_M = 0.001         # auf 1 mm runden
 #: Schraffur-Polygone mit größerer mittlerer Dicke (2·Fläche/Umfang) füllen keine Wand.
@@ -186,7 +187,10 @@ def baue_ansicht(ordner: Path, meta: dict, layer_config: dict, t: Transformation
         tri = bereinige_dreiecke(tri)
         if not len(seg) and not len(tri):
             continue
-        gruppen.append({"layer": l["name"], "rolle": rolle, "s0": s0, "sn": int(len(seg)), "t0": t0, "tn": int(len(tri))})
+        gruppe = {"layer": l["name"], "rolle": rolle, "s0": s0, "sn": int(len(seg)), "t0": t0, "tn": int(len(tri))}
+        if rolle == "leitung":
+            gruppe["medium"] = medium(l["name"]) or SONSTIGE[0]
+        gruppen.append(gruppe)
         seg_teile.append(seg)
         tri_teile.append(tri)
         s0 += len(seg)
@@ -215,8 +219,14 @@ def baue_ansicht(ordner: Path, meta: dict, layer_config: dict, t: Transformation
         p = t.punkte(np.array([d["x"], d["y"]]))
         tueren.append({"nummer": d["nummer"], "x": round(float(p[0]), 3), "y": round(float(p[1]), 3)})
 
+    # Legende der Leitungen (TGA-Pläne): Medium -> Name, Farbe, Anzahl Linienstücke
+    medien: dict[str, dict] = {}
+    for g in gruppen:
+        if "medium" in g:
+            m = medien.setdefault(g["medium"], {**beschreibung(g["medium"]), "segmente": 0})
+            m["segmente"] += g["sn"]
     header = {"version": 1, "bbox": bbox, "gruppen": gruppen, "raeume": raeume, "tueren": tueren,
-              "segmente": int(s0), "dreiecke": int(t0)}
+              "medien": medien, "segmente": int(s0), "dreiecke": int(t0)}
     kopf = json.dumps(header, ensure_ascii=False).encode("utf-8")
     kopf += b" " * ((4 - len(kopf) % 4) % 4)
     daten = (

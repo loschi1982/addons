@@ -1,0 +1,176 @@
+"""Leitungen aus TGA-Plänen: Medium aus dem Layernamen, Rollen-Vorschlag, Proxy-Ersatzgrafik, Ansicht, API.
+
+Nur synthetische Daten – echte TGA-Pläne gehören nicht ins Repository.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import ezdxf
+import numpy as np
+import pytest
+from ezdxf.render import forms
+
+from app.cad.dxf_lesen import _Leser, _netz_punkte, lese_dxf, netz_draufsicht
+from app.cad.geometrie_format import Transformation, baue_ansicht, speichere_roh
+from app.cad.layer_vorschlag import schlage_vor_tga
+from app.cad.medien import beschreibung, ist_tga_layer, medium
+from conftest import warte_auf_plan
+
+
+@pytest.mark.parametrize("layer, erwartet", [
+    ("K_412_TWK", "twk"),
+    ("K_412_TWW_ISO", "tww"),
+    ("A_412_TWZ", "twz"),
+    ("A_411_SW_HOCH_DRUCKLTG", "sw"),
+    ("G_411_SW_FETT", "sw"),
+    ("A_411_RW_HOCH_HDE", "rw"),
+    ("K_411_KONDENSAT", "kondensat"),
+    ("H_411_ENTLUEFTUNG", "entlueftung"),
+    ("A_412_TWK_UFH", "twk"),
+    ("HZG-VL", "hzg_vl"),
+    ("KLT_RL", "kaelte"),
+    ("SWP-Raumstempel", None),        # „SW“ nur als eigenes Namensglied
+    ("A-WA-CONC", None),
+    ("000_CAFM", None),
+])
+def test_medium_aus_layername(layer, erwartet):
+    assert medium(layer) == erwartet
+
+
+def test_tga_layer_und_beschreibung():
+    assert ist_tga_layer("A_411_OBJEKT") and ist_tga_layer("K_412_TWK")
+    assert not ist_tga_layer("000_BLO_AKS_KN_S") and not ist_tga_layer("A-WA-CONC")
+    assert beschreibung("twk") == {"name": "Trinkwasser kalt", "farbe": "#2e7d32"}
+    assert beschreibung("gibtsnicht")["name"] == "Sonstige Leitung"
+
+
+@pytest.mark.parametrize("layer, anzahl, erwartet", [
+    ("K_412_TWK", {"PROXY": 5, "POLYLINE": 5}, "leitung"),
+    ("A_411_SW_HOCH", {"LINE": 3, "INSERT": 2}, "leitung"),
+    ("K_412_TWK_ISO", {"PROXY": 5, "POLYLINE": 5}, "aus"),     # Dämmung doppelt das Rohr
+    ("A_411_TEXT", {"LINE": 10, "MTEXT": 4}, "aus"),
+    ("A_411_BEMASSUNG", {"DIMENSION": 9}, "aus"),
+    ("A_411_OBJEKT", {"LWPOLYLINE": 4}, "linie"),
+    ("A_411_ARMATUREN", {"LINE": 4}, "linie"),                  # TGA-Layer ohne Medium
+    ("A-WA-CONC", {"LINE": 200}, "aus"),                        # Architektur-Hintergrund im TGA-Plan
+    ("000_CAFM", {"INSERT": 30}, "aus"),
+    ("A_411_SW_STRANGBEZ", {"LINE": 12}, "aus"),                # Beschriftungslinien
+    ("Hotel$0$411_Abwasser", {"LINE": 50}, "aus"),              # gebundene Fremdzeichnung
+    ("Hotel$0$000_Linien fett", {"LINE": 50}, "aus"),
+    ("2D-NovaObj-W_412_TWK", {"LINE": 14, "ELLIPSE": 2}, "linie"),   # Objekt, kein Rohr
+    ("A_412_TWK_UFH_OJEKT", {"LINE": 3}, "linie"),
+])
+def test_layer_vorschlag_tga(layer, anzahl, erwartet):
+    assert schlage_vor_tga(layer, anzahl, False) == erwartet
+
+
+def test_layer_vorschlag_tga_ausgeschaltet():
+    assert schlage_vor_tga("K_412_TWK", {"LINE": 3}, False, {"aus": True, "gefroren": False}) == "aus"
+
+
+def _proxy(layer, ersatz):
+    """Stellvertreter für ACAD_PROXY_ENTITY (ezdxf kann keine Proxy-Grafik schreiben)."""
+    return SimpleNamespace(dxftype=lambda: "ACAD_PROXY_ENTITY",
+                           dxf=SimpleNamespace(get=lambda k, d=None: {"layer": layer}.get(k, d)),
+                           virtual_entities=lambda: iter(ersatz))
+
+
+def test_proxy_ersatzgrafik_zaehlt_als_linie():
+    doc = ezdxf.new()
+    rohr = doc.modelspace().add_polyline3d([(0, 0, 2800), (5000, 0, 2800), (5000, 3000, 2800)])   # Layer „0“
+    leser = _Leser(doc)
+    leser.entity(_proxy("K_412_TWK", [rohr]), None, 0)
+    leser.entity(_proxy("K_412_TWK", []), None, 0)           # ohne Ersatzgrafik
+    d = leser.layer["K_412_TWK"]
+    assert len(d.seg_array()) == 2 and d.anzahl["PROXY"] == 1
+    assert leser.proxies == 1
+
+
+def _rohr_netz(msp, von, bis, radius=50):
+    """Rohrstück als Polyface-Netz (Zylindermantel) – so liefern die EPH-Proxys ihre Grafik."""
+    return forms.cylinder_2p(count=16, radius=radius, base_center=von, top_center=bis).render_polyface(msp)
+
+
+def test_netz_draufsicht_rohr_fallleitung_formstueck():
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    # waagerechtes Rohr (leicht geneigt wie eine Abwasserleitung) → Achse
+    seg = netz_draufsicht(_netz_punkte(_rohr_netz(msp, (0, 0, 3000), (5000, 2000, 2950))))
+    assert seg.shape == (1, 4)
+    a, b = seg[0, :2], seg[0, 2:]
+    assert np.allclose(sorted([tuple(a), tuple(b)]), [(0, 0), (5000, 2000)], atol=1)
+    # senkrechtes Rohr (Fallleitung) → Kreis mit Rohrradius um die Achse
+    seg = netz_draufsicht(_netz_punkte(_rohr_netz(msp, (800, 900, 0), (800, 900, 3350), radius=60)))
+    assert len(seg) == 12
+    assert np.allclose(np.hypot(seg[:, 0] - 800, seg[:, 1] - 900), 60, atol=0.5)
+    # kurzes, dickes Formstück → Umriss von oben (geschlossen)
+    seg = netz_draufsicht(_netz_punkte(_rohr_netz(msp, (0, 0, 0), (40, 0, 0), radius=50)))
+    assert len(seg) >= 4 and np.allclose(seg[0, :2], seg[-1, 2:])
+
+
+def test_proxy_netz_wird_achse_netz_sonst_ignoriert():
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    leser = _Leser(doc)
+    leser.entity(_proxy("A_411_SW_HOCH", [_rohr_netz(msp, (0, 0, 300), (4000, 0, 300))]), None, 0)
+    assert len(leser.layer["A_411_SW_HOCH"].seg_array()) == 1
+    # dasselbe Netz ohne Proxy (3D-Möbel o. Ä.) bleibt draußen
+    leser.entity(_rohr_netz(msp, (0, 0, 0), (4000, 0, 0)), None, 0)
+    assert len(leser.layer["0"].seg_array()) == 0
+
+
+def _baue_tga_plan(pfad) -> None:
+    """Kleiner TGA-Plan in m: Architektur-Hintergrund, zwei Leitungen, Beschriftung."""
+    doc = ezdxf.new()
+    doc.header["$INSUNITS"] = 6
+    msp = doc.modelspace()
+    for i in range(60):                                          # genug Wandsegmente für die Ausdehnung
+        msp.add_line((i * 0.5, 0), (i * 0.5 + 0.5, 0), dxfattribs={"layer": "A-WA-CONC"})
+    msp.add_line((0, 0), (0, 20), dxfattribs={"layer": "A-WA-CONC"})
+    msp.add_lwpolyline([(2, 2), (12, 2), (12, 8)], dxfattribs={"layer": "K_412_TWK"})
+    msp.add_line((3, 3), (13, 3), dxfattribs={"layer": "A_411_SW_HOCH"})
+    msp.add_line((3, 4), (13, 4), dxfattribs={"layer": "K_412_TWK_ISO"})
+    msp.add_text("TW DN 50", dxfattribs={"layer": "K_412_TEXT", "height": 0.25}).set_placement((4, 2.2))
+    doc.saveas(pfad)
+
+
+def test_ansicht_mit_leitungen(tmp_path):
+    pfad = tmp_path / "tga.dxf"
+    _baue_tga_plan(pfad)
+    meta = speichere_roh(lese_dxf(str(pfad)), tmp_path / "roh")
+    config = {"K_412_TWK": "leitung", "A_411_SW_HOCH": "leitung", "A-WA-CONC": "aus", "K_412_TWK_ISO": "aus"}
+    _, header = baue_ansicht(tmp_path / "roh", meta, config, Transformation())
+    leitungen = {g["layer"]: g for g in header["gruppen"] if g["rolle"] == "leitung"}
+    assert leitungen["K_412_TWK"]["medium"] == "twk" and leitungen["K_412_TWK"]["sn"] == 2
+    assert leitungen["A_411_SW_HOCH"]["medium"] == "sw"
+    assert header["medien"]["twk"] == {"name": "Trinkwasser kalt", "farbe": "#2e7d32", "segmente": 2}
+    assert set(header["medien"]) == {"twk", "sw"}
+    assert not any(g["layer"] == "A-WA-CONC" for g in header["gruppen"])
+
+
+def test_tga_plan_ueber_api(client, tmp_path):
+    gid = client.post("/api/geschosse", json={"gebaeude_id": 1, "name": "Erdgeschoss", "kurz": "EG"}).json()["id"]
+    pfad = tmp_path / "tga.dxf"
+    _baue_tga_plan(pfad)
+    with open(pfad, "rb") as f:
+        r = client.post("/api/plaene", data={"geschoss_id": gid, "art": "tga-san"}, files={"datei": ("tga.dxf", f)})
+    assert r.status_code == 202, r.text
+    plan = warte_auf_plan(client, r.json()["id"])
+    assert plan["status"] == "fertig", plan
+    rollen = {l["name"]: l["rolle"] for l in plan["meta"]["layer"]}
+    assert rollen["K_412_TWK"] == "leitung" and rollen["A_411_SW_HOCH"] == "leitung"
+    assert rollen["A-WA-CONC"] == "aus" and rollen["K_412_TWK_ISO"] == "aus" and rollen["K_412_TEXT"] == "aus"
+    assert all(l["vorschlag"] == rollen[l["name"]] for l in plan["meta"]["layer"])
+
+    eg = next(g for g in client.get("/api/szene").json()["geschosse"] if g["id"] == gid)
+    assert eg["plan"] is None                                    # kein Architekturplan
+    assert [(p["id"], p["art"]) for p in eg["tga"]] == [(plan["id"], "tga-san")]
+    assert eg["tga"][0]["ansicht_hash"] == plan["ansicht_hash"]
+
+    # Rolle „leitung“ lässt sich setzen und landet in der Ansicht
+    r = client.patch(f"/api/plaene/{plan['id']}", json={"layer_config": {"A_411_SW_HOCH": "aus", "K_412_TWK_ISO": "leitung"}})
+    assert r.status_code == 200, r.text
+    r = client.patch(f"/api/plaene/{plan['id']}", json={"layer_config": {"A_411_SW_HOCH": "rohr"}})
+    assert r.status_code == 422

@@ -43,6 +43,11 @@
   <nav id="leiste">
     <div id="geschoss-wahl" class="chips" role="tablist" aria-label="Geschoss"></div>
     <div class="ansicht-wahl">
+      <button id="btn-leitungen" class="ebenen-knopf" type="button" aria-expanded="false" aria-controls="leitungen"
+              title="Leitungen aus den TGA-Plänen ein-/ausblenden" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h3V4h4v1h2a7 7 0 0 1 7 7v2h1v4h-1v2h-4v-2h-1v-4h1v-2a3 3 0 0 0-3-3H9v1H5V9H2V5z"/></svg>
+        <span class="knopf-text">Leitungen</span>
+      </button>
       <div class="segment" id="modus-wahl" role="group" aria-label="Ansicht">
         <button type="button" data-modus="2d">2D</button>
         <button type="button" data-modus="3d">3D</button>
@@ -63,6 +68,7 @@
       <div id="overlay-marker"></div>
     </div>
     <div id="ebenen" class="ebenen-pop" role="dialog" aria-label="Geschosse in 3D" hidden></div>
+    <div id="leitungen" class="ebenen-pop" role="dialog" aria-label="Leitungen" hidden></div>
     <div id="hinweis" hidden></div>
     <div id="leer" class="leer" hidden></div>
     <button id="fab-neu" class="fab" type="button" hidden>+ Bauteil</button>

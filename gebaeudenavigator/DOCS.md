@@ -88,8 +88,8 @@ daraus Anlagenstruktur und Bauteile:
    Sie liefert die Klartexte (WSA → Wasseranlage). Gilt für alle Gebäude.
 2. **Verwaltung → Geschosse & Pläne**: je Geschoss den TGA-Plan hochladen, Art z. B.
    **TGA Sanitär** (bei einem ganzen Plansatz bleibt die zuletzt gewählte Art stehen).
-   TGA-Pläne müssen im selben Koordinatensystem wie die Architektur liegen; sie
-   erscheinen nicht im Modell. Pläne bitte **nacheinander** hochladen.
+   TGA-Pläne müssen im selben Koordinatensystem wie die Architektur liegen; ihre Rohre
+   erscheinen als **Leitungen** (siehe unten). Pläne bitte **nacheinander** hochladen.
 3. **Vorschau berechnen**: zeigt, was neu angelegt bzw. aktualisiert würde – je Plan die
    Anzahl Kennzeichnungen und Datenblöcke, die Anlagen und Hinweise (z. B. AKS doppelt im
    Plan, Kürzel nicht im Katalog). Die Vorschau ändert nichts.
@@ -110,6 +110,22 @@ Was dabei entsteht:
 Erneut importieren (z. B. nach einer neuen Planrevision) legt nur Neues an und frischt die
 Plan-Felder auf. Lage, Name, Typ, Anlage, Zugang und eigene Felder bleiben, entfernte
 Bauteile bleiben entfernt.
+
+## Leitungen aus TGA-Plänen
+Die Rohre der TGA-Pläne liegen als eigene Ebene über dem Grundriss – farbig nach Medium
+(Trinkwasser kalt grün, warm rot, Zirkulation violett, Schmutzwasser braun, Regenwasser
+blau …). Das Medium kommt aus dem Layernamen (z. B. `K_412_TWK`, `A_411_SW_HOCH`).
+
+- **Leitungen** (Knopf oben, erscheint, sobald ein Geschoss einen TGA-Plan hat):
+  Leitungen ein-/ausblenden und einzelne Medien abwählen; die Liste ist zugleich die
+  Legende. Gezeigt werden nur die Leitungen des gewählten Geschosses; solange sie
+  sichtbar sind, tritt der Grundriss etwas zurück.
+- Fallleitungen erscheinen von oben als kleiner Kreis, Formstücke als Umriss.
+- Welche Layer Leitung, graue Linie (z. B. Sanitärobjekte) oder ausgeblendet sind
+  (Beschriftung, Dämmung, eingebundene Fremdpläne), schlägt der Gebäudenavigator vor;
+  ändern unter **Verwaltung → Geschosse & Pläne → Layer**.
+- TGA-Pläne, die **vor Version 0.7** hochgeladen wurden, einmal **neu umwandeln** –
+  vorher wurden die Rohre nicht gelesen.
 
 ## Schema und Fließrichtung
 Grundlage sind die „versorgt“-Verknüpfungen zwischen Bauteilen. Daraus entsteht ohne

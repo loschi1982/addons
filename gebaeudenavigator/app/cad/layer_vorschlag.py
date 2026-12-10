@@ -5,6 +5,7 @@ Rollen:
 - ``linie``  – Grundrisslinie (Türen, Fenster, Treppen, Schächte …)
 - ``detail`` – nur im aktiven Geschoss und dezent (Möbel, Achsen …)
 - ``aus``    – nicht anzeigen (Texte, Bemaßung, Plankopf, Projektlayer)
+- ``leitung`` – nur TGA-Pläne: Rohrleitung, farbig nach Medium (``medien.py``)
 
 Der Vorschlag richtet sich nur nach dem Layernamen und der Art der Objekte;
 im Layer-Dialog kann alles umgestellt werden.
@@ -14,7 +15,9 @@ from __future__ import annotations
 
 import re
 
-ROLLEN = ("wand", "linie", "detail", "aus")
+from .medien import ist_tga_layer, medium
+
+ROLLEN = ("wand", "linie", "detail", "aus", "leitung")
 
 #: Wand im Namen; „wa“ als eigenes Namensglied wie in A-WA-CONC / l-hatch-wa-brick (Elbphilharmonie)
 _WAND = re.compile(r"(w(ä|ae|a)nd|mauer|wall|tragend|\bstb\b|\bmw\b|beton|(^|[-_ ])wa([-_ ]|$))", re.I)
@@ -58,4 +61,35 @@ def schlage_vor(name: str, anzahl: dict[str, int], hat_flaechen: bool, status: d
     if hat_flaechen and not any(anzahl.get(t, 0) for t in ("LINE", "LWPOLYLINE", "ARC")):
         # reine Schraffur-Layer ohne Wandbezug (Bodenbeläge, Markierungen)
         return "aus"
+    return "linie"
+
+
+#: Objekte (Sanitärgegenstände, Geräte) auf TGA-Layern: grau statt farbig
+_TGA_OBJEKT = re.compile(r"(obj|ojekt|ger(ä|ae)t|einrichtung|apparat)", re.I)
+#: Beschriftung und Unsichtbares in TGA-Plänen (Strangbezeichnungen, „…_UNSICHTBAR“)
+_TGA_AUS = re.compile(r"(strangbez|beschrift|bezeichn|(^|[-_ ])bez([-_ ]|$)|unsichtbar|invisible)", re.I)
+
+
+def schlage_vor_tga(name: str, anzahl: dict[str, int], hat_flaechen: bool, status: dict | None = None) -> str:
+    """Rolle in einem TGA-Plan: Leitungen farbig, Rest (Architektur-Hintergrund, Texte) aus.
+
+    Die Architektur steckt in den TGA-Plänen meist als Block mit (Wände kommen aber aus
+    dem Architekturplan des Geschosses), Dämmung (``_ISO``) doppelt die Rohre.
+    """
+    if status and (status.get("aus") or status.get("gefroren")):
+        return "aus"
+    gesamt = sum(anzahl.values())
+    texte = anzahl.get("TEXT", 0) + anzahl.get("MTEXT", 0)
+    if gesamt and texte == gesamt:
+        return "aus"
+    if "$0$" in name:
+        # eingebundene Fremdzeichnung (XREF gebunden: „<datei>$0$<layer>“) – Hintergrund anderer Planer
+        return "aus"
+    if (not ist_tga_layer(name) or _AUS.search(name) or _TGA_AUS.search(name) or _DAEMMUNG.search(name)
+            or re.search(r"(^|[-_ ])iso([-_ ]|$)", name, re.I)):
+        return "aus"
+    if _TGA_OBJEKT.search(name):
+        return "linie"
+    if medium(name):
+        return "leitung"
     return "linie"

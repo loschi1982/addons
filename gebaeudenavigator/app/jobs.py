@@ -18,6 +18,7 @@ from . import db
 from .cad.geometrie_format import (
     Transformation, baue_ansicht, lade_meta, schreibe_ansicht, ursprung_vorschlag,
 )
+from .cad.layer_vorschlag import schlage_vor_tga
 from .config import get_settings
 
 log = logging.getLogger("gebaeudenavigator.jobs")
@@ -83,6 +84,13 @@ def _konvertiere(plan_id: int) -> None:
             _fehler(plan_id, ergebnis.get("fehler", "Unbekannter Fehler"))
             return
         meta = lade_meta(ausgabe)
+        with db.verbindung() as conn:
+            art = (conn.execute("SELECT art FROM plaene WHERE id=?", (plan_id,)).fetchone() or {"art": ""})["art"]
+        if art.startswith("tga-"):
+            # TGA-Plan: Leitungen farbig, Architektur-Hintergrund und Beschriftung aus
+            for l in meta["layer"]:
+                l["vorschlag"] = schlage_vor_tga(l["name"], l["anzahl"], l["dreiecke"] > 0, l.get("status"))
+            (ausgabe / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         config = {l["name"]: l["vorschlag"] for l in meta["layer"]}
         with db.verbindung() as conn:
             conn.execute(

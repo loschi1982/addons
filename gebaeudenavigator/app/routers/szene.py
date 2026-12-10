@@ -37,6 +37,12 @@ def szene(gebaeude_id: int | None = None):
                 (g["id"],),
             ).fetchone()
             d["plan"] = dict(plan) if plan else None
+            # TGA-Pläne (je Art der aktive) – Leitungen als zuschaltbare Ebene
+            d["tga"] = [dict(r) for r in conn.execute(
+                "SELECT id, art, ansicht_hash, dateiname FROM plaene WHERE geschoss_id=? AND art LIKE 'tga-%' "
+                "AND aktiv=1 AND status='fertig' AND ansicht_hash IS NOT NULL ORDER BY art, id",
+                (g["id"],),
+            )]
             d["laeuft"] = bool(conn.execute(
                 "SELECT 1 FROM plaene WHERE geschoss_id=? AND status='laeuft'", (g["id"],)
             ).fetchone())

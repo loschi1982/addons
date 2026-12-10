@@ -119,6 +119,9 @@ svg { fill: currentColor; }
 .ebene span { color: var(--grau); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ebene.gewaehlt { background: var(--primaer-hell); cursor: default; }
 .ebene.gewaehlt span { color: var(--primaer); font-weight: 600; }
+/* Leitungen (TGA): Legende mit Farbstrich je Medium */
+.ebene.medium .farbe { width: 22px; height: 4px; border-radius: 2px; background: var(--farbe); flex-shrink: 0; }
+.ebene.medium span { color: inherit; }
 .ebenen-regler { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; font-weight: 500; }
 .ebenen-regler input { grid-column: 1 / -1; grid-row: 2; width: 100%; accent-color: var(--primaer); }
 .ebenen-regler output { color: var(--grau); font-variant-numeric: tabular-nums; }
@@ -129,7 +132,9 @@ svg { fill: currentColor; }
   .ebene, .ebene + .ebene { border: 1px solid var(--rand); border-radius: 16px; padding: 4px 10px 4px 8px; gap: 6px; }
   .ebene strong { min-width: 0; font-weight: 500; }
   .ebene span { display: none; }
+  .ebene.medium span { display: inline; font-size: 13px; }
   .ebene.gewaehlt { border-color: var(--primaer); }
+  #btn-leitungen .knopf-text { display: none; }
 }
 
 /* Bühne ------------------------------------------------------------------- */

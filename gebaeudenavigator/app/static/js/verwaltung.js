@@ -7,6 +7,8 @@ import { kameraTest } from './scanner.js';
 import { anlagenBaum, anlageFormular } from './anlagen.js';
 
 const ROLLEN = [['wand', 'Wand (3D hochziehen)'], ['linie', 'Linie'], ['detail', 'Detail (nur aktives Geschoss)'], ['aus', 'ausblenden']];
+// TGA-Pläne: keine Wände (die kommen aus dem Architekturplan), dafür Leitungen farbig nach Medium
+const ROLLEN_TGA = [['leitung', 'Leitung (farbig)'], ['linie', 'Linie (grau)'], ['detail', 'Detail (blass)'], ['aus', 'ausblenden']];
 const ARTEN = [['architektur', 'Architektur'], ['tga-san', 'TGA Sanitär (Wasser/Gas)'], ['tga-hzg', 'TGA Heizung'],
   ['tga-klt', 'TGA Kälte'], ['tga-rlt', 'TGA RLT'], ['tga-elt', 'TGA Elektro'], ['tga-hls', 'TGA Heizung/Lüftung/Sanitär'],
   ['sonstiges', 'Sonstiges']];
@@ -314,7 +316,9 @@ async function layerDialog(planId, ziel) {
   const p = await api.get(`/api/plaene/${planId}`);
   const m = p.meta;
   if (!m) { toast('Plan hat keine Layer-Daten.', 'fehler'); return; }
-  const rollen = new Map(m.layer.map((l) => [l.name, l.rolle]));
+  const istTga = p.art?.startsWith('tga-');
+  // Wände zeigt ein TGA-Plan nie (alte Umwandlungen hatten noch Architektur-Rollen)
+  const rollen = new Map(m.layer.map((l) => [l.name, istTga && l.rolle === 'wand' ? 'aus' : l.rolle]));
   const suche = el('input', { type: 'search', placeholder: 'Layer filtern …' });
   const nurAktive = el('input', { type: 'checkbox' });
   const tbody = el('tbody');
@@ -322,15 +326,15 @@ async function layerDialog(planId, ziel) {
 
   const anzahlText = (l) => Object.entries(l.anzahl || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${v} ${k}`).join(', ');
   const zaehle = () => {
-    const n = { wand: 0, linie: 0, detail: 0, aus: 0 };
+    const n = { wand: 0, linie: 0, detail: 0, aus: 0, leitung: 0 };
     for (const r of rollen.values()) n[r] = (n[r] || 0) + 1;
-    summe.textContent = `${n.wand} Wand · ${n.linie} Linie · ${n.detail} Detail · ${n.aus} aus`;
+    summe.textContent = `${istTga ? `${n.leitung} Leitung` : `${n.wand} Wand`} · ${n.linie} Linie · ${n.detail} Detail · ${n.aus} aus`;
   };
   const zeichne = () => {
     const q = suche.value.trim().toLowerCase();
     const liste = m.layer.filter((l) => (!q || l.name.toLowerCase().includes(q)) && (!nurAktive.checked || rollen.get(l.name) !== 'aus'));
     setze(tbody, liste.map((l) => {
-      const wahl = auswahl(ROLLEN, rollen.get(l.name));
+      const wahl = auswahl(istTga ? ROLLEN_TGA : ROLLEN, rollen.get(l.name));
       wahl.addEventListener('change', () => { rollen.set(l.name, wahl.value); zaehle(); tr.className = wahl.value === 'aus' ? 'aus' : ''; });
       const status = [l.status?.aus ? 'ausgeschaltet' : '', l.status?.gefroren ? 'gefroren' : ''].filter(Boolean).join(', ');
       const tr = el('tr', { class: rollen.get(l.name) === 'aus' ? 'aus' : '' },

@@ -153,6 +153,72 @@ def _polylinie_zu_segmenten(punkte: list) -> np.ndarray | None:
     return np.hstack([a[:-1], a[1:]])
 
 
+def _kreis_segmente(x: float, y: float, r: float, teile: int = 12) -> np.ndarray:
+    w = np.linspace(0, 2 * np.pi, teile + 1)
+    px, py = x + r * np.cos(w), y + r * np.sin(w)
+    return np.column_stack([px[:-1], py[:-1], px[1:], py[1:]])
+
+
+def _huelle(p: np.ndarray) -> np.ndarray:
+    """Konvexe Hülle (Andrew) einer 2D-Punktmenge, gegen den Uhrzeigersinn."""
+    p = np.unique(p, axis=0)
+    if len(p) < 3:
+        return p
+
+    def kreuz(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    unten, oben = [], []
+    for q in p:
+        while len(unten) >= 2 and kreuz(unten[-2], unten[-1], q) <= 0:
+            unten.pop()
+        unten.append(q)
+    for q in p[::-1]:
+        while len(oben) >= 2 and kreuz(oben[-2], oben[-1], q) <= 0:
+            oben.pop()
+        oben.append(q)
+    return np.array(unten[:-1] + oben[:-1])
+
+
+def netz_draufsicht(punkte: np.ndarray) -> np.ndarray | None:
+    """2D-Darstellung eines 3D-Netzes aus der Proxy-Ersatzgrafik (EPH-Wasserpläne:
+    jedes Rohrstück ist ein Zylindermantel als Polyface-Netz).
+
+    - gerades Rohr → Achse als Strecke (wie im Strangschema, unabhängig vom Durchmesser)
+    - senkrechtes Rohr (Fallleitung, Steigleitung) → Kreis mit dem Rohrradius
+    - sonst (Bogen, T-Stück, Armatur) → Umriss von oben (konvexe Hülle)
+    """
+    p = np.asarray(punkte, dtype=np.float64).reshape(-1, 3)
+    if len(p) < 3:
+        return None
+    c = p.mean(axis=0)
+    q = p - c
+    _, _, vt = np.linalg.svd(q, full_matrices=False)
+    achse = vt[0]
+    t = q @ achse
+    r = np.linalg.norm(q - np.outer(t, achse), axis=1)
+    laenge, rm = float(t.max() - t.min()), float(r.mean())
+    if rm > 0 and laenge > 3 * rm and r.std() < 0.2 * rm:
+        a, b = c + t.min() * achse, c + t.max() * achse
+        if math.hypot(b[0] - a[0], b[1] - a[1]) < 2 * rm:
+            return _kreis_segmente((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, rm)
+        return np.array([[a[0], a[1], b[0], b[1]]], dtype=np.float64)
+    h = _huelle(p[:, :2])
+    if len(h) < 2:
+        return None
+    if len(h) == 2:
+        return np.array([[h[0][0], h[0][1], h[1][0], h[1][1]]], dtype=np.float64)
+    return np.column_stack([h, np.roll(h, -1, axis=0)])
+
+
+def _netz_punkte(e) -> np.ndarray:
+    if e.is_poly_face_mesh:
+        pts = [v.dxf.location for v in e.vertices if v.is_poly_face_mesh_vertex]
+    else:
+        pts = [v.dxf.location for v in e.vertices]
+    return np.array([(v.x, v.y, v.z) for v in pts], dtype=np.float64).reshape(-1, 3)
+
+
 def _pfad_segmente(p, toleranz: float) -> Iterator[np.ndarray]:
     for teil in p.sub_paths():
         punkte = list(teil.flattening(toleranz))
@@ -389,6 +455,7 @@ class _Leser:
         self.texte: list[dict] = []
         self.xrefs: set[str] = set()
         self.proxies = 0
+        self.im_proxy = 0      # > 0: gerade in der Ersatzgrafik eines Proxys
         self.zu_tief = 0
         self.fehler = Counter()
         self.toleranz = 0.01
@@ -416,7 +483,22 @@ class _Leser:
                 self.daten(layer).anzahl[typ] += 1
             return
         if typ == "ACAD_PROXY_ENTITY":
-            self.proxies += 1
+            # TGA-Rohre (EPH-Wasserpläne: 1 Proxy = 1 Rohrstück als 3D-Netz) und
+            # AutoCAD-Architecture-Wände bringen eine Ersatzgrafik mit – die zählt wie Linien
+            # auf dem Layer des Proxys (die Ersatzgrafik selbst liegt auf „0“).
+            try:
+                ersatz = list(e.virtual_entities())
+            except Exception:
+                ersatz = []
+            if not ersatz:
+                self.proxies += 1
+                return
+            self.daten(layer).anzahl["PROXY"] += 1
+            self.im_proxy += 1
+            try:
+                self.entities(ersatz, layer, tiefe + 1)
+            finally:
+                self.im_proxy -= 1
             return
         if typ == "INSERT":
             self.einfuegung(e, layer, tiefe)
@@ -428,6 +510,12 @@ class _Leser:
             d.segmente.append(np.array([[s.x, s.y, t.x, t.y]], dtype=np.float64))
         elif typ in ("LWPOLYLINE", "POLYLINE", "ARC", "CIRCLE", "ELLIPSE", "SPLINE", "HELIX"):
             if typ == "POLYLINE" and (e.is_polygon_mesh or e.is_poly_face_mesh):
+                # 3D-Netze nur aus Proxy-Ersatzgrafik (Rohre) – sonst Möbel/Modelle, die
+                # im Grundriss nur stören würden
+                if self.im_proxy:
+                    seg = netz_draufsicht(_netz_punkte(e))
+                    if seg is not None and len(seg):
+                        d.segmente.append(seg)
                 return
             for seg in _pfad_segmente(ezpath.make_path(e), self.toleranz):
                 d.segmente.append(seg)
@@ -589,7 +677,8 @@ def lese_dxf(pfad: str) -> Ergebnis:
             + ". Falls Wände fehlen: beim Planer eine gebundene Datei anfordern."
         )
     if leser.proxies:
-        warnungen.append(f"{leser.proxies} Proxy-Objekte (z. B. AutoCAD-Architecture-Wände) konnten nicht gelesen werden.")
+        warnungen.append(f"{leser.proxies} Proxy-Objekte ohne Ersatzgrafik (z. B. AutoCAD-Architecture-Wände) "
+                         "konnten nicht gelesen werden.")
     if leser.zu_tief:
         warnungen.append(f"{leser.zu_tief} Blockreferenzen zu tief verschachtelt – übersprungen.")
     if leser.fehler:

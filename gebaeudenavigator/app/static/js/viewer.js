@@ -6,15 +6,24 @@
 //   - Wänden: senkrechte Flächen aus den Wand-Segmenten + dunkle Kappen aus
 //     den Wand-Schraffuren (von oben = klassischer Grundriss)
 //   - heller Bodenplatte (nur aktives Geschoss)
+//   - Leitungen aus TGA-Plänen (farbig je Medium, nur aktives Geschoss, zuschaltbar);
+//     solange sie sichtbar sind, tritt der Grundriss zurück
 // Gerendert wird nur bei Änderungen (Akku am Handy).
 
 import * as THREE from 'three';
 import { OrbitControls } from '../vendor/three/OrbitControls.js';
+import { LineSegments2 } from '../vendor/three/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from '../vendor/three/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from '../vendor/three/lines/LineMaterial.js';
 
 const FARBE = {
   hintergrund: 0xeef0f3, linie: 0x2f3742, detail: 0x9aa3ae, flaeche: 0xcdd6e0,
   wand: 0xdcd6cc, kappe: 0x3a3f47, boden: 0xffffff,
+  linieBlass: 0xbcc3cb, detailBlass: 0xdde1e6, tgaLinie: 0x56606b, tgaDetail: 0xa7b0ba,
 };
+const HOEHE_LEITUNG = 0.04;     // über Grundrisslinien (0,02), damit sie obenauf liegen
+const RAND_LEITUNG = 10;      // m um den Grundriss – weiter draußen steht nur die Planlegende
+const BREITE_LEITUNG = 2.5;    // px – WebGL-Linien sind sonst immer 1 px breit und gehen im Grundriss unter
 const PX_JE_M = 10;           // Orthokamera: Pixel je Meter bei Zoom 1
 const DECKKRAFT_ANDERE = 0.22;  // nicht gewählte Geschosse in 3D
 
@@ -44,6 +53,7 @@ export class Viewer {
     this.stapel = 'darunter';
     this.ausgeblendet = new Set();
     this.spreizung = 0;                    // zusätzlicher Abstand je Geschoss in 3D (m)
+    this.leitungen = { an: true, aus: new Set() };   // TGA-Leitungen: Schalter + ausgeblendete Medien
     this.aktiv = null;
     this.bbox = null;                      // [minx, miny, maxx, maxy] in Gebäudekoordinaten
     this._angefordert = false;
@@ -68,7 +78,14 @@ export class Viewer {
     this.ortho.left = -b / 2 / PX_JE_M; this.ortho.right = b / 2 / PX_JE_M;
     this.ortho.top = h / 2 / PX_JE_M; this.ortho.bottom = -h / 2 / PX_JE_M;
     this.ortho.updateProjectionMatrix();
+    for (const m of this._breiteMaterialien()) m.resolution.set(b, h);
     this._wendeVerdecktAn();
+  }
+
+  * _breiteMaterialien() {
+    for (const e of this.ebenen?.values() || []) {
+      for (const t of e.tga.values()) for (const { o } of t.objekte) if (o.material.isLineMaterial) yield o.material;
+    }
   }
 
   // Panel überdeckt rechts bzw. unten einen Teil der Bühne: die Bildmitte (Ziel
@@ -204,7 +221,7 @@ export class Viewer {
       if (!this.ebenen.has(g.id)) {
         const gruppe = new THREE.Group();
         this.scene.add(gruppe);
-        this.ebenen.set(g.id, { gruppe, teile: {}, materialien: [], hash: null });
+        this.ebenen.set(g.id, { gruppe, teile: {}, materialien: [], hash: null, tga: new Map() });
       }
     }
     this.aktualisiereDarstellung();
@@ -275,7 +292,91 @@ export class Viewer {
     }
     for (const m of e.materialien) m.dispose();
     e.teile = {}; e.materialien = []; e.hash = null;
-    if (ganz) this.scene.remove(e.gruppe);
+    if (ganz) {
+      for (const planId of [...e.tga.keys()]) this._entsorgeLeitungen(e, planId);
+      this.scene.remove(e.gruppe);
+    }
+  }
+
+  // --- Leitungen (TGA-Pläne) ----------------------------------------------
+
+  hatLeitungen(geschossId, planId, hash) {
+    return this.ebenen.get(geschossId)?.tga.get(planId)?.hash === hash;
+  }
+
+  setzeLeitungen(geschossId, planId, daten, hash) {
+    const e = this.ebenen.get(geschossId);
+    if (!e) return;
+    this._entsorgeLeitungen(e, planId);
+    const gruppe = new THREE.Group();
+    const eintrag = { hash, gruppe, objekte: [], medien: daten.header.medien || {} };
+    const nachMedium = new Map(), sonst = { linie: [], detail: [] };
+    for (const gr of daten.header.gruppen) {
+      if (!gr.sn) continue;
+      const seg = imRahmen(daten.seg.subarray(gr.s0 * 4, (gr.s0 + gr.sn) * 4), e.bbox, RAND_LEITUNG);
+      if (!seg.length) continue;
+      if (gr.rolle === 'leitung') {
+        if (!nachMedium.has(gr.medium)) nachMedium.set(gr.medium, []);
+        nachMedium.get(gr.medium).push(seg);
+      } else if (sonst[gr.rolle]) sonst[gr.rolle].push(seg);
+    }
+    const neu = (seg, farbe, y, medium) => {
+      const o = linienObjekt(verbinde(seg), y, new THREE.LineBasicMaterial({ color: farbe }));
+      if (!o) return;
+      o.renderOrder = 2;
+      gruppe.add(o);
+      eintrag.objekte.push({ o, medium });
+    };
+    neu(sonst.detail, FARBE.tgaDetail, HOEHE_LEITUNG - 0.01, null);
+    neu(sonst.linie, FARBE.tgaLinie, HOEHE_LEITUNG - 0.005, null);
+    for (const [medium, seg] of nachMedium) {
+      const o = breiteLinien(verbinde(seg), HOEHE_LEITUNG, new LineMaterial({
+        color: new THREE.Color(eintrag.medien[medium]?.farbe || '#546e7a'), linewidth: BREITE_LEITUNG,
+      }));
+      if (!o) continue;
+      o.material.resolution.set(this.breite, this.hoehePx);
+      o.renderOrder = 3;
+      gruppe.add(o);
+      eintrag.objekte.push({ o, medium });
+    }
+    e.gruppe.add(gruppe);
+    e.tga.set(planId, eintrag);
+    this.aktualisiereDarstellung();
+  }
+
+  // Leitungen von Plänen entfernen, die es nicht mehr gibt (nicht in `behalten`)
+  entferneLeitungen(geschossId, behalten) {
+    const e = this.ebenen.get(geschossId);
+    if (!e) return;
+    let weg = false;
+    for (const planId of [...e.tga.keys()]) {
+      if (!behalten.has(planId)) { this._entsorgeLeitungen(e, planId); weg = true; }
+    }
+    if (weg) this.aktualisiereDarstellung();
+  }
+
+  _entsorgeLeitungen(e, planId) {
+    const t = e.tga.get(planId);
+    if (!t) return;
+    for (const { o } of t.objekte) { o.geometry.dispose(); o.material.dispose(); }
+    e.gruppe.remove(t.gruppe);
+    e.tga.delete(planId);
+  }
+
+  setzeLeitungsFilter({ an = this.leitungen.an, aus = this.leitungen.aus } = {}) {
+    this.leitungen = { an: !!an, aus: new Set(aus) };
+    this.aktualisiereDarstellung();
+  }
+
+  // Legende: Medien der geladenen TGA-Pläne eines Geschosses {schluessel: {name, farbe, segmente}}
+  leitungsMedien(geschossId) {
+    const out = {};
+    for (const t of this.ebenen.get(geschossId)?.tga.values() || []) {
+      for (const [k, m] of Object.entries(t.medien)) {
+        out[k] = out[k] ? { ...out[k], segmente: out[k].segmente + m.segmente } : { ...m };
+      }
+    }
+    return out;
   }
 
   aktualisiereDarstellung() {
@@ -306,6 +407,18 @@ export class Viewer {
         m.depthWrite = deckkraft === 1;
         m.needsUpdate = true;
       }
+      // Leitungen nur im gewählten Geschoss; dann tritt der Grundriss zurück
+      const leitungen = istAktiv && this.leitungen.an;
+      let sichtbar = false;
+      for (const tga of e.tga.values()) {
+        tga.gruppe.visible = leitungen;
+        for (const { o, medium } of tga.objekte) {
+          o.visible = !medium || !this.leitungen.aus.has(medium);
+          if (leitungen && o.visible && medium) sichtbar = true;
+        }
+      }
+      t.linien?.material.color.setHex(sichtbar ? FARBE.linieBlass : FARBE.linie);
+      t.details?.material.color.setHex(sichtbar ? FARBE.detailBlass : FARBE.detail);
     }
     this.anfordern();
   }
@@ -424,6 +537,36 @@ function linienObjekt(seg, y, material) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   return new THREE.LineSegments(geo, material);
+}
+
+// Segmente, die mit mindestens einem Ende im Rahmen (bbox ± rand) liegen; ohne bbox alle
+function imRahmen(seg, bbox, rand) {
+  if (!bbox) return seg;
+  const [x0, y0, x1, y1] = [bbox[0] - rand, bbox[1] - rand, bbox[2] + rand, bbox[3] + rand];
+  const drin = (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
+  const out = new Float32Array(seg.length);
+  let n = 0;
+  for (let i = 0; i < seg.length; i += 4) {
+    if (drin(seg[i], seg[i + 1]) || drin(seg[i + 2], seg[i + 3])) {
+      out.set(seg.subarray(i, i + 4), n); n += 4;
+    }
+  }
+  return n === seg.length ? seg : out.subarray(0, n);
+}
+
+// Linien mit fester Bildschirmbreite (three.js LineSegments2) – für die Leitungen
+function breiteLinien(seg, y, material) {
+  if (!seg) return null;
+  const n = seg.length / 4;
+  const pos = new Float32Array(n * 6);
+  for (let i = 0; i < n; i++) {
+    const s = i * 4, p = i * 6;
+    pos[p] = seg[s]; pos[p + 1] = y; pos[p + 2] = -seg[s + 1];
+    pos[p + 3] = seg[s + 2]; pos[p + 4] = y; pos[p + 5] = -seg[s + 3];
+  }
+  const geo = new LineSegmentsGeometry();
+  geo.setPositions(pos);
+  return new LineSegments2(geo, material);
 }
 
 function flaechenObjekt(tri, y, material) {

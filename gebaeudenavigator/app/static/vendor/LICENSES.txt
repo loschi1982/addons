@@ -1,6 +1,7 @@
 Mitgelieferte Bibliotheken (unverändert, ohne CDN – das Add-on soll ohne Internet laufen)
 
-three.js r170 (three.module.min.js, OrbitControls.js)
+three.js r170 (three.module.min.js, OrbitControls.js, lines/LineSegments2.js,
+  lines/LineSegmentsGeometry.js, lines/LineMaterial.js)
   https://github.com/mrdoob/three.js
   MIT License – Copyright © 2010-2024 three.js authors
 

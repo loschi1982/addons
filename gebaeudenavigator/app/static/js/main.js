@@ -15,6 +15,10 @@ import { oeffneSchema } from './schema.js';
 
 const STAPEL = ['einzeln', 'darunter', 'alle', 'eigene'];   // Geschosse in 3D
 const SPREIZUNG_MAX = 30;                                     // m je Geschoss
+const GEWERK = {
+  'tga-san': 'Sanitär', 'tga-hzg': 'Heizung', 'tga-klt': 'Kälte', 'tga-rlt': 'RLT',
+  'tga-elt': 'Elektro', 'tga-hls': 'Heizung/Lüftung/Sanitär',
+};
 
 const z = {
   info: null,
@@ -29,6 +33,8 @@ const z = {
   verknuepfungen: [],        // [{id, von_id, zu_id, art, notiz}] – Schema und Linien im Plan
   aktivGeschoss: null,
   ebenen: ladeEbenen(),      // 3D: {stapel, ausgeblendet:Set, spreizung}
+  leitungen: ladeLeitungsFilter(),   // TGA-Leitungen: {an, aus:Set(Medium)}
+  leitungenLaden: 0,         // laufende Ladevorgänge (Hinweis im Fenster)
   auswahl: null,
   tuerAuswahl: null,
   deepLink: null,
@@ -88,8 +94,11 @@ const app = {
     zeichneGeschossWahl();
     zeigeLeer();
     overlay.baueMarker();
+    $('#btn-leitungen').hidden = !z.geschosse.some((g) => g.tga?.length);
+    if ($('#btn-leitungen').hidden) zeigeLeitungsFenster(false);
     await ladePlaene();
     if (einpassen) viewer.einpassen();
+    await ladeLeitungen();
   },
 
   // Anderes Gebäude: alles vom alten vergessen, Szene neu laden und einpassen
@@ -136,6 +145,7 @@ const app = {
     zeigeLeer();
     if (einpassen) viewer.einpassen();
     overlay.aktualisiere();
+    ladeLeitungen();
   },
 
   async zeigeBauteil(id, { fliegen = true } = {}) {
@@ -455,6 +465,93 @@ async function ladePlaene() {
   }
 }
 
+// --- Leitungen aus TGA-Plänen ---------------------------------------------------
+//
+// Geladen wird nur das gewählte Geschoss (und nur, wenn Leitungen an sind);
+// einmal geladene Geschosse bleiben im Viewer, bis sich ihr Plan ändert.
+
+function ladeLeitungsFilter() {
+  let aus = [];
+  try { aus = JSON.parse(speicher('leitungen_aus') || '[]'); } catch { /* kaputt → leer */ }
+  return { an: speicher('zeige_leitungen') !== '0', aus: new Set(Array.isArray(aus) ? aus.filter((m) => typeof m === 'string') : []) };
+}
+
+function setzeLeitungsFilter(aenderung) {
+  Object.assign(z.leitungen, aenderung);
+  speicher('zeige_leitungen', z.leitungen.an ? '1' : '0');
+  speicher('leitungen_aus', JSON.stringify([...z.leitungen.aus]));
+  viewer.setzeLeitungsFilter(z.leitungen);
+  $('#btn-leitungen').classList.toggle('angepasst', z.leitungen.an);
+  if (z.leitungen.an) ladeLeitungen(); else zeichneLeitungen();
+}
+
+async function ladeLeitungen() {
+  // Pläne, die es nicht mehr gibt (gelöscht, neu umgewandelt), aus dem Viewer nehmen
+  for (const g of z.geschosse) viewer.entferneLeitungen(g.id, new Set((g.tga || []).map((p) => p.id)));
+  const g = z.geschossNachId(z.aktivGeschoss);
+  const offen = z.leitungen.an && g ? (g.tga || []).filter((p) => !viewer.hatLeitungen(g.id, p.id, p.ansicht_hash)) : [];
+  if (!offen.length) { zeichneLeitungen(); return; }
+  z.leitungenLaden++;
+  zeichneLeitungen();
+  try {
+    for (const p of offen) {
+      const daten = await ladeAnsicht(p.id, p.ansicht_hash);
+      viewer.setzeLeitungen(g.id, p.id, daten, p.ansicht_hash);
+    }
+  } catch (e) { fehler(e); } finally { z.leitungenLaden--; }
+  zeichneLeitungen();
+}
+
+function zeigeLeitungsFenster(an) {
+  const pop = $('#leitungen');
+  pop.hidden = !an;
+  if (an) zeigeEbenenFenster(false);
+  $('#btn-leitungen').setAttribute('aria-expanded', String(an));
+  $('#btn-leitungen').classList.toggle('offen', an);
+  zeichneLeitungen();
+}
+
+function zeichneLeitungen() {
+  const pop = $('#leitungen');
+  if (pop.hidden) return;
+  const g = z.geschossNachId(z.aktivGeschoss);
+  const plaene = g?.tga || [];
+  const haupt = el('input', { type: 'checkbox', checked: z.leitungen.an });
+  haupt.addEventListener('change', () => setzeLeitungsFilter({ an: haupt.checked }));
+
+  let inhalt;
+  if (!plaene.length) {
+    inhalt = el('p', { class: 'hinweistext', text: `Für ${g?.kurz || 'dieses Geschoss'} gibt es keinen TGA-Plan.` });
+  } else if (!z.leitungen.an) {
+    inhalt = null;
+  } else if (z.leitungenLaden) {
+    inhalt = el('p', { class: 'hinweistext', text: 'Leitungen werden geladen …' });
+  } else {
+    const medien = Object.entries(viewer.leitungsMedien(g.id)).sort((a, b) => b[1].segmente - a[1].segmente);
+    inhalt = medien.length ? el('div', { class: 'ebenen-liste' }, medien.map(([k, m]) => {
+      const cb = el('input', { type: 'checkbox', checked: !z.leitungen.aus.has(k) });
+      cb.addEventListener('change', () => {
+        const aus = new Set(z.leitungen.aus);
+        if (cb.checked) aus.delete(k); else aus.add(k);
+        setzeLeitungsFilter({ aus });
+      });
+      return el('label', { class: 'ebene medium' }, cb,
+        el('i', { class: 'farbe', style: { '--farbe': m.farbe }, 'aria-hidden': 'true' }),
+        el('span', { text: m.name }));
+    })) : el('p', { class: 'hinweistext', text: 'Keine Leitungen erkannt. In der Verwaltung den TGA-Plan neu umwandeln '
+      + '(vor Version 0.7 wurden Rohre nicht gelesen) oder die Layer-Rollen prüfen (Rolle „Leitung“).' });
+  }
+
+  setze(pop,
+    el('div', { class: 'ebenen-kopf' },
+      el('strong', { text: `Leitungen ${g?.kurz || ''}`.trim() }),
+      el('button', { class: 'icon klein', type: 'button', 'aria-label': 'Schließen', onclick: () => zeigeLeitungsFenster(false) }, '✕')),
+    el('label', { class: 'ebene' }, haupt, el('strong', { text: 'Leitungen zeigen' })),
+    plaene.length ? el('p', { class: 'hinweistext', text: `aus TGA-Plan: ${plaene.map((p) => GEWERK[p.art] || p.art).join(', ')}` }) : null,
+    inhalt,
+  );
+}
+
 // --- Oberfläche ---------------------------------------------------------------
 
 function zeichneGeschossWahl() {
@@ -520,6 +617,7 @@ function setzeEbenen(aenderung, { neuZeichnen = true } = {}) {
 function zeigeEbenenFenster(an) {
   const pop = $('#ebenen');
   pop.hidden = !an;
+  if (an) zeigeLeitungsFenster(false);
   $('#btn-ebenen').setAttribute('aria-expanded', String(an));
   $('#btn-ebenen').classList.toggle('offen', an);
   zeichneEbenen();
@@ -718,6 +816,7 @@ function verdrahte() {
 
   for (const b of document.querySelectorAll('#modus-wahl button')) b.addEventListener('click', () => setzeModus(b.dataset.modus));
   $('#btn-ebenen').addEventListener('click', () => zeigeEbenenFenster($('#ebenen').hidden));
+  $('#btn-leitungen').addEventListener('click', () => zeigeLeitungsFenster($('#leitungen').hidden));
 
   const suche = $('#suche');
   let timer = null;
@@ -739,6 +838,7 @@ function verdrahte() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (!$('#ebenen').hidden) zeigeEbenenFenster(false);
+    else if (!$('#leitungen').hidden) zeigeLeitungsFenster(false);
     else if (z.aktion) app.beendeAktion();
   });
 }
@@ -789,6 +889,8 @@ async function start() {
   $('#fab-neu').hidden = !z.info.darf_bearbeiten;
   const modus = speicher('modus') || (istHandy() ? '2d' : '3d');
   setzeEbenen({});
+  viewer.setzeLeitungsFilter(z.leitungen);
+  $('#btn-leitungen').classList.toggle('angepasst', z.leitungen.an);
   setzeModus(modus);
   const gemerkt = Number(speicher('gebaeude'));
   if (gemerkt) z.gebaeude = { id: gemerkt };
