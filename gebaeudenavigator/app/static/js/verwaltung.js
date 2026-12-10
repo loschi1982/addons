@@ -300,7 +300,7 @@ function planZeile(p, ziel) {
     el('div', { class: 'haupt' },
       el('div', {}, p.dateiname, ' ', el('span', { class: `badge ${stKlasse}`, text: stText }), p.aktiv ? el('span', { class: 'badge ok', text: 'aktiv' }) : null,
         ' ', el('span', { class: 'badge', text: (ARTEN.find(([k]) => k === p.art) || [, p.art])[1] }),
-        p.aks ? el('span', { class: 'badge', title: 'AKS-Kennzeichnungen / Bauteil-Datenblöcke – Übernahme unter „AKS-Import“',
+        p.aks?.kennzeichnungen || p.aks?.datenbloecke ? el('span', { class: 'badge', title: 'AKS-Kennzeichnungen / Bauteil-Datenblöcke – Übernahme unter „AKS-Import“',
           text: `AKS ${p.aks.kennzeichnungen} · Daten ${p.aks.datenbloecke}` }) : null),
       el('div', { class: 'neben', text: `${p.hochgeladen_von || ''} · ${datum(p.hochgeladen_am)}` }),
       p.fehlertext ? el('div', { class: 'warnung', text: p.fehlertext }) : null,

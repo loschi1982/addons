@@ -285,3 +285,18 @@ def test_echte_dwg(tmp_path):
     meta = lade_meta(tmp_path / "out")
     assert meta["raeume"], "keine Raumstempel gefunden"
     assert any(l["vorschlag"] == "wand" for l in meta["layer"])
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Shell-Skript als Ersatz für dwg2dxf")
+def test_dwg2dxf_meldungen_nicht_utf8(tmp_path):
+    """dwg2dxf schreibt Namen im DWG-Zeichensatz auf stderr – darf die Umwandlung nicht abbrechen."""
+    from app.cad.worker import dwg_zu_dxf
+
+    ersatz = tmp_path / "dwg2dxf"
+    # printf '\344' = Byte 0xE4 („ä“ in Latin-1); $3 = Zieldatei (-y -o <ziel> <eingabe>)
+    ersatz.write_bytes(b"#!/bin/sh\nprintf 'Warnung: Layer Geb\\344ude\\n' >&2\necho 0 > \"$3\"\n")
+    ersatz.chmod(0o755)
+    ziel = tmp_path / "plan.dxf"
+    dwg_zu_dxf(str(ersatz), tmp_path / "plan.dwg", ziel)
+    assert ziel.exists()
+

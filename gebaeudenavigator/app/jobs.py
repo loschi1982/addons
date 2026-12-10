@@ -72,7 +72,8 @@ def _konvertiere(plan_id: int) -> None:
             (ausgabe / alt).unlink(missing_ok=True)
         lauf = subprocess.run(
             [sys.executable, "-m", "app.cad.worker", str(quelle), str(ausgabe), s.dwg2dxf or ""],
-            cwd=str(APP_ORDNER), capture_output=True, text=True, timeout=s.konvertierung_timeout,
+            cwd=str(APP_ORDNER), capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=s.konvertierung_timeout,
         )
         if lauf.stderr:
             log.warning("Worker Plan %s: %s", plan_id, lauf.stderr.strip()[-2000:])

@@ -172,6 +172,13 @@ gebaeudenavigator/
     oder Komponenten-Kürzel auf Teilanlagen-Stufe (EPH-Planer: `WSA001DLE001`) → Bauteil.
     Lage aus dem Datenblock (sonst Kennzeichnung), Transformation wie die Ansicht.
     Plausibilität: < 50 % der Punkte im Architektur-Grundriss (+15 m) → Plan übersprungen.
+    Steht eine AKS mehrfach (Kopien in fremden Geschossplänen, Detailausschnitte), gilt
+    `_rang`: Etage des AKS-Orts passt zum Geschoss (`etage_von_geschoss`: UG02→U2, EG→00,
+    OG07→07) > im Grundriss > nah an einer Kennzeichnung derselben AKS > Geschossreihenfolge.
+    Nummern wie `DWE4.1` (EPH OG13/OG16, Planer-Platzhalter) werden übernommen + gemeldet.
+    Zweistufig als Bauteil („Komponente auf Teilanlagen-Stufe“) nur, wenn die Anlage im
+    Katalog steht und keine dreistufige AKS darunter hängt (sonst wurde `ZAE001LST026` mit
+    globalem Rückfall „Leistungsschalter“ ein Bauteil, obwohl LST dort die Teilanlage ist).
     Raum: AKS-Ort gegen Raumnummern (`ort_schluessel`: führende Nullen egal), sonst Ort-Text.
     Armaturen ohne AKS nur für gewählte Produkte (Vorschlag `VORSCHLAG`-Regex), Kennung
     über `kennung.naechste`, `bauteile.quelle = plan:<geschoss>:<handle>`; Wiedererkennen
@@ -230,6 +237,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [ ] OKFF-Höhen: nicht in den Grundrissen (kein Schnitt) → Vorlage hat Schätzwerte
       (UG3 −12 … DG 13,5 m); Rico liefert echte Höhen oder einen Schnitt
 - [x] 0.6.0 AKS-Import aus TGA-Plänen (Katalog, Vorschau, Armaturen ohne AKS, EM-Zähler-Feld).
+      0.6.1: Mehrfach-AKS nach Etage/Grundriss, Platzhalter-Nummern, ZAE/LST als Teilanlage.
+      EPH-Wasser lokal: 31 Anlagen, 103 Teilanlagen, 409 Bauteile mit AKS, 670 Armaturen.
       EPH-Wasserpläne (`410 Wasser - Gas/DWG`, 29 DWG, mm, Architektur als Block ×1000 bei 0/0):
       Rohre sind Proxy-Objekte (Linien fehlen noch), Umwandlung lokal 30–130 s je Plan
 - [ ] TGA-Rohre als Plan-Ebene (Proxy-Grafik), weitere Gewerke (Heizung, Kälte, Strom)

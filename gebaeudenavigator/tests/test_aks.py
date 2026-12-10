@@ -12,7 +12,7 @@ import openpyxl
 import pytest
 
 from app.aks_katalog import lese_katalog
-from app.cad.aks import aus_kennzeichnung, aus_stlb, lese_aks, ort_schluessel, stufen
+from app.cad.aks import aus_kennzeichnung, aus_stlb, etage_von_geschoss, lese_aks, ort_schluessel, stufen
 from conftest import UTM_X, UTM_Y, baue_test_dxf, warte_auf_plan
 
 _KENNZ = ["BEREICH", "ETAGE", "RAUM", "ANL", "AN", "TEI", "TN", "KOM", "KNR"]
@@ -52,6 +52,9 @@ def baue_tga_dxf(pfad) -> None:
     daten(8.1, 3, "GSV", "Absperrventil", "20")
     daten(9, 3, "SSV", "Durchgangsventil", "15")
     daten(10, 3, "DMG", "Druckminderer", "25")
+    kennz(5, 5, "015", "WSA", "005", "DWE", "4.1", "DLE", "017")              # Platzhalter-Nummer des Planers
+    kennz(3, 3, "014", "ZAE", "001", "LST", "026")                             # Teilanlage, nicht Bauteil:
+    kennz(3.5, 3, "014", "ZAE", "001", "LST", "026", "KWZ", "047")             #   darunter hängt ein Zähler
     doc.saveas(pfad)
 
 
@@ -69,6 +72,7 @@ def baue_katalog() -> bytes:
     ws.append([None, None, None, None, None, "DLE", "Durchlauferhitzer"])
     ws.append([None, None, None, None, None, "KWZ", "doppelt – zählt nicht"])
     ws.append([420, "HZA", "Heizungsanlage", "VTL", "Verteilung", "PUM", "Heizungspumpe", "X"])
+    ws.append([None, None, None, None, None, "LST", "Leistungsschalter"])
     puffer = io.BytesIO()
     wb.save(puffer)
     return puffer.getvalue()
@@ -85,6 +89,9 @@ def test_aks_zerlegen():
     assert aus_stlb("K01205bWSA009KWL001------") == ("WSA009KWL001", "K-01-205b")
     assert aus_stlb("PU123aWSA099HYS001") == ("WSA099HYS001", "P-U1-23a")
     assert aus_stlb("*") == ("", "")
+    assert aus_stlb("K1307gWSA002DWE4.1DLE002") == ("WSA002DWE4.1DLE002", "K-13-07g")
+    assert stufen("WSA002DWE4.1DLE002") == ["WSA002", "DWE4.1", "DLE002"]
+    assert [etage_von_geschoss(k) for k in ("UG02", "EG", "EG00", "OG07", "1OG", "DG")] == ["U2", "00", "00", "07", None, None]
     assert stufen("WSA005KWL002KWZ003") == ["WSA005", "KWL002", "KWZ003"]
     assert stufen("WSA02") == []
     assert ort_schluessel("A-03-021") == ort_schluessel("a-3-21") == ("A", "03", "21")
@@ -95,7 +102,7 @@ def test_lese_aks_aus_dxf(tmp_path):
     pfad = tmp_path / "tga.dxf"
     baue_tga_dxf(pfad)
     erg = lese_aks(ezdxf.readfile(pfad).modelspace())
-    assert len(erg["kennzeichnungen"]) == 4
+    assert len(erg["kennzeichnungen"]) == 7
     assert len(erg["datenbloecke"]) == 6
     d = erg["datenbloecke"][0]
     assert d["a"]["STLBNUM"] == "A00011WSA005KWL002KWZ003" and d["a"]["BAUTEIL"] == "GZW"   # Präfix 10- entfernt
@@ -144,7 +151,7 @@ def _bauteil(client, k):
 
 def test_aks_import(client, eg_mit_tga):
     gid, plan = eg_mit_tga
-    assert plan["aks"] == {"kennzeichnungen": 4, "datenbloecke": 6}
+    assert plan["aks"] == {"kennzeichnungen": 7, "datenbloecke": 6}
     assert plan["aktiv"]
 
     # ohne Katalog: Kürzel als Namen, Warnung
@@ -153,20 +160,23 @@ def test_aks_import(client, eg_mit_tga):
 
     assert client.post("/api/aks/katalog", files={"datei": ("x.txt", b"hallo")}).status_code == 415
     k = client.post("/api/aks/katalog", files={"datei": ("aks.xlsx", baue_katalog())}).json()
-    assert (k["vorhanden"], k["anlagen"], k["teilanlagen"], k["komponenten"]) == (True, 2, 3, 4)
+    assert (k["vorhanden"], k["anlagen"], k["teilanlagen"], k["komponenten"]) == (True, 2, 3, 5)
     assert client.get("/api/aks/katalog").json()["dateiname"] == "aks.xlsx"
 
     v = client.post("/api/aks/vorschau", json={"gebaeude_id": 1}).json()
-    assert v["zahlen"]["anlagen"] == {"neu": 1}
-    assert v["zahlen"]["teilanlagen"] == {"neu": 2}
-    assert v["zahlen"]["bauteile"] == {"neu": 3}
+    assert v["zahlen"]["anlagen"] == {"neu": 2}
+    assert v["zahlen"]["teilanlagen"] == {"neu": 4}   # KWL002, ZIL001, DWE4.1, LST026
+    assert v["zahlen"]["bauteile"] == {"neu": 5}
     assert v["zahlen"]["armaturen"] == {"neu": 3}            # 2 Absperrventile + Druckminderer
     produkte = {p["produkt"]: p for p in v["produkte"]}
     assert produkte["Absperrventil"]["anzahl"] == 2 and produkte["Absperrventil"]["gewaehlt"]
     assert not produkte["Durchgangsventil"]["gewaehlt"]
     assert any("WSA005KWL002KWZ003 steht mehrfach" in w for w in v["warnungen"])
     assert any("DLE steht im Plan auf Teilanlagen-Stufe" in w for w in v["warnungen"])
-    assert v["anlagen"] == [{"aks": "WSA005", "name": "WSA005 Wasseranlage", "teilanlagen": 2, "bauteile": 3}]
+    assert v["anlagen"] == [{"aks": "WSA005", "name": "WSA005 Wasseranlage", "teilanlagen": 3, "bauteile": 4},
+                            {"aks": "ZAE001", "name": "ZAE001", "teilanlagen": 1, "bauteile": 1}]
+    assert any("WSA005DWE4.1: Nummer „4.1“" in w for w in v["warnungen"])
+    assert not any("LST steht im Plan" in w for w in v["warnungen"])   # Anlage ZAE unbekannt -> keine Abweichung
     # Vorschau ändert nichts
     assert client.get("/api/anlagen", params={"gebaeude_id": 1}).json() == []
     assert client.get("/api/bauteile", params={"gebaeude_id": 1}).json() == []
@@ -192,6 +202,10 @@ def test_aks_import(client, eg_mit_tga):
     dle = _bauteil(client, "WSA005DLE001")
     assert dle["anlage_id"] == wsa["id"] and dle["name"] == "Durchlauferhitzer"
     assert typen[dle["typ_id"]]["symbol"] == "DLE" and typen[dle["typ_id"]]["schluessel"] == "aks-dle"
+    assert client.get("/api/bauteile/kennung/ZAE001LST026").status_code == 404
+    assert anlagen["LST026"]["aks"] == "ZAE001LST026" and "EG A-00-014" in anlagen["LST026"]["beschreibung"]
+    assert _bauteil(client, "ZAE001LST026KWZ047")["anlage_id"] == anlagen["LST026"]["id"]
+    assert _bauteil(client, "WSA005DWE4.1DLE017")["anlage_id"] == anlagen["DWE4.1"]["id"]   # DWE fehlt im Test-Katalog
     pum = _bauteil(client, "WSA005ZIL001PUM001")
     assert typen[pum["typ_id"]]["schluessel"] == "pumpe" and pum["raum"] == "A-00-013"
     armaturen = sorted((b for b in client.get("/api/bauteile", params={"gebaeude_id": 1}).json()
@@ -205,8 +219,8 @@ def test_aks_import(client, eg_mit_tga):
         "version": z["version"], "x": 1.0, "felder": {**z["felder"], "EM-Zähler": "KWZ999", "DN": "50"}})
     assert r.status_code == 200, r.text
     erg = client.post("/api/aks/import", json={"gebaeude_id": 1}).json()
-    assert erg["zahlen"]["anlagen"] == {"vorhanden": 1}
-    assert erg["zahlen"]["bauteile"] == {"geaendert": 1, "unveraendert": 2}    # DN kommt aus dem Plan zurück
+    assert erg["zahlen"]["anlagen"] == {"vorhanden": 2}
+    assert erg["zahlen"]["bauteile"] == {"geaendert": 1, "unveraendert": 4}    # DN kommt aus dem Plan zurück
     assert erg["zahlen"]["armaturen"] == {"unveraendert": 3}
     z2 = _bauteil(client, "WSA005KWL002KWZ003")
     assert z2["x"] == 1.0 and z2["felder"]["EM-Zähler"] == "KWZ999" and z2["felder"]["DN"] == "40"
@@ -216,7 +230,7 @@ def test_aks_import(client, eg_mit_tga):
     # weitere Produkte gezielt dazunehmen
     erg = client.post("/api/aks/import", json={"gebaeude_id": 1, "produkte": ["Durchgangsventil"]}).json()
     assert erg["zahlen"]["armaturen"] == {"neu": 1}
-    assert len(client.get("/api/bauteile", params={"gebaeude_id": 1}).json()) == 7
+    assert len(client.get("/api/bauteile", params={"gebaeude_id": 1}).json()) == 9
 
 
 def test_aks_import_ueberspringt_plan_mit_falschem_massstab(client, eg_mit_tga):
@@ -231,3 +245,18 @@ def test_aks_nur_fuer_bearbeiter(client, daten, monkeypatch):
     monkeypatch.setenv("GN_BEARBEITER", "jemand_anders")
     assert client.post("/api/aks/vorschau", json={"gebaeude_id": 1}).status_code == 403
     assert client.get("/api/aks/katalog").status_code == 200
+
+
+def test_aks_mehrfach_etage_entscheidet(client, eg_mit_tga, tmp_path):
+    """Steht dieselbe AKS in zwei Geschossplänen, gilt die Stelle, deren Etage zum Geschoss passt –
+    auch wenn das andere Geschoss in der Reihenfolge vorne liegt (Kopien in fremden Plänen)."""
+    eg, _ = eg_mit_tga
+    ug = client.post("/api/geschosse", json={"gebaeude_id": 1, "name": "UG", "kurz": "UG01", "sortierung": -1}).json()["id"]
+    tga = tmp_path / "tga-ug.dxf"
+    baue_tga_dxf(tga)                       # gleicher Inhalt, Etage überall „00“
+    _plan(client, ug, tga, "tga-san")
+    client.post("/api/aks/katalog", files={"datei": ("aks.xlsx", baue_katalog())})
+    erg = client.post("/api/aks/import", json={"gebaeude_id": 1}).json()
+    assert erg["zahlen"]["bauteile"] == {"neu": 5}
+    assert _bauteil(client, "WSA005KWL002KWZ003")["geschoss_id"] == eg
+    assert _bauteil(client, "WSA005ZIL001PUM001")["geschoss_id"] == eg

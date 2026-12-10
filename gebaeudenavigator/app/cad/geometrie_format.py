@@ -81,9 +81,9 @@ def speichere_roh(erg: Ergebnis, ordner: Path) -> dict:
         "fehler_gelesen": erg.fehler_gelesen,
     }
     aks = erg.aks or {}
-    if aks.get("kennzeichnungen") or aks.get("datenbloecke"):
-        meta["aks"] = {"kennzeichnungen": len(aks.get("kennzeichnungen", [])),
-                       "datenbloecke": len(aks.get("datenbloecke", []))}
+    meta["aks"] = {"kennzeichnungen": len(aks.get("kennzeichnungen", [])),
+                   "datenbloecke": len(aks.get("datenbloecke", []))}
+    if meta["aks"]["kennzeichnungen"] or meta["aks"]["datenbloecke"]:
         (ordner / "aks.json").write_text(json.dumps(aks, ensure_ascii=False), encoding="utf-8")
     (ordner / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     (ordner / "texte.json").write_text(json.dumps(erg.texte, ensure_ascii=False), encoding="utf-8")

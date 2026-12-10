@@ -31,7 +31,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import db, kennung
-from .cad.aks import aus_kennzeichnung, aus_stlb, ort_schluessel, stufen
+from .cad.aks import aus_kennzeichnung, aus_stlb, etage_von_geschoss, normgerecht, ort_schluessel, stufen
 from .cad.geometrie_format import Transformation, lade_meta
 from .jobs import plan_ordner
 
@@ -52,7 +52,7 @@ _KG = {  # erste zwei Ziffern der Kostengruppe -> (Gewerk, Farbe)
 MAX_WARNUNGEN = 300
 RAUM_RADIUS_M = 12.0
 GLEICHE_STELLE_M = 0.02     # Armatur ohne Handle-Treffer: gleiche Stelle = gleiches Bauteil
-MEHRFACH_M = 3.0            # gleiche AKS weiter auseinander -> Warnung
+MEHRFACH_M = 5.0            # gleiche AKS weiter auseinander -> Warnung
 RAND_M = 15.0               # Plausibilität: Lage höchstens so weit außerhalb des Grundrisses
 
 
@@ -208,6 +208,8 @@ class Import:
         nach_aks: dict[str, list[Fund]] = defaultdict(list)
         for f in funde:
             nach_aks[f.aks].append(f)
+        # Teilanlagen, unter denen im Plan Komponenten hängen (ZAE001LST026 ist dann Teilanlage, kein Bauteil)
+        self.teil_praefixe = {t[0] + t[1] for t in map(stufen, nach_aks) if len(t) == 3}
 
         # Orte der Kennzeichnungen auf Anlagen-/Teilanlagen-Stufe -> Beschreibung
         self.orte: dict[str, list[str]] = defaultdict(list)
@@ -228,7 +230,7 @@ class Import:
         if self.geb["origin_x"] is None:
             raise ValueError("Für dieses Gebäude ist noch kein Plan umgewandelt.")
         ox, oy = self.geb["origin_x"], self.geb["origin_y"]
-        rahmen = self._grundrisse(ox, oy)
+        rahmen = self.rahmen = self._grundrisse(ox, oy)
         funde: list[Fund] = []
         ohne: list[tuple[dict, dict, float, float]] = []
         for p in conn.execute(
@@ -244,7 +246,7 @@ class Import:
             if not pfad.exists():
                 meta = json.loads(plan["meta"] or "{}")
                 if "aks" not in meta:
-                    info["uebersprungen"] = "keine AKS-Daten (vor 0.6.0 umgewandelt? → „Neu umwandeln“)"
+                    info["uebersprungen"] = "keine AKS-Daten – vor 0.6.0 umgewandelt? Dann „Neu umwandeln“"
                 continue
             daten = json.loads(pfad.read_text(encoding="utf-8"))
             kennz, bloecke = daten.get("kennzeichnungen", []), daten.get("datenbloecke", [])
@@ -336,21 +338,24 @@ class Import:
         kg = kat_a[1] if kat_a else ""
         name = f"{teile[0]} {kat_a[0]}".strip() if kat_a else teile[0]
         aid = self._anlage(teile[0], None, name, kg, "anlagen")
-        self._baum(teile[0])
+        self._baum(teile[:1])
         if bis >= 2:
             t_code = teile[1][:3]
             t_name = self.kat.teilanlage(a_code, t_code)
             if t_name is None and not self.kat.leer:
                 self.warne(f"Teilanlagen-Kürzel {a_code}/{t_code} steht nicht im Katalog.", ("tei", a_code, t_code))
             aid = self._anlage(teile[0] + teile[1], aid, f"{teile[1]} {t_name or ''}".strip(), kg, "teilanlagen")
-            self._baum(teile[0] + teile[1])
+            self._baum(teile[:2])
+            if not normgerecht(teile[1]):
+                self.warne(f"{teile[0]}{teile[1]}: Nummer „{teile[1][3:]}“ entspricht nicht dem AKS-Schema "
+                           "(drei Ziffern) – so übernommen.", ("nr", teile[0] + teile[1]))
         return aid
 
-    def _baum(self, aks: str, bauteil: bool = False) -> None:
+    def _baum(self, teile: list[str], bauteil: bool = False) -> None:
         """Übersicht je Anlage für den Bericht."""
-        e = self.baum.setdefault(aks[:6], {"aks": aks[:6], "teilanlagen": set(), "bauteile": 0})
-        if len(aks) >= 12:
-            e["teilanlagen"].add(aks[:12])
+        e = self.baum.setdefault(teile[0], {"aks": teile[0], "teilanlagen": set(), "bauteile": 0})
+        if len(teile) >= 2:
+            e["teilanlagen"].add(teile[0] + teile[1])
         if bauteil:
             e["bauteile"] += 1
 
@@ -362,7 +367,10 @@ class Import:
             return
         a_code = teile[0][:3]
         mit_daten = [f for f in liste if f.daten]
-        abweichung = len(teile) == 2 and self.kat.ist_komponente_statt_teilanlage(a_code, teile[1][:3])
+        # Komponente auf Teilanlagen-Stufe (WSA001DLE001) – nur bei bekannter Anlage, sonst
+        # greift der globale Rückfall auf fremde Bedeutungen (ZAE fehlt im Katalog, LST = Leistungsschalter)
+        abweichung = (len(teile) == 2 and aks not in self.teil_praefixe and self.kat.anlage(a_code) is not None
+                      and self.kat.ist_komponente_statt_teilanlage(a_code, teile[1][:3]))
         if len(teile) == 1 or (len(teile) == 2 and not mit_daten and not abweichung):
             self._anlagen_fuer(teile, len(teile))
             return
@@ -377,9 +385,10 @@ class Import:
         else:
             anlage_id = self._anlagen_fuer(teile, 2)
             k_code = teile[2][:3]
-        self._baum(aks if len(teile) == 3 else teile[0], bauteil=True)
+        self._baum(teile if len(teile) == 3 else teile[:1], bauteil=True)
 
-        kandidaten = sorted(mit_daten or liste, key=lambda f: (f.plan["geschoss_sort"], f.plan["id"]))
+        kennz = [k for k in liste if not k.daten]
+        kandidaten = sorted(mit_daten or liste, key=lambda f: self._rang(f, kennz))
         f = kandidaten[0]
         weit = [k for k in kandidaten[1:] if k.plan["geschoss_id"] != f.plan["geschoss_id"]
                 or math.hypot(k.x - f.x, k.y - f.y) > MEHRFACH_M]
@@ -421,6 +430,18 @@ class Import:
         raum = self.raeume.fuer_ort(f.plan["geschoss_id"], f.ort) if f.ort else \
             self.raeume.naechster(f.plan["geschoss_id"], f.x, f.y)
         self._neu(aks, name, typ_id, anlage_id, f.plan, f.x, f.y, raum, felder, "aks", "bauteile")
+
+    def _rang(self, f: Fund, kennz: list[Fund]) -> tuple:
+        """Welche Stelle gilt, wenn eine AKS mehrfach im Plan steht? Zuerst die, deren Etage zum
+        Geschoss passt (Kopien aus anderen Geschossen), dann innerhalb des Grundrisses (nicht in
+        Detailausschnitten daneben), dann nah an einer Kennzeichnung derselben AKS."""
+        soll = etage_von_geschoss(f.plan["geschoss_kurz"])
+        ort = ort_schluessel(f.ort)
+        etage_falsch = bool(soll and ort and ort[1] != soll)
+        r = self.rahmen.get(f.plan["geschoss_id"])
+        aussen = bool(r) and not (r[0] - RAND_M <= f.x <= r[2] + RAND_M and r[1] - RAND_M <= f.y <= r[3] + RAND_M)
+        abstand = min((math.hypot(k.x - f.x, k.y - f.y) for k in kennz if k.plan["id"] == f.plan["id"]), default=1e9)
+        return etage_falsch, aussen, round(abstand, 1), f.plan["geschoss_sort"], f.plan["id"]
 
     def _neu(self, k: str, name: str, typ_id: int, anlage_id, plan: dict, x: float, y: float, raum: str,
              felder: dict, quelle: str, art: str) -> None:

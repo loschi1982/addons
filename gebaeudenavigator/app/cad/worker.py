@@ -25,7 +25,9 @@ def dwg_zu_dxf(dwg2dxf: str, eingabe: Path, ziel: Path, timeout: int = 300) -> N
     try:
         lauf = subprocess.run(
             [dwg2dxf, "-y", "-o", str(ziel), str(eingabe)],
-            capture_output=True, text=True, timeout=timeout,
+            # dwg2dxf meldet Layer-/Blocknamen im Zeichensatz der DWG (z. B. Latin-1 „ä“) –
+            # strikt als UTF-8 gelesen brach die Umwandlung ab (EPH-Wasserplan OG11 auf HA)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
         )
     except FileNotFoundError as ex:
         raise KonvertierungsFehler("DWG-Konverter (dwg2dxf) nicht gefunden.") from ex

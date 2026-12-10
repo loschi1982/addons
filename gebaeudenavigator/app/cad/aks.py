@@ -18,11 +18,14 @@ from __future__ import annotations
 
 import re
 
-#: eine AKS-Stufe: drei Buchstaben + drei Ziffern (WSA001)
-STUFE = re.compile(r"([A-Z]{3})(\d{3})")
-_AKS = re.compile(r"^(?:[A-Z]{3}\d{3}){1,3}$")
+#: Nummer einer AKS-Stufe: drei Ziffern; manche Planer schreiben Platzhalter wie „4.1“
+#: (EPH OG13/OG16: DWE4.1) – die werden so übernommen und beim Import gemeldet
+_NR = r"(?:\d{3}|\d{1,2}\.\d{1,2})"
+#: eine AKS-Stufe: drei Buchstaben + Nummer (WSA001)
+STUFE = re.compile(rf"([A-Z]{{3}})({_NR})")
+_AKS = re.compile(rf"^(?:[A-Z]{{3}}{_NR}){{1,3}}$")
 #: STLBNUM: Bereich, Etage (00, 07, U2), Raum (082, 106b, 23a), optional Trenner, 1–3 AKS-Stufen
-_STLB = re.compile(r"^([A-Za-z])(\d{2}|U\d)(\d{2,3}[a-z]?)[-_ ]?((?:[A-Z]{3}\d{3}){1,3})")
+_STLB = re.compile(rf"^([A-Za-z])(\d{{2}}|U\d)(\d{{2,3}}[a-z]?)[-_ ]?((?:[A-Z]{{3}}{_NR}){{1,3}})")
 _LEER = {"", "-", "--", "---", "*"}
 _PRAEFIX = re.compile(r"^\d+-")
 MAX_BLOECKE = 50000
@@ -125,6 +128,23 @@ def aus_stlb(text: str) -> tuple[str, str]:
     if not m:
         return "", ""
     return m.group(4), ort_text(m.group(1), m.group(2), m.group(3))
+
+
+def normgerecht(stufe: str) -> bool:
+    """``DWE001`` ja, ``DWE4.1`` nein."""
+    return bool(re.fullmatch(r"[A-Z]{3}\d{3}", stufe))
+
+
+def etage_von_geschoss(kurz: str) -> str | None:
+    """Geschosskürzel -> AKS-Etage: UG02 -> U2, EG -> 00, OG07 -> 07 (sonst None)."""
+    k = (kurz or "").strip().upper().replace(".", "")
+    if m := re.fullmatch(r"UG0?(\d)", k):
+        return f"U{m.group(1)}"
+    if re.fullmatch(r"EG\d*", k):
+        return "00"
+    if m := re.fullmatch(r"OG(\d{1,2})", k):
+        return f"{int(m.group(1)):02d}"
+    return None
 
 
 def stufen(aks: str) -> list[str]:
