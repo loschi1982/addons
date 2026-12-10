@@ -110,6 +110,16 @@ def test_netz_draufsicht_rohr_fallleitung_formstueck():
     assert len(seg) >= 4 and np.allclose(seg[0, :2], seg[-1, 2:])
 
 
+def test_netz_draufsicht_entartet(monkeypatch):
+    # nicht konvergierende SVD → Umriss statt Abbruch; ungültige Koordinaten fallen weg
+    def kaputt(*a, **k):
+        raise np.linalg.LinAlgError("SVD did not converge")
+    monkeypatch.setattr(np.linalg, "svd", kaputt)
+    punkte = [(0, 0, 0), (1000, 0, 0), (1000, 50, 0), (0, 50, 0), (np.nan, 1, 1)]
+    seg = netz_draufsicht(np.array(punkte, dtype=float))
+    assert seg is not None and len(seg) == 4 and np.isfinite(seg).all()
+
+
 def test_proxy_netz_wird_achse_netz_sonst_ignoriert():
     doc = ezdxf.new()
     msp = doc.modelspace()

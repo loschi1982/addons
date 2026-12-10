@@ -261,6 +261,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       Rohre sind Proxy-Objekte (Linien fehlen noch), Umwandlung lokal 30–130 s je Plan
 - [x] 0.7.0 TGA-Rohre als Plan-Ebene „Leitungen“ (Proxy-Netze → Achsen, Farbe je Medium,
       Legende/Filter); lokal mit EPH-EG Architektur + TGA geprüft (2D/3D/Handy)
-- [ ] EPH-TGA-Pläne auf HA neu umwandeln (vor 0.7 ohne Rohre)
+- [x] EPH-TGA-Pläne auf HA neu umgewandelt (2026-12-10, 0.7.0): 29/29 fertig, 15–41 Leitungs-Layer
+      je Geschoss, 9–452 s je Plan; AKS-Anlagen/-Bauteile unverändert. 0.7.1: entartete Netze
+      (`LinAlgError`, EPH-OG07 2×) → Umriss statt übersprungen
 - [ ] Leitungen in echter Höhe (z aus den Proxy-Netzen), weitere Gewerke (Heizung, Kälte, Strom)
 - [ ] Danach: HA-Live-Werte, Offline

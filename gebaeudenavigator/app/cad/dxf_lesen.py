@@ -189,15 +189,22 @@ def netz_draufsicht(punkte: np.ndarray) -> np.ndarray | None:
     - sonst (Bogen, T-Stück, Armatur) → Umriss von oben (konvexe Hülle)
     """
     p = np.asarray(punkte, dtype=np.float64).reshape(-1, 3)
+    p = p[np.isfinite(p).all(axis=1)]
     if len(p) < 3:
         return None
     c = p.mean(axis=0)
     q = p - c
-    _, _, vt = np.linalg.svd(q, full_matrices=False)
-    achse = vt[0]
-    t = q @ achse
-    r = np.linalg.norm(q - np.outer(t, achse), axis=1)
-    laenge, rm = float(t.max() - t.min()), float(r.mean())
+    try:
+        _, _, vt = np.linalg.svd(q, full_matrices=False)
+    except np.linalg.LinAlgError:      # entartetes Netz (EPH OG07: 2×) → nur Umriss
+        vt = None
+    if vt is not None:
+        achse = vt[0]
+        t = q @ achse
+        r = np.linalg.norm(q - np.outer(t, achse), axis=1)
+        laenge, rm = float(t.max() - t.min()), float(r.mean())
+    else:
+        laenge = rm = 0.0
     if rm > 0 and laenge > 3 * rm and r.std() < 0.2 * rm:
         a, b = c + t.min() * achse, c + t.max() * achse
         if math.hypot(b[0] - a[0], b[1] - a[1]) < 2 * rm:
