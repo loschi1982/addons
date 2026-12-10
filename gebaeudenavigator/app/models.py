@@ -167,3 +167,9 @@ class VerknuepfungNeu(BaseModel):
 class VorratAnfrage(BaseModel):
     gebaeude_id: int
     anzahl: int = Field(ge=1, le=500)
+
+
+class AksImport(BaseModel):
+    gebaeude_id: int
+    #: Produkte der Armaturen ohne AKS, die übernommen werden; None = Vorschlag
+    produkte: Optional[list[str]] = Field(default=None, max_length=500)

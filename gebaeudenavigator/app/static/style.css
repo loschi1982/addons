@@ -298,7 +298,7 @@ dl.eigenschaften dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap;
 .reiter button { border: 0; background: none; padding: 8px 12px; border-radius: 8px; white-space: nowrap; font-weight: 500; color: var(--grau); }
 .reiter button.aktiv { background: var(--primaer-hell); color: var(--primaer); }
 .vb-inhalt { flex: 1; overflow: auto; padding: 14px; }
-.vb-inhalt > section { max-width: 1100px; margin: 0 auto 18px; background: var(--karte); border-radius: 12px; padding: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.vb-inhalt > section, .vb-inhalt > .gruppe > section { max-width: 1100px; margin: 0 auto 18px; background: var(--karte); border-radius: 12px; padding: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
 table.tabelle { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tabelle th { text-align: left; color: var(--grau); font-weight: 500; border-bottom: 1px solid var(--rand); padding: 6px; }
 .tabelle td { border-bottom: 1px solid #eef0f3; padding: 6px; vertical-align: top; }

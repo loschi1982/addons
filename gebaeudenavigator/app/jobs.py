@@ -68,7 +68,7 @@ def _konvertiere(plan_id: int) -> None:
         if quelle is None:
             raise RuntimeError("Quelldatei fehlt.")
         ausgabe = plan_ordner(plan_id)
-        for alt in ("roh.npz", "meta.json", "texte.json"):
+        for alt in ("roh.npz", "meta.json", "texte.json", "aks.json"):
             (ausgabe / alt).unlink(missing_ok=True)
         lauf = subprocess.run(
             [sys.executable, "-m", "app.cad.worker", str(quelle), str(ausgabe), s.dwg2dxf or ""],

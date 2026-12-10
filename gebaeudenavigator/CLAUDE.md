@@ -28,10 +28,10 @@ gebaeudenavigator/
 │   ├── main.py        # App, Middleware (Absender-IP, Benutzer, Schreibschutz, CSP-Nonce), index.html
 │   ├── config.py      # Settings aus GN_*-Umgebung (bei jedem Aufruf frisch gelesen)
 │   ├── auth.py        # Benutzer aus X-Remote-User-*; bearbeiter-Liste (leer = alle)
-│   ├── db.py models.py kennung.py jobs.py
-│   ├── cad/           # dxf_lesen (Rekursion, Einheiten, Räume), layer_vorschlag,
+│   ├── db.py models.py kennung.py jobs.py aks_katalog.py aks_import.py
+│   ├── cad/           # dxf_lesen (Rekursion, Einheiten, Räume), layer_vorschlag, aks,
 │   │                  # geometrie_format (roh.npz, GNV1-Ansicht), worker (Unterprozess)
-│   ├── routers/       # system stamm plaene bauteile szene etiketten
+│   ├── routers/       # system stamm plaene bauteile szene etiketten aks
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
 │                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck}.js vendor/
 └── tests/             # conftest baut synthetische DXF (UTM-Versatz, Bulges, Blöcke, Raumstempel, XREF)
@@ -155,6 +155,33 @@ gebaeudenavigator/
     Browser merkt `gn.gebaeude` und das Geschoss je Gebäude (`gn.geschoss_<id>`).
     Kopf: `#btn-gebaeude` (Handy: nur Kürzel). Vorlage Laeiszhalle nur bei `kurz == 'LH'`.
 
+16. **AKS-Import** (0.6.0, Migration v4): TGA-Pläne (Arten `tga-*`, nicht im Modell)
+    liefern über den Worker `aks.json` = Rohattribute aller INSERTs der obersten Ebene mit
+    Lage + Handle (`cad/aks.py lese_aks`). Erkannt **nur über Attributnamen**:
+    Kennzeichnung = `ANL`/`AN` (+ `TEI`/`TN`, `KOM`/`KNR`, `BEREICH`/`ETAGE`/`RAUM`, `---` = leer),
+    Datenblock = `STLBNUM` bzw. `BAUTEIL`+`PRODUKT` (Präfix `10-` wird abgeschnitten).
+    `STLBNUM` = Ort + AKS ohne Trenner (`A00123WSA001KWL002KWZ003`, `K01205b…`, `PU123a…`).
+    Zerlegt wird erst beim Import (`aks_import.py`) → Parser-Fixes brauchen keine neue Umwandlung.
+    Katalog (`aks_katalog.py`, openpyxl + defusedxml): Spalten über die Kopfzeile
+    („Kurzzeichen Anlage/Teilanlage/Komponente“, Bezeichnung rechts daneben, FM-Spalten bis
+    „Bemerkung“); Teilanlagen und Komponenten stehen je Anlage **nebeneinander**; erster
+    Eintrag je (Anlage, Kürzel) zählt; fehlt ein Kürzel in der Anlage → globaler Rückfall
+    (EPH: ZAE fehlt ganz, KWZ steht unter WSA). Tabelle `aks_katalog` + `einstellungen`.
+    Abbildung: `anlagen.aks` (eindeutig je Gebäude) für Anlage `WSA001` und Teilanlage
+    `WSA001KWL002`; dreistufig → Bauteil mit **Kennung = AKS**; zweistufig mit Datenblock
+    oder Komponenten-Kürzel auf Teilanlagen-Stufe (EPH-Planer: `WSA001DLE001`) → Bauteil.
+    Lage aus dem Datenblock (sonst Kennzeichnung), Transformation wie die Ansicht.
+    Plausibilität: < 50 % der Punkte im Architektur-Grundriss (+15 m) → Plan übersprungen.
+    Raum: AKS-Ort gegen Raumnummern (`ort_schluessel`: führende Nullen egal), sonst Ort-Text.
+    Armaturen ohne AKS nur für gewählte Produkte (Vorschlag `VORSCHLAG`-Regex), Kennung
+    über `kennung.naechste`, `bauteile.quelle = plan:<geschoss>:<handle>`; Wiedererkennen
+    über `quelle`, sonst gleiche Stelle (≤ 2 cm) + gleicher Name. **Erneuter Import ändert
+    nur `PLAN_FELDER`** (nie Lage/Name/Typ/Anlage/Zugang), entfernte bleiben entfernt.
+    Vorschau = derselbe Lauf in `db.probelauf()` (Rollback), `BEGIN IMMEDIATE`.
+    `zugang` ist Pflicht → Platzhalter „noch nicht erfasst (aus TGA-Plan übernommen)“.
+    Panel-Formular behält Felder, die kein Typ-Feld sind (vorher gingen sie beim Speichern
+    verloren). Katalog und Plandaten **nie ins Repository** (öffentlich) – Tests synthetisch.
+
 ## Entwicklung (lokal, Windows)
 ```bash
 PY=/c/Users/rico.loschwitz/tools/gn-venv/Scripts/python.exe
@@ -202,4 +229,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       340 Räume, ~520 Türen, Umwandlung 1–3 s je Plan (0.2.0)
 - [ ] OKFF-Höhen: nicht in den Grundrissen (kein Schnitt) → Vorlage hat Schätzwerte
       (UG3 −12 … DG 13,5 m); Rico liefert echte Höhen oder einen Schnitt
-- [ ] Danach: TGA-Pläne als Ebenen (Zwei-Punkt-Ausrichtung), EM-Zähler, HA-Live-Werte, Offline
+- [x] 0.6.0 AKS-Import aus TGA-Plänen (Katalog, Vorschau, Armaturen ohne AKS, EM-Zähler-Feld).
+      EPH-Wasserpläne (`410 Wasser - Gas/DWG`, 29 DWG, mm, Architektur als Block ×1000 bei 0/0):
+      Rohre sind Proxy-Objekte (Linien fehlen noch), Umwandlung lokal 30–130 s je Plan
+- [ ] TGA-Rohre als Plan-Ebene (Proxy-Grafik), weitere Gewerke (Heizung, Kälte, Strom)
+- [ ] Danach: HA-Live-Werte, Offline

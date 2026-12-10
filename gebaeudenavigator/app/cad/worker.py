@@ -2,7 +2,7 @@
 
 ezdxf ist CPU-lastig und hält den GIL – im Hauptprozess würde es die API
 blockieren. Der Worker schreibt nur Dateien (``roh.npz``, ``meta.json``,
-``texte.json``) und meldet das Ergebnis als eine JSON-Zeile auf stdout.
+``texte.json``, bei TGA-Plänen ``aks.json``) und meldet das Ergebnis als eine JSON-Zeile auf stdout.
 Die DB schreibt ausschließlich der Hauptprozess.
 """
 

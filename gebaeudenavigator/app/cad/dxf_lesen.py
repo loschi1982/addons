@@ -32,6 +32,7 @@ from ezdxf.math import Vec2
 from ezdxf.math.triangulation import mapbox_earcut_2d
 from ezdxf.path import nesting
 
+from .aks import lese_aks
 from .layer_vorschlag import schlage_vor
 
 #: $INSUNITS -> (Name, Faktor auf Meter)
@@ -108,6 +109,8 @@ class Ergebnis:
     einheit_hinweis: str
     dxf_version: str
     fehler_gelesen: int
+    #: AKS-Kennzeichnungen und Datenblöcke (TGA-Pläne), siehe ``aks.lese_aks``
+    aks: dict = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -604,6 +607,11 @@ def lese_dxf(pfad: str) -> Ergebnis:
 
     if not any(len(d.segmente) or len(d.dreiecke) for d in leser.layer.values()):
         warnungen.append("Im Modellbereich wurde keine Geometrie gefunden.")
+    try:
+        aks = lese_aks(msp)
+    except Exception as ex:  # AKS ist Zugabe – der Plan selbst soll trotzdem durchgehen
+        aks = {}
+        warnungen.append(f"AKS-Kennzeichnungen konnten nicht gelesen werden ({type(ex).__name__}).")
 
     return Ergebnis(
         layer=leser.layer,
@@ -619,4 +627,5 @@ def lese_dxf(pfad: str) -> Ergebnis:
         einheit_hinweis=hinweis,
         dxf_version=doc.dxfversion,
         fehler_gelesen=len(auditor.errors),
+        aks=aks,
     )

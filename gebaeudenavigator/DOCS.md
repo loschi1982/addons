@@ -78,6 +78,39 @@ Anlagen sind gegliedert – Anlage → Teilanlage → … (bis 8 Ebenen), z. B.:
 - Die Suche findet Bauteile auch über den Anlagenpfad („Heizungsanlage“ findet alle
   Bauteile beider Stränge).
 
+## AKS-Import aus TGA-Plänen
+Haben die TGA-Pläne eine Anlagenkennzeichnung (AKS, z. B. `WSA001KWL002KWZ003` =
+Wasseranlage 1 › Kaltwasserleitung 2 › Kaltwasserzähler 3), übernimmt der Gebäudenavigator
+daraus Anlagenstruktur und Bauteile:
+
+1. **Verwaltung → AKS-Import → Katalog hochladen**: die Excel-Tabelle mit den Kürzeln
+   (Spalten „Kurzzeichen Anlage / Teilanlage / Komponente“ mit Bezeichnung daneben).
+   Sie liefert die Klartexte (WSA → Wasseranlage). Gilt für alle Gebäude.
+2. **Verwaltung → Geschosse & Pläne**: je Geschoss den TGA-Plan hochladen, Art z. B.
+   **TGA Sanitär** (bei einem ganzen Plansatz bleibt die zuletzt gewählte Art stehen).
+   TGA-Pläne müssen im selben Koordinatensystem wie die Architektur liegen; sie
+   erscheinen nicht im Modell. Pläne bitte **nacheinander** hochladen.
+3. **Vorschau berechnen**: zeigt, was neu angelegt bzw. aktualisiert würde – je Plan die
+   Anzahl Kennzeichnungen und Datenblöcke, die Anlagen und Hinweise (z. B. AKS doppelt im
+   Plan, Kürzel nicht im Katalog). Die Vorschau ändert nichts.
+4. **Armaturen ohne AKS**: Datenblöcke ohne AKS-Nummer werden nur für die angehakten
+   Produkte übernommen (vorgeschlagen: Absperrventile, Kugelhähne, Absperrklappen,
+   Schieber, Druckminderer). Kennung fortlaufend wie sonst (z. B. EPH-0042).
+5. **Jetzt importieren**.
+
+Was dabei entsteht:
+- Anlage „WSA001 Wasseranlage“ mit Teilanlage „KWL002 Kaltwasserleitung“.
+- Bauteil mit **Kennung = AKS**, Typ nach Komponente (Zähler, Pumpe, sonst ein eigener
+  Typ je Kürzel, z. B. „DLE Durchlauferhitzer“), Raum aus der AKS, Felder Ort, Produkt,
+  DN, Fabrikat, Typ, FM-relevant. Lage aus dem Datenblock, sonst aus der Kennzeichnung.
+- **Zugang** steht zunächst auf „noch nicht erfasst“ – beim Rundgang nachtragen.
+- Zähler haben das Feld **EM-Zähler** für die Nummer im Energiemanager (z. B. KWZ999);
+  die Suche findet das Bauteil auch darüber.
+
+Erneut importieren (z. B. nach einer neuen Planrevision) legt nur Neues an und frischt die
+Plan-Felder auf. Lage, Name, Typ, Anlage, Zugang und eigene Felder bleiben, entfernte
+Bauteile bleiben entfernt.
+
 ## Schema und Fließrichtung
 Grundlage sind die „versorgt“-Verknüpfungen zwischen Bauteilen. Daraus entsteht ohne
 Zeichnen ein Fließschema; im Plan erscheinen dieselben Verbindungen als Pfeile.

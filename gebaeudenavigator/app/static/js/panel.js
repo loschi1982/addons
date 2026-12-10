@@ -584,7 +584,10 @@ export class Panel {
       if (!f.zugang.value.trim()) { toast('Bitte beschreiben, wie man an das Bauteil herankommt.', 'fehler'); f.zugang.focus(); return; }
       for (const inp of felderBox.querySelectorAll('input')) felderWerte[inp.dataset.feld] = inp.value;
       const typ = z.typen.get(Number(typWahl.value));
+      const typFelder = new Set([...(typ?.felder || []), ...(z.typen.get(w.typ_id)?.felder || [])]);
       const felder = {};
+      // Angaben, die kein Typ-Feld sind (z. B. „Ort (AKS)“ aus dem AKS-Import), bleiben erhalten
+      for (const [name, wert] of Object.entries(w.felder || {})) if (!typFelder.has(name) && wert) felder[name] = wert;
       for (const name of typ?.felder || []) if ((felderWerte[name] || '').trim()) felder[name] = felderWerte[name].trim();
       const daten = {
         name: f.name.value.trim(), typ_id: Number(typWahl.value), raum: f.raum.value.trim(),

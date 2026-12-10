@@ -215,9 +215,37 @@ UPDATE anlagen SET sortierung = (
 """
 
 
+#: v4: AKS-Import aus TGA-Plänen – Katalog (Kürzel -> Klartext), AKS an Anlagen,
+#: Herkunft importierter Bauteile, Feld „EM-Zähler“ am Zähler, Typ „Druckminderer“
+_V4 = """
+CREATE TABLE aks_katalog (
+    id       INTEGER PRIMARY KEY,
+    art      TEXT NOT NULL,                 -- anlage | teilanlage | komponente
+    anlage   TEXT NOT NULL,                 -- Kürzel der Anlage (bei art = anlage = kuerzel)
+    kuerzel  TEXT NOT NULL,
+    name     TEXT NOT NULL DEFAULT '',
+    kg       TEXT NOT NULL DEFAULT '',      -- Kostengruppe DIN 276
+    fm       INTEGER NOT NULL DEFAULT 0,    -- FM-relevant (Kreuz in einer FM-Spalte)
+    UNIQUE (art, anlage, kuerzel)
+);
+CREATE TABLE einstellungen (
+    schluessel  TEXT PRIMARY KEY,
+    wert        TEXT NOT NULL                -- JSON
+);
+ALTER TABLE anlagen ADD COLUMN aks TEXT;
+CREATE UNIQUE INDEX ux_anlagen_aks ON anlagen(gebaeude_id, aks) WHERE aks IS NOT NULL;
+ALTER TABLE bauteile ADD COLUMN quelle TEXT;    -- Import: aks|plan:<geschoss_id>:<handle>
+CREATE INDEX ix_bauteile_quelle ON bauteile(quelle);
+UPDATE bauteiltypen SET felder = json_insert(felder, '$[#]', 'EM-Zähler')
+ WHERE schluessel = 'zaehler' AND felder NOT LIKE '%EM-Zähler%';
+INSERT OR IGNORE INTO bauteiltypen (schluessel, name, gewerk, symbol, farbe, felder, sortierung)
+VALUES ('druckminderer', 'Druckminderer', 'HLS', 'DM', '#00838f', '["Medium", "DN", "Hinterdruck"]', 15);
+"""
+
+
 def migrationen() -> list[str]:
     """Liste der Migrationsskripte; Index i hebt von Version i auf i+1."""
-    return [_V1 + _seed_v1(), _V2, _V3]
+    return [_V1 + _seed_v1(), _V2, _V3, _V4]
 
 
 def jetzt() -> str:
@@ -243,6 +271,17 @@ def verbindung() -> Iterator[sqlite3.Connection]:
         conn.rollback()
         raise
     finally:
+        conn.close()
+
+
+@contextmanager
+def probelauf() -> Iterator[sqlite3.Connection]:
+    """Wie ``verbindung``, rollt aber immer zurück (Vorschau eines Imports)."""
+    conn = _verbinde()
+    try:
+        yield conn
+    finally:
+        conn.rollback()
         conn.close()
 
 

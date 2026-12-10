@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import json
 import re
 from pathlib import Path
 
@@ -304,7 +305,7 @@ def test_migration_v1_auf_aktuell_mit_sicherung(daten):
     conn.commit()
     conn.close()
 
-    assert db.init_db() == len(db.migrationen()) == 3
+    assert db.init_db() == len(db.migrationen()) == 4
     with db.verbindung() as c:
         # v3: Anlagen behalten ihre alphabetische Reihenfolge, alle auf oberster Ebene
         assert [tuple(r) for r in c.execute("SELECT name, eltern_id FROM anlagen ORDER BY sortierung")] == [
@@ -312,6 +313,11 @@ def test_migration_v1_auf_aktuell_mit_sicherung(daten):
         assert c.execute("SELECT nummer, flaeche FROM raeume").fetchone()[:] == ("EG-1", None)
         assert c.execute("SELECT COUNT(*) FROM tueren").fetchone()[0] == 0
         assert c.execute("SELECT name FROM bauteiltypen WHERE schluessel='tuer'").fetchone()[0] == "Tür"
+        # v4: EM-Zähler am Zähler, Druckminderer, AKS-Spalten
+        assert json.loads(c.execute("SELECT felder FROM bauteiltypen WHERE schluessel='zaehler'").fetchone()[0]) == [
+            "Medium", "Zählernummer", "EM-Zähler"]
+        assert c.execute("SELECT symbol FROM bauteiltypen WHERE schluessel='druckminderer'").fetchone()[0] == "DM"
+        assert c.execute("SELECT COUNT(*) FROM anlagen WHERE aks IS NULL").fetchone()[0] == 3
     assert list(s.backup_ordner.glob("vor-migration-v1-*.db"))
 
 

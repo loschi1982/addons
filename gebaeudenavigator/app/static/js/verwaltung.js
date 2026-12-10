@@ -7,7 +7,9 @@ import { kameraTest } from './scanner.js';
 import { anlagenBaum, anlageFormular } from './anlagen.js';
 
 const ROLLEN = [['wand', 'Wand (3D hochziehen)'], ['linie', 'Linie'], ['detail', 'Detail (nur aktives Geschoss)'], ['aus', 'ausblenden']];
-const ARTEN = [['architektur', 'Architektur'], ['tga-hls', 'TGA Heizung/Lüftung/Sanitär'], ['tga-elt', 'TGA Elektro'], ['tga-rlt', 'TGA RLT'], ['sonstiges', 'Sonstiges']];
+const ARTEN = [['architektur', 'Architektur'], ['tga-san', 'TGA Sanitär (Wasser/Gas)'], ['tga-hzg', 'TGA Heizung'],
+  ['tga-klt', 'TGA Kälte'], ['tga-rlt', 'TGA RLT'], ['tga-elt', 'TGA Elektro'], ['tga-hls', 'TGA Heizung/Lüftung/Sanitär'],
+  ['sonstiges', 'Sonstiges']];
 const STATUS = { neu: ['wartet', 'laeuft'], laeuft: ['wird umgewandelt …', 'laeuft'], fertig: ['fertig', 'ok'], fehler: ['Fehler', 'fehler'] };
 // Plansatz Laeiszhalle (Übersichtsgrundrisse UG 3 … DG); Höhen nur geschätzt
 const VORLAGE = [
@@ -25,7 +27,8 @@ export function oeffneVerwaltung(a, start) {
   geaendert = false;
   const darf = !!app.z.info?.darf_bearbeiten;
   const reiterListe = darf
-    ? [['gebaeude', 'Gebäude'], ['plaene', 'Geschosse & Pläne'], ['typen', 'Bauteiltypen'], ['anlagen', 'Anlagen'], ['etiketten', 'Etiketten'], ['diagnose', 'Diagnose']]
+    ? [['gebaeude', 'Gebäude'], ['plaene', 'Geschosse & Pläne'], ['typen', 'Bauteiltypen'], ['anlagen', 'Anlagen'],
+      ['aks', 'AKS-Import'], ['etiketten', 'Etiketten'], ['diagnose', 'Diagnose']]
     : [['etiketten', 'Etiketten'], ['diagnose', 'Diagnose']];
   const vb = $('#vollbild');
   const leiste = el('div', { class: 'reiter', role: 'tablist' });
@@ -45,7 +48,8 @@ export function oeffneVerwaltung(a, start) {
     for (const b of leiste.children) b.classList.toggle('aktiv', b.dataset.r === schluessel);
     clearTimeout(abfrage);
     setze(inhalt, el('p', { class: 'hinweistext', text: 'Lade …' }));
-    const f = { gebaeude: zeigeGebaeude, plaene: zeigePlaene, typen: zeigeTypen, anlagen: zeigeAnlagen, etiketten: zeigeEtiketten, diagnose: zeigeDiagnose }[schluessel];
+    const f = { gebaeude: zeigeGebaeude, plaene: zeigePlaene, typen: zeigeTypen, anlagen: zeigeAnlagen, aks: zeigeAks,
+      etiketten: zeigeEtiketten, diagnose: zeigeDiagnose }[schluessel];
     f(inhalt).catch((e) => { fehler(e); setze(inhalt, el('p', { class: 'warnung', text: e.message })); });
   };
   setze(leiste, reiterListe.map(([k, t]) => el('button', { type: 'button', role: 'tab', dataset: { r: k }, onclick: () => zeigeReiter(k) }, t)));
@@ -229,7 +233,9 @@ async function zeigePlaene(ziel) {
   const planListe = geschosse.map((g) => {
     const eigene = plaene.filter((p) => p.geschoss_id === g.id);
     const datei = el('input', { type: 'file', accept: '.dwg,.dxf', hidden: true });
-    const art = auswahl(ARTEN, 'architektur');
+    // zuletzt gewählte Art merken (ganzer TGA-Plansatz nacheinander)
+    const art = auswahl(ARTEN, ARTEN.some(([k]) => k === speicher('plan_art')) ? speicher('plan_art') : 'architektur');
+    art.addEventListener('change', () => speicher('plan_art', art.value));
     const hoch = knopf('DWG/DXF hochladen …', () => datei.click(), 'primaer');
     const fortschritt = el('span', { class: 'hinweistext' });
     datei.addEventListener('change', async () => {
@@ -261,7 +267,7 @@ async function zeigePlaene(ziel) {
 
   setze(ziel, geschossTabelle, abschnitt('Pläne', el('p', {
     class: 'hinweistext',
-    text: 'Je Geschoss den Architektur-Grundriss hochladen (DWG bis 150 MB oder DXF). Danach unter „Layer“ festlegen, was Wand ist und was ausgeblendet wird. Alle Geschosse müssen im selben Koordinatensystem liegen.',
+    text: 'Je Geschoss den Architektur-Grundriss hochladen (DWG bis 150 MB oder DXF). Danach unter „Layer“ festlegen, was Wand ist und was ausgeblendet wird. Alle Geschosse müssen im selben Koordinatensystem liegen. TGA-Pläne (Art „TGA …“) erscheinen nicht im Modell – aus ihnen übernimmt der Reiter „AKS-Import“ Anlagen und Bauteile.',
   }), planListe));
 
   if (plaene.some((p) => p.status === 'laeuft' || p.status === 'neu')) {
@@ -293,7 +299,9 @@ function planZeile(p, ziel) {
   return el('li', { class: 'plan-zeile' },
     el('div', { class: 'haupt' },
       el('div', {}, p.dateiname, ' ', el('span', { class: `badge ${stKlasse}`, text: stText }), p.aktiv ? el('span', { class: 'badge ok', text: 'aktiv' }) : null,
-        ' ', el('span', { class: 'badge', text: (ARTEN.find(([k]) => k === p.art) || [, p.art])[1] })),
+        ' ', el('span', { class: 'badge', text: (ARTEN.find(([k]) => k === p.art) || [, p.art])[1] }),
+        p.aks ? el('span', { class: 'badge', title: 'AKS-Kennzeichnungen / Bauteil-Datenblöcke – Übernahme unter „AKS-Import“',
+          text: `AKS ${p.aks.kennzeichnungen} · Daten ${p.aks.datenbloecke}` }) : null),
       el('div', { class: 'neben', text: `${p.hochgeladen_von || ''} · ${datum(p.hochgeladen_am)}` }),
       p.fehlertext ? el('div', { class: 'warnung', text: p.fehlertext }) : null,
       warnungen.length ? el('div', { class: 'warnung' }, warnungen.slice(0, 3).map((w) => el('div', { text: w })),
@@ -476,6 +484,118 @@ async function zeigeAnlagen(ziel, offen = null) {
     offen?.art === 'neu' ? formular(offen)
       : el('div', { class: 'knoepfe' }, knopf('+ Neue Anlage', () => neuLaden({ art: 'neu' }), 'primaer'))));
   if (offen) ziel.querySelector('.anlage-editor-form')?.scrollIntoView({ block: 'nearest' });
+}
+
+// --- AKS-Import --------------------------------------------------------------
+
+const AKS_ZAHLEN = [['neu', 'neu'], ['geaendert', 'aktualisiert'], ['unveraendert', 'unverändert'], ['vorhanden', 'vorhanden'],
+  ['entfernt', 'entfernt – übergangen'], ['konflikt', 'anderes Gebäude – übergangen']];
+
+async function zeigeAks(ziel) {
+  const katalog = await api.get('/api/aks/katalog');
+  if (reiter !== 'aks') return;
+  const gid = app.z.gebaeude.id;
+
+  const datei = el('input', { type: 'file', accept: '.xlsx', hidden: true });
+  const hoch = knopf(katalog.vorhanden ? 'Neuen Katalog hochladen …' : 'Katalog hochladen (.xlsx) …', () => datei.click(),
+    katalog.vorhanden ? '' : 'primaer');
+  datei.addEventListener('change', async () => {
+    const d = datei.files[0];
+    if (!d) return;
+    const form = new FormData();
+    form.append('datei', d);
+    hoch.disabled = true;
+    try {
+      const k = await api.api('/api/aks/katalog', { methode: 'POST', form });
+      toast(`Katalog geladen: ${k.anlagen} Anlagen, ${k.teilanlagen} Teilanlagen, ${k.komponenten} Komponenten.`);
+      zeigeAks(ziel);
+    } catch (e) { fehler(e); } finally { hoch.disabled = false; datei.value = ''; }
+  });
+
+  const ergebnis = el('div', { class: 'gruppe' });   // Abschnitte darin wie direkte Karten
+  let wahl = null;              // gewählte Produkte ohne AKS (null = Vorschlag des Servers)
+  const vorschauKnopf = knopf('Vorschau berechnen', (ev) => lauf(false, ev.currentTarget), 'primaer');
+
+  const lauf = (ausfuehren, knopfEl) => mitSperre(knopfEl, async () => {
+    setze(ergebnis, el('p', { class: 'hinweistext', text: ausfuehren ? 'Importiere …' : 'Berechne Vorschau …' }));
+    try {
+      const v = await api.post(ausfuehren ? '/api/aks/import' : '/api/aks/vorschau', { gebaeude_id: gid, produkte: wahl });
+      if (reiter !== 'aks') return;
+      if (ausfuehren) { geaendert = true; toast('AKS-Import abgeschlossen.'); }
+      zeigeBericht(v, ausfuehren);
+    } catch (e) { fehler(e); setze(ergebnis, el('p', { class: 'warnung', text: e.message })); }
+  });
+
+  const zahlText = (z) => AKS_ZAHLEN.filter(([k]) => z?.[k]).map(([k, t]) => `${z[k]} ${t}`).join(' · ') || '–';
+
+  const zeigeBericht = (v, ausgefuehrt) => {
+    wahl = v.produkte.filter((p) => p.gewaehlt).map((p) => p.produkt);
+    const plaene = v.plaene.length ? el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle' },
+      el('thead', {}, el('tr', {}, [['Geschoss'], ['Plan'], ['Kennz.', 'zahl'], ['Daten', 'zahl'], ['']].map(([t, k]) => el('th', { text: t, class: k })))),
+      el('tbody', {}, v.plaene.map((p) => el('tr', {},
+        el('td', { text: p.geschoss }), el('td', { text: p.dateiname }),
+        el('td', { class: 'zahl', text: zahl(p.kennzeichnungen, 0) }), el('td', { class: 'zahl', text: zahl(p.datenbloecke, 0) }),
+        el('td', { class: p.uebersprungen ? 'warnung' : 'hinweistext', text: p.uebersprungen || '' }))))))
+      : el('p', { class: 'warnung', text: 'Keine aktiven TGA-Pläne. Unter „Geschosse & Pläne“ je Geschoss den TGA-Plan mit passender Art (z. B. „TGA Sanitär“) hochladen.' });
+
+    const zahlen = el('table', { class: 'tabelle' }, el('tbody', {},
+      [['anlagen', 'Anlagen'], ['teilanlagen', 'Teilanlagen'], ['bauteile', 'Bauteile mit AKS'], ['armaturen', 'Armaturen ohne AKS']]
+        .map(([k, t]) => el('tr', {}, el('th', { text: t }), el('td', { text: zahlText(v.zahlen[k]) })))));
+
+    const produktListe = el('ul', { class: 'liste' }, v.produkte.length ? v.produkte.map((p) => {
+      const cb = el('input', { type: 'checkbox', checked: p.gewaehlt });
+      cb.addEventListener('change', () => {
+        wahl = wahl.filter((x) => x !== p.produkt);
+        if (cb.checked) wahl.push(p.produkt);
+      });
+      return el('li', {}, el('label', { style: { display: 'flex', gap: '10px', alignItems: 'center', flex: '1' } }, cb,
+        el('span', { text: p.produkt }), el('span', { class: 'hinweistext', text: `${zahl(p.anzahl, 0)}×${p.vorschlag ? ' · Vorschlag' : ''}` })));
+    }) : el('li', { class: 'hinweistext', text: 'Keine Datenblöcke ohne AKS.' }));
+
+    const anlagen = v.anlagen.length ? el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle' },
+      el('thead', {}, el('tr', {}, [['Anlage'], ['Teilanlagen', 'zahl'], ['Bauteile', 'zahl']].map(([t, k]) => el('th', { text: t, class: k })))),
+      el('tbody', {}, v.anlagen.map((a) => el('tr', {}, el('td', { text: a.name }),
+        el('td', { class: 'zahl', text: zahl(a.teilanlagen, 0) }), el('td', { class: 'zahl', text: zahl(a.bauteile, 0) }))))))
+      : null;
+
+    const importKnopf = knopf('Jetzt importieren', (ev) => {
+      const z = v.zahlen;
+      const n = (k) => (z[k]?.neu || 0);
+      if (!confirm(`Import ausführen?\n\n${n('anlagen')} Anlagen, ${n('teilanlagen')} Teilanlagen, ${n('bauteile')} Bauteile mit AKS `
+        + `und ${n('armaturen')} Armaturen werden neu angelegt; vorhandene behalten Lage und eigene Angaben.`)) return;
+      lauf(true, ev.currentTarget);
+    }, 'primaer');
+
+    setze(ergebnis,
+      abschnitt(ausgefuehrt ? 'Ergebnis des Imports' : 'Vorschau (noch nichts geändert)',
+        v.katalog ? null : el('p', { class: 'warnung', text: 'Ohne Katalog heißen Anlagen und Bauteile nur nach ihren Kürzeln.' }),
+        zahlen,
+        v.typen_neu.length ? el('p', { class: 'hinweistext', text: `Neue Bauteiltypen: ${v.typen_neu.join(', ')}` }) : null,
+        el('h4', { text: 'Pläne' }), plaene,
+        anlagen ? el('h4', { text: 'Anlagen' }) : null, anlagen,
+        v.warnungen_gesamt ? el('details', {},
+          el('summary', { text: `${v.warnungen_gesamt} Hinweise` }),
+          el('ul', { class: 'liste' }, v.warnungen.map((w) => el('li', { text: w }))),
+          v.warnungen_gesamt > v.warnungen.length ? el('p', { class: 'hinweistext', text: `… und ${v.warnungen_gesamt - v.warnungen.length} weitere` }) : null)
+          : null),
+      abschnitt('Armaturen ohne AKS',
+        el('p', { class: 'hinweistext', text: 'Datenblöcke ohne AKS-Nummer. Nur angehakte Produkte werden als Bauteil übernommen (Kennung fortlaufend, z. B. EPH-0001). Nach Änderung „Vorschau aktualisieren“.' }),
+        produktListe),
+      el('div', { class: 'knoepfe' }, knopf(ausgefuehrt ? 'Neue Vorschau' : 'Vorschau aktualisieren', (ev) => lauf(false, ev.currentTarget)),
+        ausgefuehrt ? null : importKnopf));
+  };
+
+  setze(ziel,
+    abschnitt('AKS-Katalog',
+      el('p', { class: 'hinweistext', text: 'Stammdaten-Katalog des Anlagenkennzeichnungssystems (Excel): Kürzel → Klartext, z. B. WSA → Wasseranlage, KWZ → Kaltwasserzähler. Gilt für alle Gebäude; liegt nur in der Datenbank des Add-ons.' }),
+      el('p', { text: katalog.vorhanden
+        ? `${katalog.anlagen} Anlagen · ${katalog.teilanlagen} Teilanlagen · ${katalog.komponenten} Komponenten${katalog.dateiname ? ` – ${katalog.dateiname}` : ''}${katalog.hochgeladen_am ? `, ${datum(katalog.hochgeladen_am)}` : ''}`
+        : 'Noch kein Katalog geladen.' }),
+      el('div', { class: 'knoepfe' }, hoch, datei)),
+    abschnitt('Import aus TGA-Plänen',
+      el('p', { class: 'hinweistext', text: 'Liest die AKS-Kennzeichnungen und Bauteil-Datenblöcke aller aktiven TGA-Pläne dieses Gebäudes: Anlage → Teilanlage als Anlagenstruktur, Komponenten als Bauteile mit der AKS als Kennung. Ein erneuter Import (z. B. nach neuer Planrevision) legt nur Neues an und aktualisiert Produkt/DN/Fabrikat – Lage, Zugang und eigene Angaben bleiben.' }),
+      el('div', { class: 'knoepfe' }, vorschauKnopf)),
+    ergebnis);
 }
 
 // --- Etiketten ---------------------------------------------------------------

@@ -1,0 +1,233 @@
+"""AKS-Import: Zerlegen, Katalog, Auslesen aus DXF, Vorschau/Import über die API.
+
+Nur synthetische Daten – echte Pläne und der echte Katalog gehören nicht ins Repository.
+"""
+
+from __future__ import annotations
+
+import io
+
+import ezdxf
+import openpyxl
+import pytest
+
+from app.aks_katalog import lese_katalog
+from app.cad.aks import aus_kennzeichnung, aus_stlb, lese_aks, ort_schluessel, stufen
+from conftest import UTM_X, UTM_Y, baue_test_dxf, warte_auf_plan
+
+_KENNZ = ["BEREICH", "ETAGE", "RAUM", "ANL", "AN", "TEI", "TN", "KOM", "KNR"]
+_DATEN = ["1-BAUTEIL", "3-PRODUKT", "DN", "2-FABRIKAT", "4-TYP", "10-STLBNUM"]
+
+
+def baue_tga_dxf(pfad) -> None:
+    """TGA-Plan in mm (wie die Elbphilharmonie-Wasserpläne) mit Kennzeichnungen und Datenblöcken."""
+    baue_test_dxf(pfad, einheit_mm=True, mit_xref=False)
+    doc = ezdxf.readfile(pfad)
+    msp = doc.modelspace()
+    kb = doc.blocks.new("OBJEKTBLOCK")
+    for i, t in enumerate(_KENNZ):
+        kb.add_attdef(t, (0, -i * 100))
+    db_ = doc.blocks.new("CTS_CAFM2")
+    for i, t in enumerate(_DATEN):
+        db_.add_attdef(t, (0, -i * 100))
+
+    def p(x, y):
+        return (UTM_X * 1000 + x * 1000, UTM_Y * 1000 + y * 1000)
+
+    def kennz(x, y, raum, anl, an, tei="---", tn="---", kom="---", knr="---"):
+        ref = msp.add_blockref("OBJEKTBLOCK", p(x, y), dxfattribs={"layer": "000_BLO_AKS_KN_S"})
+        ref.add_auto_attribs(dict(zip(_KENNZ, ["A", "00", raum, anl, an, tei, tn, kom, knr])))
+
+    def daten(x, y, bauteil, produkt, dn="*", stlb="*", fabrikat="*", typ="*"):
+        ref = msp.add_blockref("CTS_CAFM2", p(x, y), dxfattribs={"layer": "000_CAFM"})
+        ref.add_auto_attribs(dict(zip(_DATEN, [bauteil, produkt, dn, fabrikat, typ, stlb])))
+
+    kennz(4, 4.8, "011", "WSA", "005", "KWL", "002", "KWZ", "003")
+    daten(4.5, 4, "GZW", "Wasserzähler", "40", "A00011WSA005KWL002KWZ003", "Sensus")
+    daten(15, 8, "GZW", "Wasserzähler", "40", "A00099WSA005KWL002KWZ003")     # Dublette weit weg
+    kennz(2, 2, "010", "WSA", "005")                                           # nur Anlage
+    kennz(6, 6, "012", "WSA", "005", "DLE", "001")                             # Komponente auf Teilanlagen-Stufe
+    kennz(7, 7, "013", "WSA", "005", "ZIL", "001", "PUM", "001")               # ohne Datenblock
+    daten(8, 3, "GSV", "Absperrventil", "20")
+    daten(8.1, 3, "GSV", "Absperrventil", "20")
+    daten(9, 3, "SSV", "Durchgangsventil", "15")
+    daten(10, 3, "DMG", "Druckminderer", "25")
+    doc.saveas(pfad)
+
+
+def baue_katalog() -> bytes:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Stammdaten"
+    ws.append(["AKS Stammdaten"])
+    ws.append([])
+    ws.append(["Kostengruppe nach DIN 276", "Kurzzeichen\n Anlage", " Bezeichnung Anlage", "Kurzzeichen\n Teilanlage",
+               "Bezeichnung Teilanlage", "Kurzzeichen\n Komponente", "Klartext Komponente",
+               "FM-relevante Komponenten", "Abstimmung 2010", "Bemerkung", "Status"])
+    ws.append([412, "WSA", "Wasseranlage", "KWL", "Kaltwasserleitung", "KWZ", "Kaltwasserzähler", "X", None, "egal", "ok"])
+    ws.append([None, None, None, "ZIL", "Zirkulationsleitung", "PUM", "Pumpe", None, "X"])
+    ws.append([None, None, None, None, None, "DLE", "Durchlauferhitzer"])
+    ws.append([None, None, None, None, None, "KWZ", "doppelt – zählt nicht"])
+    ws.append([420, "HZA", "Heizungsanlage", "VTL", "Verteilung", "PUM", "Heizungspumpe", "X"])
+    puffer = io.BytesIO()
+    wb.save(puffer)
+    return puffer.getvalue()
+
+
+# --- Zerlegen ------------------------------------------------------------------
+
+def test_aks_zerlegen():
+    assert aus_kennzeichnung({"ANL": "WSA", "AN": "005", "TEI": "KWL", "TN": "002", "KOM": "KWZ", "KNR": "003",
+                              "BEREICH": "a", "ETAGE": "001", "RAUM": "011"}) == ("WSA005KWL002KWZ003", "A-01-011")
+    assert aus_kennzeichnung({"ANL": "WSA", "AN": "5", "TEI": "---", "TN": "---", "KOM": "KWZ", "KNR": "001"})[0] == "WSA005"
+    assert aus_kennzeichnung({"ANL": "WSA", "AN": "x"})[0] == ""
+    assert aus_stlb("A00123WSA001KWL002KWZ003") == ("WSA001KWL002KWZ003", "A-00-123")
+    assert aus_stlb("K01205bWSA009KWL001------") == ("WSA009KWL001", "K-01-205b")
+    assert aus_stlb("PU123aWSA099HYS001") == ("WSA099HYS001", "P-U1-23a")
+    assert aus_stlb("*") == ("", "")
+    assert stufen("WSA005KWL002KWZ003") == ["WSA005", "KWL002", "KWZ003"]
+    assert stufen("WSA02") == []
+    assert ort_schluessel("A-03-021") == ort_schluessel("a-3-21") == ("A", "03", "21")
+    assert ort_schluessel("EG-101") is None
+
+
+def test_lese_aks_aus_dxf(tmp_path):
+    pfad = tmp_path / "tga.dxf"
+    baue_tga_dxf(pfad)
+    erg = lese_aks(ezdxf.readfile(pfad).modelspace())
+    assert len(erg["kennzeichnungen"]) == 4
+    assert len(erg["datenbloecke"]) == 6
+    d = erg["datenbloecke"][0]
+    assert d["a"]["STLBNUM"] == "A00011WSA005KWL002KWZ003" and d["a"]["BAUTEIL"] == "GZW"   # Präfix 10- entfernt
+    assert d["x"] == pytest.approx(UTM_X * 1000 + 4500) and d["h"]
+
+
+def test_katalog_lesen():
+    zeilen = lese_katalog(baue_katalog())
+    assert ("anlage", "WSA", "WSA", "Wasseranlage", "412", 0) in zeilen
+    assert ("teilanlage", "WSA", "ZIL", "Zirkulationsleitung", "412", 0) in zeilen
+    assert ("komponente", "WSA", "KWZ", "Kaltwasserzähler", "412", 1) in zeilen     # erster Eintrag zählt
+    assert ("komponente", "WSA", "PUM", "Pumpe", "412", 1) in zeilen                # FM aus zweiter FM-Spalte
+    assert ("komponente", "WSA", "DLE", "Durchlauferhitzer", "412", 0) in zeilen
+    assert ("komponente", "HZA", "PUM", "Heizungspumpe", "420", 1) in zeilen
+    with pytest.raises(ValueError):
+        lese_katalog(b"PK\x03\x04kaputt")
+
+
+# --- API -----------------------------------------------------------------------
+
+def _plan(client, gid, pfad, art):
+    with open(pfad, "rb") as f:
+        r = client.post("/api/plaene", data={"geschoss_id": gid, "art": art}, files={"datei": (pfad.name, f)})
+    assert r.status_code == 202, r.text
+    plan = warte_auf_plan(client, r.json()["id"])
+    assert plan["status"] == "fertig", plan
+    return plan
+
+
+@pytest.fixture
+def eg_mit_tga(client, test_dxf, tmp_path):
+    gid = client.post("/api/geschosse", json={"gebaeude_id": 1, "name": "Erdgeschoss", "kurz": "EG"}).json()["id"]
+    _plan(client, gid, test_dxf, "architektur")
+    tga = tmp_path / "tga.dxf"
+    baue_tga_dxf(tga)
+    plan = _plan(client, gid, tga, "tga-san")
+    from app import db
+    with db.verbindung() as conn:   # Raum im AKS-Format (ohne führende Null)
+        conn.execute("INSERT INTO raeume (geschoss_id, nummer, name, x, y) VALUES (?, 'A-00-11', 'Technik', 0, 0)", (gid,))
+    return gid, plan
+
+
+def _bauteil(client, k):
+    return client.get(f"/api/bauteile/kennung/{k}").json()
+
+
+def test_aks_import(client, eg_mit_tga):
+    gid, plan = eg_mit_tga
+    assert plan["aks"] == {"kennzeichnungen": 4, "datenbloecke": 6}
+    assert plan["aktiv"]
+
+    # ohne Katalog: Kürzel als Namen, Warnung
+    v = client.post("/api/aks/vorschau", json={"gebaeude_id": 1}).json()
+    assert v["katalog"] is False and any("Kein AKS-Katalog" in w for w in v["warnungen"])
+
+    assert client.post("/api/aks/katalog", files={"datei": ("x.txt", b"hallo")}).status_code == 415
+    k = client.post("/api/aks/katalog", files={"datei": ("aks.xlsx", baue_katalog())}).json()
+    assert (k["vorhanden"], k["anlagen"], k["teilanlagen"], k["komponenten"]) == (True, 2, 3, 4)
+    assert client.get("/api/aks/katalog").json()["dateiname"] == "aks.xlsx"
+
+    v = client.post("/api/aks/vorschau", json={"gebaeude_id": 1}).json()
+    assert v["zahlen"]["anlagen"] == {"neu": 1}
+    assert v["zahlen"]["teilanlagen"] == {"neu": 2}
+    assert v["zahlen"]["bauteile"] == {"neu": 3}
+    assert v["zahlen"]["armaturen"] == {"neu": 3}            # 2 Absperrventile + Druckminderer
+    produkte = {p["produkt"]: p for p in v["produkte"]}
+    assert produkte["Absperrventil"]["anzahl"] == 2 and produkte["Absperrventil"]["gewaehlt"]
+    assert not produkte["Durchgangsventil"]["gewaehlt"]
+    assert any("WSA005KWL002KWZ003 steht mehrfach" in w for w in v["warnungen"])
+    assert any("DLE steht im Plan auf Teilanlagen-Stufe" in w for w in v["warnungen"])
+    assert v["anlagen"] == [{"aks": "WSA005", "name": "WSA005 Wasseranlage", "teilanlagen": 2, "bauteile": 3}]
+    # Vorschau ändert nichts
+    assert client.get("/api/anlagen", params={"gebaeude_id": 1}).json() == []
+    assert client.get("/api/bauteile", params={"gebaeude_id": 1}).json() == []
+
+    erg = client.post("/api/aks/import", json={"gebaeude_id": 1}).json()
+    assert erg["zahlen"] == v["zahlen"]
+    anlagen = {a["name"]: a for a in client.get("/api/anlagen", params={"gebaeude_id": 1}).json()}
+    wsa = anlagen["WSA005 Wasseranlage"]
+    assert wsa["aks"] == "WSA005" and wsa["gewerk"] == "HLS" and "EG A-00-010" in wsa["beschreibung"]
+    assert anlagen["KWL002 Kaltwasserleitung"]["eltern_id"] == wsa["id"]
+
+    szene = client.get("/api/szene").json()
+    typen = {t["id"]: t for t in szene["typen"]}
+    ox, oy = szene["gebaeude"]["origin_x"], szene["gebaeude"]["origin_y"]
+    z = _bauteil(client, "WSA005KWL002KWZ003")
+    assert typen[z["typ_id"]]["schluessel"] == "zaehler"
+    assert z["anlage_id"] == anlagen["KWL002 Kaltwasserleitung"]["id"]
+    assert (z["x"], z["y"]) == pytest.approx((UTM_X + 4.5 - ox, UTM_Y + 4 - oy), abs=1e-3)   # Lage aus dem Datenblock
+    assert z["raum"] == "A-00-11"
+    assert z["zugang"] and z["quelle"] == "aks"
+    assert z["felder"] == {"Ort (AKS)": "A-00-011", "Produkt": "Wasserzähler", "DN": "40", "Fabrikat": "Sensus",
+                           "FM-relevant": "ja", "Medium": "Kaltwasser"}
+    dle = _bauteil(client, "WSA005DLE001")
+    assert dle["anlage_id"] == wsa["id"] and dle["name"] == "Durchlauferhitzer"
+    assert typen[dle["typ_id"]]["symbol"] == "DLE" and typen[dle["typ_id"]]["schluessel"] == "aks-dle"
+    pum = _bauteil(client, "WSA005ZIL001PUM001")
+    assert typen[pum["typ_id"]]["schluessel"] == "pumpe" and pum["raum"] == "A-00-013"
+    armaturen = sorted((b for b in client.get("/api/bauteile", params={"gebaeude_id": 1}).json()
+                        if b["kennung"].startswith("LH-")), key=lambda b: b["kennung"])
+    assert [b["name"] for b in armaturen] == ["Absperrventil DN 20", "Absperrventil DN 20", "Druckminderer DN 25"]
+    assert [typen[b["typ_id"]]["schluessel"] for b in armaturen] == ["schieber", "schieber", "druckminderer"]
+    assert _bauteil(client, armaturen[0]["kennung"])["quelle"].startswith(f"plan:{gid}:")
+
+    # von Hand gepflegt: EM-Zähler, Lage – bleibt beim erneuten Import
+    r = client.patch(f"/api/bauteile/{z['id']}", json={
+        "version": z["version"], "x": 1.0, "felder": {**z["felder"], "EM-Zähler": "KWZ999", "DN": "50"}})
+    assert r.status_code == 200, r.text
+    erg = client.post("/api/aks/import", json={"gebaeude_id": 1}).json()
+    assert erg["zahlen"]["anlagen"] == {"vorhanden": 1}
+    assert erg["zahlen"]["bauteile"] == {"geaendert": 1, "unveraendert": 2}    # DN kommt aus dem Plan zurück
+    assert erg["zahlen"]["armaturen"] == {"unveraendert": 3}
+    z2 = _bauteil(client, "WSA005KWL002KWZ003")
+    assert z2["x"] == 1.0 and z2["felder"]["EM-Zähler"] == "KWZ999" and z2["felder"]["DN"] == "40"
+    assert z2["historie"][0]["aktion"] == "aus Plan aktualisiert"
+    assert client.get("/api/suche", params={"q": "KWZ999"}).json()["bauteile"][0]["kennung"] == "WSA005KWL002KWZ003"
+
+    # weitere Produkte gezielt dazunehmen
+    erg = client.post("/api/aks/import", json={"gebaeude_id": 1, "produkte": ["Durchgangsventil"]}).json()
+    assert erg["zahlen"]["armaturen"] == {"neu": 1}
+    assert len(client.get("/api/bauteile", params={"gebaeude_id": 1}).json()) == 7
+
+
+def test_aks_import_ueberspringt_plan_mit_falschem_massstab(client, eg_mit_tga):
+    _, plan = eg_mit_tga
+    assert client.patch(f"/api/plaene/{plan['id']}", json={"einheit_faktor": 1.0}).status_code == 200
+    v = client.post("/api/aks/vorschau", json={"gebaeude_id": 1}).json()
+    assert "liegen im Grundriss" in v["plaene"][0]["uebersprungen"]
+    assert v["zahlen"]["bauteile"] == {}
+
+
+def test_aks_nur_fuer_bearbeiter(client, daten, monkeypatch):
+    monkeypatch.setenv("GN_BEARBEITER", "jemand_anders")
+    assert client.post("/api/aks/vorschau", json={"gebaeude_id": 1}).status_code == 403
+    assert client.get("/api/aks/katalog").status_code == 200

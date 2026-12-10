@@ -1,0 +1,543 @@
+"""AKS-Import: Anlagen und Bauteile aus den TGA-Plänen eines Gebäudes übernehmen.
+
+Quelle sind die aktiven, umgewandelten TGA-Pläne (alle Arten außer Architektur) mit
+``aks.json`` (siehe ``cad/aks.py``). Ablauf je AKS, z. B. ``WSA001KWL002KWZ003``:
+
+- ``WSA001`` -> Anlage „WSA001 Wasseranlage“ (Name aus dem Katalog), ``anlagen.aks``
+- ``WSA001KWL002`` -> Teilanlage „KWL002 Kaltwasserleitung“ darunter
+- dreistufige AKS -> Bauteil mit **Kennung = AKS**, Typ nach Komponenten-Kürzel,
+  Lage aus dem Datenblock (sonst aus der Kennzeichnung), Raum aus dem AKS-Ort
+- zweistufige AKS mit Datenblock (oder Komponenten-Kürzel auf Teilanlagen-Stufe,
+  z. B. ``WSA001DLE001``) -> ebenfalls Bauteil
+- Kennzeichnungen nur auf Anlagen-/Teilanlagen-Stufe -> Ort in der Beschreibung
+
+Armaturen **ohne** AKS (Datenblöcke ohne STLBNUM) werden nur für die gewählten
+Produkte übernommen, Kennung ``<Kürzel>-0001`` fortlaufend, Herkunft in
+``bauteile.quelle = plan:<geschoss_id>:<handle>``.
+
+Erneuter Import ändert **keine Lage** und keine Angaben, die man von Hand pflegt
+(Name, Typ, Anlage, Zugang …) – nur die Plan-Felder (Ort, Produkt, DN, Fabrikat, Typ).
+Die Vorschau führt denselben Code aus und rollt danach zurück.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+
+import numpy as np
+
+from . import db, kennung
+from .cad.aks import aus_kennzeichnung, aus_stlb, ort_schluessel, stufen
+from .cad.geometrie_format import Transformation, lade_meta
+from .jobs import plan_ordner
+
+ZUGANG = "noch nicht erfasst (aus TGA-Plan übernommen)"
+#: Vorauswahl der Armaturen ohne AKS (Rico: Absperrventile, Kugelhähne, Absperrklappen, Druckminderer)
+VORSCHLAG = re.compile(r"absperr|kugelhahn|schieber|druckminder|^klappe", re.IGNORECASE)
+_SCHIEBER = re.compile(r"absperr|kugelhahn|schieber|^klappe", re.IGNORECASE)
+_ZAEHLER = {"KWZ": "Kaltwasser", "WWZ": "Warmwasser", "WMZ": "Wärme", "KMZ": "Kälte", "GAZ": "Gas",
+            "ELZ": "Strom", "DFZ": "Durchfluss"}
+#: Felder, die ein erneuter Import aktualisiert (alles andere pflegt man von Hand)
+PLAN_FELDER = ("Ort (AKS)", "Produkt", "DN", "Fabrikat", "Typ", "FM-relevant")
+_TYP_FELDER = ["Produkt", "DN", "Fabrikat", "Typ"]
+_KG = {  # erste zwei Ziffern der Kostengruppe -> (Gewerk, Farbe)
+    "41": ("HLS", "#1f6fb4"), "42": ("HLS", "#c0392b"), "43": ("RLT", "#0f7c8c"),
+    "44": ("ELT", "#b8860b"), "45": ("ELT", "#6d4c41"), "46": ("FÖR", "#5f6368"),
+    "47": ("HLS", "#2a8a2a"), "48": ("MSR", "#6a3fa0"),
+}
+MAX_WARNUNGEN = 300
+RAUM_RADIUS_M = 12.0
+GLEICHE_STELLE_M = 0.02     # Armatur ohne Handle-Treffer: gleiche Stelle = gleiches Bauteil
+MEHRFACH_M = 3.0            # gleiche AKS weiter auseinander -> Warnung
+RAND_M = 15.0               # Plausibilität: Lage höchstens so weit außerhalb des Grundrisses
+
+
+def _w(a: dict | None, k: str) -> str:
+    v = ((a or {}).get(k) or "").strip()
+    return "" if v in ("", "*", "-", "---") else v
+
+
+def _kg_info(kg: str) -> tuple[str, str]:
+    return _KG.get((kg or "")[:2], ("", "#5f6368"))
+
+
+class Katalog:
+    def __init__(self, conn):
+        self.anlagen: dict[str, tuple[str, str]] = {}
+        self.teil: dict[tuple[str, str], str] = {}
+        self.kom: dict[tuple[str, str], tuple[str, int, str]] = {}
+        self.teil_g: dict[str, str] = {}
+        self.kom_g: dict[str, tuple[str, int, str]] = {}
+        for r in conn.execute("SELECT art, anlage, kuerzel, name, kg, fm FROM aks_katalog ORDER BY id"):
+            if r["art"] == "anlage":
+                self.anlagen[r["kuerzel"]] = (r["name"], r["kg"])
+            elif r["art"] == "teilanlage":
+                self.teil[(r["anlage"], r["kuerzel"])] = r["name"]
+                self.teil_g.setdefault(r["kuerzel"], r["name"])
+            else:
+                self.kom[(r["anlage"], r["kuerzel"])] = (r["name"], r["fm"], r["kg"])
+                self.kom_g.setdefault(r["kuerzel"], (r["name"], r["fm"], r["kg"]))
+
+    @property
+    def leer(self) -> bool:
+        return not self.anlagen
+
+    def anlage(self, a: str) -> tuple[str, str] | None:
+        return self.anlagen.get(a)
+
+    def teilanlage(self, a: str, t: str) -> str | None:
+        return self.teil.get((a, t)) or self.teil_g.get(t)
+
+    def komponente(self, a: str, k: str) -> tuple[str, int, str] | None:
+        return self.kom.get((a, k)) or self.kom_g.get(k)
+
+    def ist_komponente_statt_teilanlage(self, a: str, t: str) -> bool:
+        return self.teilanlage(a, t) is None and self.komponente(a, t) is not None
+
+
+@dataclass
+class Fund:
+    aks: str
+    plan: dict
+    x: float
+    y: float
+    h: str
+    ort: str
+    daten: dict | None       # Attribute des Datenblocks (None = nur Kennzeichnung)
+
+
+class _Raeume:
+    def __init__(self, conn, gebaeude_id: int):
+        self.je_geschoss: dict[int, list[tuple[str, float, float]]] = defaultdict(list)
+        self.ort: dict[tuple, str] = {}
+        for r in conn.execute(
+            "SELECT r.geschoss_id, r.nummer, r.x, r.y FROM raeume r JOIN geschosse g ON g.id = r.geschoss_id "
+            "WHERE g.gebaeude_id=? ORDER BY r.id", (gebaeude_id,),
+        ):
+            self.je_geschoss[r["geschoss_id"]].append((r["nummer"], r["x"], r["y"]))
+            k = ort_schluessel(r["nummer"])
+            if k:
+                self.ort.setdefault((r["geschoss_id"], k), r["nummer"])
+                self.ort.setdefault((None, k), r["nummer"])
+
+    def fuer_ort(self, geschoss_id: int, ort: str) -> str:
+        k = ort_schluessel(ort)
+        if not k:
+            return ort
+        return self.ort.get((geschoss_id, k)) or self.ort.get((None, k)) or ort
+
+    def naechster(self, geschoss_id: int, x: float, y: float) -> str:
+        best, d_best = "", RAUM_RADIUS_M
+        for nummer, rx, ry in self.je_geschoss.get(geschoss_id, ()):
+            d = math.hypot(rx - x, ry - y)
+            if d < d_best:
+                best, d_best = nummer, d
+        return best
+
+
+class Import:
+    """Ein Lauf (Vorschau oder Import) für ein Gebäude."""
+
+    def __init__(self, conn, gebaeude_id: int, produkte: list[str] | None, benutzer: str):
+        self.conn = conn
+        self.gid = gebaeude_id
+        self.produkte_wahl = None if produkte is None else set(produkte)
+        self.benutzer = benutzer
+        self.jetzt = db.jetzt()
+        self.warnungen: list[str] = []
+        self.anzahl_warnungen = 0
+        self._gewarnt: set = set()
+        self._gezaehlt: set[str] = set()
+        self.zahlen = {k: Counter() for k in ("anlagen", "teilanlagen", "bauteile", "armaturen")}
+        self.typen_neu: list[str] = []
+        self.produkte: Counter = Counter()
+        self.plaene: list[dict] = []
+        self.baum: dict[str, dict] = {}
+
+    # --- Hilfen ------------------------------------------------------------
+
+    def warne(self, text: str, schluessel=None) -> None:
+        if schluessel is not None:
+            if schluessel in self._gewarnt:
+                return
+            self._gewarnt.add(schluessel)
+        self.anzahl_warnungen += 1
+        if len(self.warnungen) < MAX_WARNUNGEN:
+            self.warnungen.append(text)
+
+    def _historie(self, bid: int, aktion: str, details: dict) -> None:
+        self.conn.execute(
+            "INSERT INTO historie (bauteil_id, benutzer, zeit, aktion, details) VALUES (?,?,?,?,?)",
+            (bid, self.benutzer, self.jetzt, aktion, json.dumps(details, ensure_ascii=False)),
+        )
+
+    def _typ(self, schluessel: str, name: str, gewerk: str = "", symbol: str = "?", farbe: str = "#5f6368",
+             felder: list[str] | None = None) -> int:
+        if schluessel in self.typen:
+            return self.typen[schluessel]
+        sort = self.conn.execute("SELECT COALESCE(MAX(sortierung), 0) + 10 FROM bauteiltypen").fetchone()[0]
+        cur = self.conn.execute(
+            "INSERT INTO bauteiltypen (schluessel, name, gewerk, symbol, farbe, felder, sortierung) VALUES (?,?,?,?,?,?,?)",
+            (schluessel, name[:60], gewerk, symbol[:4] or "?", farbe, json.dumps(felder or _TYP_FELDER, ensure_ascii=False), sort),
+        )
+        self.typen[schluessel] = cur.lastrowid
+        self.typen_neu.append(name)
+        return cur.lastrowid
+
+    # --- Ablauf ------------------------------------------------------------
+
+    def lauf(self) -> dict:
+        conn = self.conn
+        geb = conn.execute("SELECT * FROM gebaeude WHERE id=?", (self.gid,)).fetchone()
+        if geb is None:
+            raise LookupError("Gebäude nicht gefunden.")
+        self.geb = geb
+        self.kat = Katalog(conn)
+        if self.kat.leer:
+            self.warne("Kein AKS-Katalog geladen – Anlagen, Teilanlagen und Bauteile heißen nur nach ihren Kürzeln.")
+        self.typen = {r["schluessel"]: r["id"] for r in conn.execute("SELECT id, schluessel FROM bauteiltypen")}
+        self.raeume = _Raeume(conn, self.gid)
+        self.anlagen_aks = {r["aks"]: r["id"] for r in conn.execute(
+            "SELECT id, aks FROM anlagen WHERE gebaeude_id=? AND aks IS NOT NULL", (self.gid,))}
+
+        funde, ohne_aks = self._lese_plaene()
+        nach_aks: dict[str, list[Fund]] = defaultdict(list)
+        for f in funde:
+            nach_aks[f.aks].append(f)
+
+        # Orte der Kennzeichnungen auf Anlagen-/Teilanlagen-Stufe -> Beschreibung
+        self.orte: dict[str, list[str]] = defaultdict(list)
+        for aks, liste in nach_aks.items():
+            if len(stufen(aks)) < 3 and not any(f.daten for f in liste):
+                for f in liste:
+                    o = f"{f.plan['geschoss_kurz']} {f.ort}".strip()
+                    if o not in self.orte[aks]:
+                        self.orte[aks].append(o)
+
+        for aks in sorted(nach_aks):
+            self._aks(aks, nach_aks[aks])
+        self._armaturen(ohne_aks)
+        return self.bericht()
+
+    def _lese_plaene(self) -> tuple[list[Fund], list[tuple[dict, dict, float, float]]]:
+        conn = self.conn
+        if self.geb["origin_x"] is None:
+            raise ValueError("Für dieses Gebäude ist noch kein Plan umgewandelt.")
+        ox, oy = self.geb["origin_x"], self.geb["origin_y"]
+        rahmen = self._grundrisse(ox, oy)
+        funde: list[Fund] = []
+        ohne: list[tuple[dict, dict, float, float]] = []
+        for p in conn.execute(
+            "SELECT p.*, g.kurz AS geschoss_kurz, g.sortierung AS geschoss_sort FROM plaene p "
+            "JOIN geschosse g ON g.id = p.geschoss_id WHERE g.gebaeude_id=? AND p.aktiv=1 AND p.status='fertig' "
+            "AND p.art<>'architektur' ORDER BY g.sortierung, p.id", (self.gid,),
+        ):
+            plan = dict(p)
+            info = {"id": plan["id"], "dateiname": plan["dateiname"], "geschoss": plan["geschoss_kurz"],
+                    "art": plan["art"], "kennzeichnungen": 0, "datenbloecke": 0, "uebersprungen": ""}
+            self.plaene.append(info)
+            pfad = plan_ordner(plan["id"]) / "aks.json"
+            if not pfad.exists():
+                meta = json.loads(plan["meta"] or "{}")
+                if "aks" not in meta:
+                    info["uebersprungen"] = "keine AKS-Daten (vor 0.6.0 umgewandelt? → „Neu umwandeln“)"
+                continue
+            daten = json.loads(pfad.read_text(encoding="utf-8"))
+            kennz, bloecke = daten.get("kennzeichnungen", []), daten.get("datenbloecke", [])
+            info["kennzeichnungen"], info["datenbloecke"] = len(kennz), len(bloecke)
+            alle = kennz + bloecke
+            if not alle:
+                continue
+            t = Transformation(plan["einheit_faktor"] or 1.0, plan["drehung_grad"], plan["versatz_x"],
+                               plan["versatz_y"], ox, oy)
+            xy = t.punkte(np.array([[e["x"], e["y"]] for e in alle], dtype=np.float64))
+            r = rahmen.get(plan["geschoss_id"])
+            if r is not None and len(alle) >= 5:
+                innen = ((xy[:, 0] >= r[0] - RAND_M) & (xy[:, 0] <= r[2] + RAND_M)
+                         & (xy[:, 1] >= r[1] - RAND_M) & (xy[:, 1] <= r[3] + RAND_M)).mean()
+                if innen < 0.5:
+                    info["uebersprungen"] = (f"nur {innen:.0%} der Kennzeichnungen liegen im Grundriss – "
+                                             "Maßstab/Versatz im Layer-Dialog prüfen")
+                    self.warne(f"{plan['geschoss_kurz']} {plan['dateiname']}: {info['uebersprungen']}.")
+                    continue
+            unlesbar = 0
+            for i, e in enumerate(alle):
+                x, y = float(xy[i, 0]), float(xy[i, 1])
+                if i < len(kennz):
+                    aks, ort = aus_kennzeichnung(e["a"])
+                    if not aks:
+                        unlesbar += 1
+                        continue
+                    funde.append(Fund(aks, plan, x, y, e.get("h", ""), ort, None))
+                else:
+                    aks, ort = aus_stlb(e["a"].get("STLBNUM", ""))
+                    if aks:
+                        funde.append(Fund(aks, plan, x, y, e.get("h", ""), ort, e["a"]))
+                    else:
+                        ohne.append((plan, e, x, y))
+            if unlesbar:
+                self.warne(f"{plan['geschoss_kurz']}: {unlesbar} Kennzeichnungen ohne lesbare AKS übergangen.")
+        return funde, ohne
+
+    def _grundrisse(self, ox: float, oy: float) -> dict[int, tuple[float, float, float, float]]:
+        """Ausdehnung des aktiven Architekturplans je Geschoss in Gebäude-m."""
+        erg = {}
+        for p in self.conn.execute(
+            "SELECT p.* FROM plaene p JOIN geschosse g ON g.id = p.geschoss_id WHERE g.gebaeude_id=? "
+            "AND p.art='architektur' AND p.aktiv=1 AND p.status='fertig'", (self.gid,),
+        ):
+            try:
+                bbox = lade_meta(plan_ordner(p["id"])).get("bbox")
+            except (OSError, ValueError):
+                continue
+            if not bbox:
+                continue
+            t = Transformation(p["einheit_faktor"] or 1.0, p["drehung_grad"], p["versatz_x"], p["versatz_y"], ox, oy)
+            ecken = t.punkte(np.array([[bbox[0], bbox[1]], [bbox[2], bbox[1]], [bbox[2], bbox[3]], [bbox[0], bbox[3]]]))
+            erg[p["geschoss_id"]] = (*ecken.min(axis=0), *ecken.max(axis=0))
+        return erg
+
+    # --- Anlagen -----------------------------------------------------------
+
+    def _anlage(self, aks: str, eltern_id: int | None, name: str, kg: str, art: str) -> int:
+        if aks in self.anlagen_aks:
+            if aks not in self._gezaehlt:
+                self._gezaehlt.add(aks)
+                self.zahlen[art]["vorhanden"] += 1
+            return self.anlagen_aks[aks]
+        gewerk, farbe = _kg_info(kg)
+        if eltern_id is not None:
+            farbe = self.conn.execute("SELECT farbe FROM anlagen WHERE id=?", (eltern_id,)).fetchone()[0]
+        orte = self.orte.get(aks, [])
+        beschreibung = ("Kennzeichnung im Plan: " + ", ".join(orte[:20]) + (" …" if len(orte) > 20 else "")) if orte else ""
+        sort = self.conn.execute(
+            "SELECT COALESCE(MAX(sortierung) + 1, 0) FROM anlagen WHERE gebaeude_id=? AND eltern_id IS ?",
+            (self.gid, eltern_id)).fetchone()[0]
+        cur = self.conn.execute(
+            "INSERT INTO anlagen (gebaeude_id, name, gewerk, farbe, beschreibung, eltern_id, sortierung, aks) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (self.gid, name[:80], gewerk, farbe, beschreibung, eltern_id, sort, aks),
+        )
+        self.anlagen_aks[aks] = cur.lastrowid
+        self._gezaehlt.add(aks)
+        self.zahlen[art]["neu"] += 1
+        return cur.lastrowid
+
+    def _anlagen_fuer(self, teile: list[str], bis: int) -> int:
+        """Legt Anlage (und ggf. Teilanlage) an; gibt die ID der tiefsten an."""
+        a_code = teile[0][:3]
+        kat_a = self.kat.anlage(a_code)
+        if kat_a is None and not self.kat.leer:
+            self.warne(f"Anlagen-Kürzel {a_code} steht nicht im Katalog.", ("anl", a_code))
+        kg = kat_a[1] if kat_a else ""
+        name = f"{teile[0]} {kat_a[0]}".strip() if kat_a else teile[0]
+        aid = self._anlage(teile[0], None, name, kg, "anlagen")
+        self._baum(teile[0])
+        if bis >= 2:
+            t_code = teile[1][:3]
+            t_name = self.kat.teilanlage(a_code, t_code)
+            if t_name is None and not self.kat.leer:
+                self.warne(f"Teilanlagen-Kürzel {a_code}/{t_code} steht nicht im Katalog.", ("tei", a_code, t_code))
+            aid = self._anlage(teile[0] + teile[1], aid, f"{teile[1]} {t_name or ''}".strip(), kg, "teilanlagen")
+            self._baum(teile[0] + teile[1])
+        return aid
+
+    def _baum(self, aks: str, bauteil: bool = False) -> None:
+        """Übersicht je Anlage für den Bericht."""
+        e = self.baum.setdefault(aks[:6], {"aks": aks[:6], "teilanlagen": set(), "bauteile": 0})
+        if len(aks) >= 12:
+            e["teilanlagen"].add(aks[:12])
+        if bauteil:
+            e["bauteile"] += 1
+
+    # --- Bauteile mit AKS ----------------------------------------------------
+
+    def _aks(self, aks: str, liste: list[Fund]) -> None:
+        teile = stufen(aks)
+        if not teile:
+            return
+        a_code = teile[0][:3]
+        mit_daten = [f for f in liste if f.daten]
+        abweichung = len(teile) == 2 and self.kat.ist_komponente_statt_teilanlage(a_code, teile[1][:3])
+        if len(teile) == 1 or (len(teile) == 2 and not mit_daten and not abweichung):
+            self._anlagen_fuer(teile, len(teile))
+            return
+        if abweichung:
+            self.warne(f"{a_code}: Komponente {teile[1][:3]} steht im Plan auf Teilanlagen-Stufe (z. B. {aks}) – "
+                       "als Bauteil direkt unter der Anlage übernommen.", ("abw", a_code, teile[1][:3]))
+            anlage_id = self._anlagen_fuer(teile, 1)
+            k_code = teile[1][:3]
+        elif len(teile) == 2:
+            anlage_id = self._anlagen_fuer(teile, 2)
+            k_code = teile[1][:3]
+        else:
+            anlage_id = self._anlagen_fuer(teile, 2)
+            k_code = teile[2][:3]
+        self._baum(aks if len(teile) == 3 else teile[0], bauteil=True)
+
+        kandidaten = sorted(mit_daten or liste, key=lambda f: (f.plan["geschoss_sort"], f.plan["id"]))
+        f = kandidaten[0]
+        weit = [k for k in kandidaten[1:] if k.plan["geschoss_id"] != f.plan["geschoss_id"]
+                or math.hypot(k.x - f.x, k.y - f.y) > MEHRFACH_M]
+        if weit:
+            stellen = ", ".join(f"{k.plan['geschoss_kurz']} {k.ort}".strip() for k in [f, *weit][:4])
+            self.warne(f"{aks} steht mehrfach im Plan ({stellen}) – übernommen: {f.plan['geschoss_kurz']} {f.ort}".rstrip() + ".")
+
+        kat_k = self.kat.komponente(a_code, k_code)
+        if kat_k is None and len(teile) == 3 and not self.kat.leer:
+            self.warne(f"Komponenten-Kürzel {a_code}/{k_code} steht nicht im Katalog.", ("kom", a_code, k_code))
+        if len(teile) == 2 and not abweichung:
+            kat_name = self.kat.teilanlage(a_code, k_code)
+            fm = 0
+        else:
+            kat_name, fm = (kat_k[0], kat_k[1]) if kat_k else (None, 0)
+        kg = (self.kat.anlage(a_code) or ("", ""))[1] or (kat_k[2] if kat_k else "")
+        produkt = _w(f.daten, "PRODUKT")
+        name = kat_name or produkt or k_code
+        felder = {"Ort (AKS)": f.ort, "Produkt": produkt, "DN": _w(f.daten, "DN"),
+                  "Fabrikat": _w(f.daten, "FABRIKAT"), "Typ": _w(f.daten, "TYP"), "FM-relevant": "ja" if fm else ""}
+        felder = {k: v for k, v in felder.items() if v}
+
+        alt = self.conn.execute("SELECT * FROM bauteile WHERE kennung=?", (aks,)).fetchone()
+        if alt is not None:
+            self._aktualisiere(alt, felder, "bauteile", f.plan)
+            return
+        # Typ nach Komponenten-Kürzel
+        if k_code in _ZAEHLER or (k_code.endswith("Z") and "zähler" in (name or "").lower()):
+            typ_id = self._typ("zaehler", "Zähler")
+            if k_code in _ZAEHLER:
+                felder.setdefault("Medium", _ZAEHLER[k_code])
+        elif k_code == "PUM":
+            typ_id = self._typ("pumpe", "Pumpe")
+        elif k_code == "BSK":
+            typ_id = self._typ("bsk", "Brandschutzklappe")
+        else:
+            gewerk, farbe = _kg_info(kg)
+            typ_id = self._typ(f"aks-{k_code.lower()}", kat_name or produkt or k_code, gewerk, k_code, farbe)
+        raum = self.raeume.fuer_ort(f.plan["geschoss_id"], f.ort) if f.ort else \
+            self.raeume.naechster(f.plan["geschoss_id"], f.x, f.y)
+        self._neu(aks, name, typ_id, anlage_id, f.plan, f.x, f.y, raum, felder, "aks", "bauteile")
+
+    def _neu(self, k: str, name: str, typ_id: int, anlage_id, plan: dict, x: float, y: float, raum: str,
+             felder: dict, quelle: str, art: str) -> None:
+        cur = self.conn.execute(
+            """INSERT INTO bauteile (gebaeude_id, kennung, name, typ_id, anlage_id, geschoss_id, x, y, z, raum,
+                   zugang, beschreibung, status, felder, version, erstellt_von, erstellt_am, geaendert_von,
+                   geaendert_am, quelle)
+               VALUES (?,?,?,?,?,?,?,?,1.0,?,?,'','in_betrieb',?,1,?,?,?,?,?)""",
+            (self.gid, k, name[:120], typ_id, anlage_id, plan["geschoss_id"], round(x, 3), round(y, 3), raum[:80],
+             ZUGANG, json.dumps(felder, ensure_ascii=False), self.benutzer, self.jetzt, self.benutzer, self.jetzt, quelle),
+        )
+        self.conn.execute("DELETE FROM vorrat WHERE kennung=?", (k,))
+        self._historie(cur.lastrowid, "importiert", {"plan": plan["dateiname"], "kennung": k})
+        self.zahlen[art]["neu"] += 1
+
+    def _aktualisiere(self, alt, felder: dict, art: str, plan: dict) -> None:
+        if alt["gebaeude_id"] != self.gid:
+            self.warne(f"Kennung {alt['kennung']} gehört zu einem anderen Gebäude – übergangen.")
+            self.zahlen[art]["konflikt"] += 1
+            return
+        if alt["status"] == "entfernt":
+            self.zahlen[art]["entfernt"] += 1
+            return
+        vorher = json.loads(alt["felder"] or "{}")
+        nachher = dict(vorher)
+        for k in PLAN_FELDER:
+            if felder.get(k):
+                nachher[k] = felder[k]
+        if nachher == vorher:
+            self.zahlen[art]["unveraendert"] += 1
+            return
+        diff = {k: [vorher.get(k, ""), v] for k, v in nachher.items() if vorher.get(k) != v}
+        self.conn.execute(
+            "UPDATE bauteile SET felder=?, version=version+1, geaendert_von=?, geaendert_am=? WHERE id=?",
+            (json.dumps(nachher, ensure_ascii=False), self.benutzer, self.jetzt, alt["id"]),
+        )
+        self._historie(alt["id"], "aus Plan aktualisiert", {"plan": plan["dateiname"], "felder": diff})
+        self.zahlen[art]["geaendert"] += 1
+
+    # --- Armaturen ohne AKS --------------------------------------------------
+
+    def _armaturen(self, ohne: list[tuple[dict, dict, float, float]]) -> None:
+        for _, e, _, _ in ohne:
+            self.produkte[_w(e["a"], "PRODUKT") or "(ohne Produkt)"] += 1
+        wahl = self.produkte_wahl
+        if wahl is None:
+            wahl = {p for p in self.produkte if VORSCHLAG.search(p)}
+        self.gewaehlt = wahl
+        if not any(_w(e["a"], "PRODUKT") in wahl for _, e, _, _ in ohne):
+            return
+        vorhanden = {}
+        je_geschoss: dict[int, list] = defaultdict(list)
+        for r in self.conn.execute(
+            "SELECT * FROM bauteile WHERE gebaeude_id=? AND quelle LIKE 'plan:%'", (self.gid,)
+        ):
+            vorhanden[r["quelle"]] = r
+            je_geschoss[r["geschoss_id"]].append(r)
+        benutzt: set[int] = set()
+        for plan, e, x, y in ohne:
+            produkt = _w(e["a"], "PRODUKT")
+            if produkt not in wahl:
+                continue
+            dn = _w(e["a"], "DN")
+            felder = {"Produkt": produkt, "DN": dn, "Fabrikat": _w(e["a"], "FABRIKAT"), "Typ": _w(e["a"], "TYP")}
+            felder = {k: v for k, v in felder.items() if v}
+            name = f"{produkt} DN {dn}" if dn else produkt
+            h = e.get("h") or f"@{x:.2f},{y:.2f}"
+            quelle = f"plan:{plan['geschoss_id']}:{h}"
+            alt = vorhanden.get(quelle)
+            if alt is None or alt["id"] in benutzt:
+                alt = next((r for r in je_geschoss.get(plan["geschoss_id"], ())
+                            if r["id"] not in benutzt and r["name"] == name
+                            and math.hypot(r["x"] - x, r["y"] - y) <= GLEICHE_STELLE_M), None)
+                if alt is not None and alt["quelle"] != quelle:
+                    self.conn.execute("UPDATE bauteile SET quelle=? WHERE id=?", (quelle, alt["id"]))
+            if alt is not None:
+                benutzt.add(alt["id"])
+                self._aktualisiere(alt, felder, "armaturen", plan)
+                continue
+            if _SCHIEBER.search(produkt):
+                typ_id = self._typ("schieber", "Schieber / Absperrarmatur")
+            elif re.search(r"druckminder", produkt, re.IGNORECASE):
+                typ_id = self._typ("druckminderer", "Druckminderer", "HLS", "DM", "#00838f")
+            elif re.search(r"pumpe", produkt, re.IGNORECASE):
+                typ_id = self._typ("pumpe", "Pumpe")
+            elif re.search(r"zähler", produkt, re.IGNORECASE):
+                typ_id = self._typ("zaehler", "Zähler")
+            else:
+                typ_id = self._typ("sonstiges", "Sonstiges")
+            k = kennung.naechste(self.conn, self.gid)
+            raum = self.raeume.naechster(plan["geschoss_id"], x, y)
+            self._neu(k, name, typ_id, None, plan, x, y, raum, felder, quelle, "armaturen")
+
+    # --- Ergebnis ------------------------------------------------------------
+
+    def bericht(self) -> dict:
+        baum = []
+        for a in sorted(self.baum.values(), key=lambda e: e["aks"]):
+            aid = self.anlagen_aks.get(a["aks"])
+            row = self.conn.execute("SELECT name FROM anlagen WHERE id=?", (aid,)).fetchone() if aid else None
+            baum.append({"aks": a["aks"], "name": row["name"] if row else a["aks"],
+                         "teilanlagen": len(a["teilanlagen"]), "bauteile": a["bauteile"]})
+        gewaehlt = getattr(self, "gewaehlt", set())
+        return {
+            "plaene": self.plaene,
+            "zahlen": {k: dict(v) for k, v in self.zahlen.items()},
+            "anlagen": baum,
+            "typen_neu": self.typen_neu,
+            "produkte": [{"produkt": p, "anzahl": n, "gewaehlt": p in gewaehlt, "vorschlag": bool(VORSCHLAG.search(p))}
+                         for p, n in sorted(self.produkte.items(), key=lambda t: (-t[1], t[0]))],
+            "katalog": not self.kat.leer,
+            "warnungen": self.warnungen,
+            "warnungen_gesamt": self.anzahl_warnungen,
+        }
+
+
+def fuehre_aus(conn, gebaeude_id: int, produkte: list[str] | None, benutzer: str) -> dict:
+    """Import in der übergebenen Verbindung (Commit/Rollback macht der Aufrufer)."""
+    conn.execute("BEGIN IMMEDIATE")
+    return Import(conn, gebaeude_id, produkte, benutzer).lauf()

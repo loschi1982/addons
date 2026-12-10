@@ -1,0 +1,144 @@
+"""AKS (Anlagenkennzeichnungssystem) aus TGA-Plänen lesen.
+
+Zwei Arten von Blöcken werden erkannt – nur über die **Attribut-Namen**, nicht über
+Blocknamen (die heißen je Planer anders):
+
+- **Kennzeichnung**: Attribute ``ANL``/``AN`` (Anlage), ``TEI``/``TN`` (Teilanlage),
+  ``KOM``/``KNR`` (Komponente), dazu ``BEREICH``/``ETAGE``/``RAUM`` (Ort).
+  ``---`` heißt „leer“. Beispiel: WSA 001 / KWL 002 / KWZ 003 in A-01-001.
+- **Datenblock** (CAFM): Attribute ``BAUTEIL``, ``PRODUKT``, ``DN``, ``FABRIKAT``,
+  ``TYP`` und ``STLBNUM``; Präfixe wie ``1-``/``10-`` vor dem Namen werden entfernt.
+  ``STLBNUM`` = Ort + AKS ohne Trenner, z. B. ``A00123WSA001KWL002KWZ003``.
+
+Der Worker speichert nur die Rohattribute mit Lage und Handle (``aks.json``);
+zerlegt wird erst beim Import. So wirken Verbesserungen am Zerlegen ohne neue Umwandlung.
+"""
+
+from __future__ import annotations
+
+import re
+
+#: eine AKS-Stufe: drei Buchstaben + drei Ziffern (WSA001)
+STUFE = re.compile(r"([A-Z]{3})(\d{3})")
+_AKS = re.compile(r"^(?:[A-Z]{3}\d{3}){1,3}$")
+#: STLBNUM: Bereich, Etage (00, 07, U2), Raum (082, 106b, 23a), optional Trenner, 1–3 AKS-Stufen
+_STLB = re.compile(r"^([A-Za-z])(\d{2}|U\d)(\d{2,3}[a-z]?)[-_ ]?((?:[A-Z]{3}\d{3}){1,3})")
+_LEER = {"", "-", "--", "---", "*"}
+_PRAEFIX = re.compile(r"^\d+-")
+MAX_BLOECKE = 50000
+
+
+def tag_normal(tag: str) -> str:
+    """``10-STLBNUM`` -> ``STLBNUM``."""
+    return _PRAEFIX.sub("", (tag or "").strip().upper())
+
+
+def ist_kennzeichnung(a: dict) -> bool:
+    return "ANL" in a and "AN" in a
+
+
+def ist_datenblock(a: dict) -> bool:
+    return "STLBNUM" in a or ("BAUTEIL" in a and "PRODUKT" in a)
+
+
+def lese_aks(msp) -> dict:
+    """Kennzeichnungen und Datenblöcke aus den INSERTs des Modellbereichs (oberste Ebene).
+
+    Rückgabe ``{"kennzeichnungen": [...], "datenbloecke": [...]}``, je Eintrag
+    ``{"x", "y", "h" (Handle), "layer", "a" (Attribute, Namen normalisiert)}``
+    in Planeinheiten.
+    """
+    kennz: list[dict] = []
+    daten: list[dict] = []
+    for e in msp.query("INSERT"):
+        if len(kennz) + len(daten) >= MAX_BLOECKE:
+            break
+        try:
+            attribs = e.attribs
+            if not attribs:
+                continue
+            a: dict[str, str] = {}
+            for att in attribs:
+                tag = tag_normal(att.dxf.get("tag", ""))
+                if tag and tag not in a:
+                    a[tag] = (att.dxf.get("text", "") or "").strip()[:200]
+            if ist_kennzeichnung(a):
+                ziel = kennz
+            elif ist_datenblock(a):
+                ziel = daten
+            else:
+                continue
+            p = e.dxf.insert
+            ziel.append({"x": float(p.x), "y": float(p.y), "h": str(e.dxf.get("handle", "") or ""),
+                         "layer": e.dxf.get("layer", ""), "a": a})
+        except Exception:  # einzelne kaputte Blöcke überspringen
+            continue
+    return {"kennzeichnungen": kennz, "datenbloecke": daten}
+
+
+# ---------------------------------------------------------------------------
+# Zerlegen
+# ---------------------------------------------------------------------------
+
+def _wert(a: dict, k: str) -> str:
+    v = (a.get(k) or "").strip()
+    return "" if v in _LEER else v
+
+
+def _stufe(code: str, nr: str) -> str:
+    code = code.strip().upper()
+    nr = nr.strip()
+    if nr.isdigit() and len(nr) < 3:
+        nr = nr.zfill(3)
+    s = code + nr
+    return s if STUFE.fullmatch(s) else ""
+
+
+def ort_text(bereich: str, etage: str, raum: str) -> str:
+    """Ort aus den drei Teilen, Etage vereinheitlicht (``001`` -> ``01``, ``u2`` -> ``U2``)."""
+    bereich, etage, raum = (bereich or "").strip().upper(), (etage or "").strip().upper(), (raum or "").strip()
+    if etage.isdigit():
+        etage = f"{int(etage):02d}"
+    if not (bereich and etage and raum):
+        return ""
+    return f"{bereich}-{etage}-{raum}"
+
+
+def aus_kennzeichnung(a: dict) -> tuple[str, str]:
+    """(AKS, Ort) aus den Attributen einer Kennzeichnung; AKS leer, wenn unlesbar."""
+    aks = _stufe(_wert(a, "ANL"), _wert(a, "AN"))
+    if aks:
+        tei, tn = _wert(a, "TEI"), _wert(a, "TN")
+        if tei and tn:
+            t = _stufe(tei, tn)
+            aks = aks + t if t else ""
+            kom, knr = _wert(a, "KOM"), _wert(a, "KNR")
+            if aks and kom and knr:
+                k = _stufe(kom, knr)
+                aks = aks + k if k else ""
+    return aks, ort_text(a.get("BEREICH", ""), a.get("ETAGE", ""), a.get("RAUM", ""))
+
+
+def aus_stlb(text: str) -> tuple[str, str]:
+    """(AKS, Ort) aus STLBNUM, z. B. ``A00123WSA001KWL002KWZ003`` -> (WSA001KWL002KWZ003, A-00-123)."""
+    m = _STLB.match((text or "").strip())
+    if not m:
+        return "", ""
+    return m.group(4), ort_text(m.group(1), m.group(2), m.group(3))
+
+
+def stufen(aks: str) -> list[str]:
+    """``WSA001KWL002KWZ003`` -> [``WSA001``, ``KWL002``, ``KWZ003``]."""
+    return ["".join(t) for t in STUFE.findall(aks)] if _AKS.match(aks or "") else []
+
+
+def ort_schluessel(nummer: str) -> tuple[str, str, str] | None:
+    """Vergleichsschlüssel für Raumnummern: ``A-01-001`` und ``A-01-1`` sind gleich."""
+    teile = (nummer or "").strip().split("-")
+    if len(teile) < 3:
+        return None
+    bereich, etage, raum = teile[0].upper(), teile[1].upper(), "-".join(teile[2:]).lower()
+    if etage.isdigit():
+        etage = f"{int(etage):02d}"
+    raum = raum.lstrip("0") or "0"
+    return bereich, etage, raum

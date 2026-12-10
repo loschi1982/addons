@@ -18,7 +18,7 @@ from ..config import get_settings
 router = APIRouter(prefix="/api")
 
 MAX_PLAN_BYTES = 150 * 1024 * 1024
-_ARTEN = {"architektur", "tga-hls", "tga-elt", "tga-rlt", "sonstiges"}
+_ARTEN = {"architektur", "tga-san", "tga-hzg", "tga-klt", "tga-hls", "tga-elt", "tga-rlt", "sonstiges"}
 
 
 def _plan_dict(row, mit_meta: bool = False) -> dict:
@@ -43,6 +43,7 @@ def _plan_dict(row, mit_meta: bool = False) -> dict:
         }
     elif meta:
         d["warnungen"] = meta.get("warnungen", [])
+    d["aks"] = (meta or {}).get("aks")     # Anzahl Kennzeichnungen/Datenblöcke (TGA-Pläne)
     return d
 
 

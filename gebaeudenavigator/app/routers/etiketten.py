@@ -145,7 +145,7 @@ def etiketten(request: Request, kennungen: str, groesse_cm: float = 4.0, basis: 
   .qr {{ width: {g:.1f}cm; height: {g:.1f}cm; flex: none; }}
   .qr svg {{ width: 100%; height: 100%; display: block; }}
   .text {{ min-width: 0; }}
-  .kennung {{ font-weight: bold; font-size: {max(g * 4.5, 10):.0f}pt; letter-spacing: 0.5px; }}
+  .kennung {{ font-weight: bold; font-size: {max(g * 4.5, 10):.0f}pt; letter-spacing: 0.5px; overflow-wrap: anywhere; }}
   .z1 {{ font-size: {max(g * 2.4, 7):.0f}pt; margin-top: 1mm; overflow-wrap: anywhere; }}
   .z2 {{ font-size: {max(g * 1.9, 6):.0f}pt; color: #333; margin-top: 0.5mm; overflow-wrap: anywhere; }}
   @media print {{ .hinweis {{ display: none; }} .etikett {{ border-color: #ccc; }} }}
