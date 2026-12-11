@@ -54,6 +54,10 @@ RAUM_RADIUS_M = 12.0
 GLEICHE_STELLE_M = 0.02     # Armatur ohne Handle-Treffer: gleiche Stelle = gleiches Bauteil
 MEHRFACH_M = 5.0            # gleiche AKS weiter auseinander -> Warnung
 RAND_M = 15.0               # Plausibilität: Lage höchstens so weit außerhalb des Grundrisses
+#: Höhe neuer Bauteile ohne Angabe (wie DB-Vorgabe); nur diese wird beim erneuten Import
+#: durch die Höhe aus dem Plan ersetzt – nie eine von Hand gesetzte
+STANDARD_Z = 1.0
+HOEHE_BEREICH = (-3.0, 10.0)   # m über FFB; außerhalb gilt die Plan-Höhe als unplausibel
 
 
 def _w(a: dict | None, k: str) -> str:
@@ -108,6 +112,17 @@ class Fund:
     h: str
     ort: str
     daten: dict | None       # Attribute des Datenblocks (None = nur Kennzeichnung)
+    z: float | None = None   # Höhe über FFB in m aus dem Datenblock (None = keine)
+
+
+def plan_hoehe(e: dict, faktor: float) -> float | None:
+    """Höhe über FFB in m aus dem Einfügepunkt eines Datenblocks (EPH: mm, 0,05–3,5 m).
+    0 heißt im Plan „nicht gesetzt“; Unplausibles fällt weg."""
+    z = e.get("z")
+    if not z:
+        return None
+    z = round(float(z) * faktor, 3)
+    return z if HOEHE_BEREICH[0] <= z <= HOEHE_BEREICH[1] else None
 
 
 class _Raeume:
@@ -154,6 +169,7 @@ class Import:
         self._gezaehlt: set[str] = set()
         self.zahlen = {k: Counter() for k in ("anlagen", "teilanlagen", "bauteile", "armaturen")}
         self.typen_neu: list[str] = []
+        self.hoehen = 0          # Bauteile, deren Höhe aus dem Plan kommt (neu oder nachgetragen)
         self.produkte: Counter = Counter()
         self.plaene: list[dict] = []
         self.baum: dict[str, dict] = {}
@@ -278,7 +294,8 @@ class Import:
                 else:
                     aks, ort = aus_stlb(e["a"].get("STLBNUM", ""))
                     if aks:
-                        funde.append(Fund(aks, plan, x, y, e.get("h", ""), ort, e["a"]))
+                        funde.append(Fund(aks, plan, x, y, e.get("h", ""), ort, e["a"],
+                                          plan_hoehe(e, plan["einheit_faktor"] or 1.0)))
                     else:
                         ohne.append((plan, e, x, y))
             if unlesbar:
@@ -413,7 +430,7 @@ class Import:
 
         alt = self.conn.execute("SELECT * FROM bauteile WHERE kennung=?", (aks,)).fetchone()
         if alt is not None:
-            self._aktualisiere(alt, felder, "bauteile", f.plan)
+            self._aktualisiere(alt, felder, "bauteile", f.plan, f.z)
             return
         # Typ nach Komponenten-Kürzel
         if k_code in _ZAEHLER or (k_code.endswith("Z") and "zähler" in (name or "").lower()):
@@ -429,7 +446,7 @@ class Import:
             typ_id = self._typ(f"aks-{k_code.lower()}", kat_name or produkt or k_code, gewerk, k_code, farbe)
         raum = self.raeume.fuer_ort(f.plan["geschoss_id"], f.ort) if f.ort else \
             self.raeume.naechster(f.plan["geschoss_id"], f.x, f.y)
-        self._neu(aks, name, typ_id, anlage_id, f.plan, f.x, f.y, raum, felder, "aks", "bauteile")
+        self._neu(aks, name, typ_id, anlage_id, f.plan, f.x, f.y, raum, felder, "aks", "bauteile", f.z)
 
     def _rang(self, f: Fund, kennz: list[Fund]) -> tuple:
         """Welche Stelle gilt, wenn eine AKS mehrfach im Plan steht? Zuerst die, deren Etage zum
@@ -444,20 +461,31 @@ class Import:
         return etage_falsch, aussen, round(abstand, 1), f.plan["geschoss_sort"], f.plan["id"]
 
     def _neu(self, k: str, name: str, typ_id: int, anlage_id, plan: dict, x: float, y: float, raum: str,
-             felder: dict, quelle: str, art: str) -> None:
+             felder: dict, quelle: str, art: str, z: float | None = None) -> None:
         cur = self.conn.execute(
             """INSERT INTO bauteile (gebaeude_id, kennung, name, typ_id, anlage_id, geschoss_id, x, y, z, raum,
                    zugang, beschreibung, status, felder, version, erstellt_von, erstellt_am, geaendert_von,
                    geaendert_am, quelle)
-               VALUES (?,?,?,?,?,?,?,?,1.0,?,?,'','in_betrieb',?,1,?,?,?,?,?)""",
-            (self.gid, k, name[:120], typ_id, anlage_id, plan["geschoss_id"], round(x, 3), round(y, 3), raum[:80],
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,'','in_betrieb',?,1,?,?,?,?,?)""",
+            (self.gid, k, name[:120], typ_id, anlage_id, plan["geschoss_id"], round(x, 3), round(y, 3),
+             STANDARD_Z if z is None else z, raum[:80],
              ZUGANG, json.dumps(felder, ensure_ascii=False), self.benutzer, self.jetzt, self.benutzer, self.jetzt, quelle),
         )
         self.conn.execute("DELETE FROM vorrat WHERE kennung=?", (k,))
         self._historie(cur.lastrowid, "importiert", {"plan": plan["dateiname"], "kennung": k})
         self.zahlen[art]["neu"] += 1
+        if z is not None:
+            self.hoehen += 1
 
-    def _aktualisiere(self, alt, felder: dict, art: str, plan: dict) -> None:
+    def _hoehe_von_hand(self, bid: int) -> bool:
+        """Wurde die Höhe je in der Karte geändert? (Bauteil-PATCH schreibt den Schlüssel „z“,
+        der Import „Höhe (m)“.)"""
+        return self.conn.execute(
+            "SELECT 1 FROM historie WHERE bauteil_id=? AND aktion IN ('verschoben', 'geändert') "
+            "AND details LIKE '%\"z\":%' LIMIT 1", (bid,),
+        ).fetchone() is not None
+
+    def _aktualisiere(self, alt, felder: dict, art: str, plan: dict, z: float | None = None) -> None:
         if alt["gebaeude_id"] != self.gid:
             self.warne(f"Kennung {alt['kennung']} gehört zu einem anderen Gebäude – übergangen.")
             self.zahlen[art]["konflikt"] += 1
@@ -470,15 +498,25 @@ class Import:
         for k in PLAN_FELDER:
             if felder.get(k):
                 nachher[k] = felder[k]
-        if nachher == vorher:
+        # Höhe nur nachtragen: Bauteil steht noch auf der Vorgabe und wurde nie von Hand gehoben
+        hoehe = z if (z is not None and alt["z"] == STANDARD_Z and abs(z - STANDARD_Z) >= 0.005
+                      and not self._hoehe_von_hand(alt["id"])) else None
+        if nachher == vorher and hoehe is None:
             self.zahlen[art]["unveraendert"] += 1
             return
         diff = {k: [vorher.get(k, ""), v] for k, v in nachher.items() if vorher.get(k) != v}
         self.conn.execute(
-            "UPDATE bauteile SET felder=?, version=version+1, geaendert_von=?, geaendert_am=? WHERE id=?",
-            (json.dumps(nachher, ensure_ascii=False), self.benutzer, self.jetzt, alt["id"]),
+            "UPDATE bauteile SET felder=?, z=?, version=version+1, geaendert_von=?, geaendert_am=? WHERE id=?",
+            (json.dumps(nachher, ensure_ascii=False), alt["z"] if hoehe is None else hoehe,
+             self.benutzer, self.jetzt, alt["id"]),
         )
-        self._historie(alt["id"], "aus Plan aktualisiert", {"plan": plan["dateiname"], "felder": diff})
+        details = {"plan": plan["dateiname"]}
+        if diff:
+            details["felder"] = diff
+        if hoehe is not None:
+            details["Höhe (m)"] = [alt["z"], hoehe]
+            self.hoehen += 1
+        self._historie(alt["id"], "aus Plan aktualisiert", details)
         self.zahlen[art]["geaendert"] += 1
 
     # --- Armaturen ohne AKS --------------------------------------------------
@@ -517,9 +555,10 @@ class Import:
                             and math.hypot(r["x"] - x, r["y"] - y) <= GLEICHE_STELLE_M), None)
                 if alt is not None and alt["quelle"] != quelle:
                     self.conn.execute("UPDATE bauteile SET quelle=? WHERE id=?", (quelle, alt["id"]))
+            z = plan_hoehe(e, plan["einheit_faktor"] or 1.0)
             if alt is not None:
                 benutzt.add(alt["id"])
-                self._aktualisiere(alt, felder, "armaturen", plan)
+                self._aktualisiere(alt, felder, "armaturen", plan, z)
                 continue
             if _SCHIEBER.search(produkt):
                 typ_id = self._typ("schieber", "Schieber / Absperrarmatur")
@@ -533,7 +572,7 @@ class Import:
                 typ_id = self._typ("sonstiges", "Sonstiges")
             k = kennung.naechste(self.conn, self.gid)
             raum = self.raeume.naechster(plan["geschoss_id"], x, y)
-            self._neu(k, name, typ_id, None, plan, x, y, raum, felder, quelle, "armaturen")
+            self._neu(k, name, typ_id, None, plan, x, y, raum, felder, quelle, "armaturen", z)
 
     # --- Ergebnis ------------------------------------------------------------
 
@@ -555,6 +594,7 @@ class Import:
             "katalog": not self.kat.leer,
             "warnungen": self.warnungen,
             "warnungen_gesamt": self.anzahl_warnungen,
+            "hoehen": self.hoehen,
         }
 
 

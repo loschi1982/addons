@@ -217,8 +217,13 @@ gebaeudenavigator/
     Fallleitung (2D-Länge 0) weg. Viewer: Leitungsgruppe in 3D auf echter Höhe, in **2D
     gestaucht** (`scale.y = 1e-4`, `position.y = HOEHE_LEITUNG`) → 2D unverändert, und
     Rohre unter dem Boden verschwinden dort nicht unter der Bodenplatte.
-    Armaturen-Datenblöcke `CTS_CAFM2` haben ebenfalls echte z (EPH 0,05–3,5 m) – werden
-    noch nicht für `bauteile.z` genutzt (Re-Import ändert keine Lage, Entscheidung offen).
+    **Armaturen-Höhe** (0.8.1): `aks.json` trägt `z` des Einfügepunkts; Datenblöcke `CTS_CAFM2`
+    haben echte z (EPH 0,05–3,5 m, Kennzeichnungen z = 0). `aks_import.plan_hoehe`: z · Faktor,
+    0 = nicht gesetzt, außerhalb −3 … 10 m unplausibel. Neue Bauteile bekommen sie, sonst
+    `STANDARD_Z` 1,0. **Ausnahme von „Re-Import ändert keine Lage“** (mit Rico 2026-12-11):
+    vorhandene Bauteile mit z = 1,0, deren Historie keine Hand-Änderung von `z` hat
+    (Bauteil-PATCH schreibt Schlüssel `"z"`, der Import `"Höhe (m)"`), bekommen die Plan-Höhe.
+    Bericht `hoehen` = Anzahl. EPH-OG07 lokal: 74 von 82 Bauteilen mit Höhe.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -280,5 +285,7 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.8.0 Leitungen in echter Höhe (z aus den Proxy-Netzen); lokal mit EPH-OG07 geprüft
       (Architektur + TGA, 2D unverändert, 3D unter der Decke, Steigleitungen senkrecht)
 - [ ] EPH-TGA-Pläne auf HA nach 0.8.0 neu umwandeln (Höhe steckt nur in neuen `roh.npz`)
-- [ ] Armaturen-Pins in Höhe aus `CTS_CAFM2` (z); weitere Gewerke (Heizung, Kälte, Strom)
+- [x] 0.8.1 Armaturen-Pins in Höhe aus `CTS_CAFM2` (z), auch nachträglich für vorhandene
+- [ ] EPH auf HA nach 0.8.1: TGA neu umwandeln, dann AKS-Import (trägt Höhen nach)
+- [ ] Weitere Gewerke (Heizung, Kälte, Strom)
 - [ ] Danach: HA-Live-Werte, Offline

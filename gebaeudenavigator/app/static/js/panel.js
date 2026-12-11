@@ -629,6 +629,7 @@ function beschreibeDetails(d) {
   return Object.entries(d).map(([k, v]) => {
     if (Array.isArray(v) && v.length === 2 && typeof v[0] !== 'object') return `${k}: ${v[0] ?? '–'} → ${v[1] ?? '–'}`;
     if (Array.isArray(v)) return `${k} geändert`;
+    if (v && typeof v === 'object') return `${k}: ${beschreibeDetails(v)}`;
     return `${k}: ${v}`;
   }).join('; ');
 }

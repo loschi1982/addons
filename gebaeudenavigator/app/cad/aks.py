@@ -48,8 +48,8 @@ def lese_aks(msp) -> dict:
     """Kennzeichnungen und Datenblöcke aus den INSERTs des Modellbereichs (oberste Ebene).
 
     Rückgabe ``{"kennzeichnungen": [...], "datenbloecke": [...]}``, je Eintrag
-    ``{"x", "y", "h" (Handle), "layer", "a" (Attribute, Namen normalisiert)}``
-    in Planeinheiten.
+    ``{"x", "y", "z", "h" (Handle), "layer", "a" (Attribute, Namen normalisiert)}``
+    in Planeinheiten (z = Höhe über FFB, bei EPH-Datenblöcken die Höhe der Armatur).
     """
     kennz: list[dict] = []
     daten: list[dict] = []
@@ -72,7 +72,7 @@ def lese_aks(msp) -> dict:
             else:
                 continue
             p = e.dxf.insert
-            ziel.append({"x": float(p.x), "y": float(p.y), "h": str(e.dxf.get("handle", "") or ""),
+            ziel.append({"x": float(p.x), "y": float(p.y), "z": float(p.z), "h": str(e.dxf.get("handle", "") or ""),
                          "layer": e.dxf.get("layer", ""), "a": a})
         except Exception:  # einzelne kaputte Blöcke überspringen
             continue

@@ -575,6 +575,7 @@ async function zeigeAks(ziel) {
         v.katalog ? null : el('p', { class: 'warnung', text: 'Ohne Katalog heißen Anlagen und Bauteile nur nach ihren Kürzeln.' }),
         zahlen,
         v.typen_neu.length ? el('p', { class: 'hinweistext', text: `Neue Bauteiltypen: ${v.typen_neu.join(', ')}` }) : null,
+        v.hoehen ? el('p', { class: 'hinweistext', text: `Höhe aus dem Plan: ${zahl(v.hoehen, 0)} Bauteile (von Hand gesetzte Höhen bleiben).` }) : null,
         el('h4', { text: 'Pläne' }), plaene,
         anlagen ? el('h4', { text: 'Anlagen' }) : null, anlagen,
         v.warnungen_gesamt ? el('details', {},

@@ -38,20 +38,20 @@ def baue_tga_dxf(pfad) -> None:
         ref = msp.add_blockref("OBJEKTBLOCK", p(x, y), dxfattribs={"layer": "000_BLO_AKS_KN_S"})
         ref.add_auto_attribs(dict(zip(_KENNZ, ["A", "00", raum, anl, an, tei, tn, kom, knr])))
 
-    def daten(x, y, bauteil, produkt, dn="*", stlb="*", fabrikat="*", typ="*"):
-        ref = msp.add_blockref("CTS_CAFM2", p(x, y), dxfattribs={"layer": "000_CAFM"})
+    def daten(x, y, bauteil, produkt, dn="*", stlb="*", fabrikat="*", typ="*", z=0):   # z in mm über FFB
+        ref = msp.add_blockref("CTS_CAFM2", (*p(x, y), z), dxfattribs={"layer": "000_CAFM"})
         ref.add_auto_attribs(dict(zip(_DATEN, [bauteil, produkt, dn, fabrikat, typ, stlb])))
 
     kennz(4, 4.8, "011", "WSA", "005", "KWL", "002", "KWZ", "003")
-    daten(4.5, 4, "GZW", "Wasserzähler", "40", "A00011WSA005KWL002KWZ003", "Sensus")
+    daten(4.5, 4, "GZW", "Wasserzähler", "40", "A00011WSA005KWL002KWZ003", "Sensus", z=2300)
     daten(15, 8, "GZW", "Wasserzähler", "40", "A00099WSA005KWL002KWZ003")     # Dublette weit weg
     kennz(2, 2, "010", "WSA", "005")                                           # nur Anlage
     kennz(6, 6, "012", "WSA", "005", "DLE", "001")                             # Komponente auf Teilanlagen-Stufe
     kennz(7, 7, "013", "WSA", "005", "ZIL", "001", "PUM", "001")               # ohne Datenblock
-    daten(8, 3, "GSV", "Absperrventil", "20")
-    daten(8.1, 3, "GSV", "Absperrventil", "20")
-    daten(9, 3, "SSV", "Durchgangsventil", "15")
-    daten(10, 3, "DMG", "Druckminderer", "25")
+    daten(8, 3, "GSV", "Absperrventil", "20", z=1500)
+    daten(8.1, 3, "GSV", "Absperrventil", "20")                                # ohne Höhe im Plan
+    daten(9, 3, "SSV", "Durchgangsventil", "15", z=400)
+    daten(10, 3, "DMG", "Druckminderer", "25", z=99000)                       # unplausibel
     kennz(5, 5, "015", "WSA", "005", "DWE", "4.1", "DLE", "017")              # Platzhalter-Nummer des Planers
     kennz(3, 3, "014", "ZAE", "001", "LST", "026")                             # Teilanlage, nicht Bauteil:
     kennz(3.5, 3, "014", "ZAE", "001", "LST", "026", "KWZ", "047")             #   darunter hängt ein Zähler
@@ -107,6 +107,7 @@ def test_lese_aks_aus_dxf(tmp_path):
     d = erg["datenbloecke"][0]
     assert d["a"]["STLBNUM"] == "A00011WSA005KWL002KWZ003" and d["a"]["BAUTEIL"] == "GZW"   # Präfix 10- entfernt
     assert d["x"] == pytest.approx(UTM_X * 1000 + 4500) and d["h"]
+    assert d["z"] == 2300 and erg["kennzeichnungen"][0]["z"] == 0
 
 
 def test_katalog_lesen():
@@ -173,6 +174,7 @@ def test_aks_import(client, eg_mit_tga):
     assert not produkte["Durchgangsventil"]["gewaehlt"]
     assert any("WSA005KWL002KWZ003 steht mehrfach" in w for w in v["warnungen"])
     assert any("DLE steht im Plan auf Teilanlagen-Stufe" in w for w in v["warnungen"])
+    assert v["hoehen"] == 2                                  # Zähler + ein Absperrventil
     assert v["anlagen"] == [{"aks": "WSA005", "name": "WSA005 Wasseranlage", "teilanlagen": 3, "bauteile": 4},
                             {"aks": "ZAE001", "name": "ZAE001", "teilanlagen": 1, "bauteile": 1}]
     assert any("WSA005DWE4.1: Nummer „4.1“" in w for w in v["warnungen"])
@@ -195,6 +197,7 @@ def test_aks_import(client, eg_mit_tga):
     assert typen[z["typ_id"]]["schluessel"] == "zaehler"
     assert z["anlage_id"] == anlagen["KWL002 Kaltwasserleitung"]["id"]
     assert (z["x"], z["y"]) == pytest.approx((UTM_X + 4.5 - ox, UTM_Y + 4 - oy), abs=1e-3)   # Lage aus dem Datenblock
+    assert z["z"] == pytest.approx(2.3)                                                      # Höhe auch
     assert z["raum"] == "A-00-11"
     assert z["zugang"] and z["quelle"] == "aks"
     assert z["felder"] == {"Ort (AKS)": "A-00-011", "Produkt": "Wasserzähler", "DN": "40", "Fabrikat": "Sensus",
@@ -212,6 +215,7 @@ def test_aks_import(client, eg_mit_tga):
                         if b["kennung"].startswith("LH-")), key=lambda b: b["kennung"])
     assert [b["name"] for b in armaturen] == ["Absperrventil DN 20", "Absperrventil DN 20", "Druckminderer DN 25"]
     assert [typen[b["typ_id"]]["schluessel"] for b in armaturen] == ["schieber", "schieber", "druckminderer"]
+    assert [b["z"] for b in armaturen] == [1.5, 1.0, 1.0]   # ohne / unplausible Höhe: Vorgabe 1,0 m
     assert _bauteil(client, armaturen[0]["kennung"])["quelle"].startswith(f"plan:{gid}:")
 
     # von Hand gepflegt: EM-Zähler, Lage – bleibt beim erneuten Import
@@ -231,6 +235,29 @@ def test_aks_import(client, eg_mit_tga):
     erg = client.post("/api/aks/import", json={"gebaeude_id": 1, "produkte": ["Durchgangsventil"]}).json()
     assert erg["zahlen"]["armaturen"] == {"neu": 1}
     assert len(client.get("/api/bauteile", params={"gebaeude_id": 1}).json()) == 9
+
+
+def test_aks_import_traegt_hoehe_nach(client, eg_mit_tga):
+    client.post("/api/aks/katalog", files={"datei": ("aks.xlsx", baue_katalog())})
+    client.post("/api/aks/import", json={"gebaeude_id": 1})
+    from app import db
+    with db.verbindung() as conn:   # Stand vor 0.8.1: alles auf der Vorgabe 1,0 m
+        conn.execute("UPDATE bauteile SET z=1.0")
+    # Zähler von Hand gehoben und wieder auf 1,0 m gesetzt -> bleibt, auch wenn er wie die Vorgabe aussieht
+    z = _bauteil(client, "WSA005KWL002KWZ003")
+    for hoehe in (1.8, 1.0):
+        z = client.patch(f"/api/bauteile/{z['id']}", json={"version": z["version"], "z": hoehe}).json()
+    erg = client.post("/api/aks/import", json={"gebaeude_id": 1}).json()
+    assert erg["hoehen"] == 1
+    assert erg["zahlen"]["bauteile"] == {"unveraendert": 5}
+    assert erg["zahlen"]["armaturen"] == {"geaendert": 1, "unveraendert": 2}
+    assert _bauteil(client, "WSA005KWL002KWZ003")["z"] == 1.0
+    ventil = next(b for b in client.get("/api/bauteile", params={"gebaeude_id": 1}).json() if b["z"] == 1.5)
+    h = _bauteil(client, ventil["kennung"])["historie"][0]
+    assert h["aktion"] == "aus Plan aktualisiert" and h["details"]["Höhe (m)"] == [1.0, 1.5]
+    # einmal gesetzt, ändert ein weiterer Import nichts mehr
+    erg = client.post("/api/aks/import", json={"gebaeude_id": 1}).json()
+    assert erg["hoehen"] == 0 and erg["zahlen"]["armaturen"] == {"unveraendert": 3}
 
 
 def test_aks_import_ueberspringt_plan_mit_falschem_massstab(client, eg_mit_tga):

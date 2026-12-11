@@ -103,13 +103,18 @@ Was dabei entsteht:
 - Bauteil mit **Kennung = AKS**, Typ nach Komponente (Zähler, Pumpe, sonst ein eigener
   Typ je Kürzel, z. B. „DLE Durchlauferhitzer“), Raum aus der AKS, Felder Ort, Produkt,
   DN, Fabrikat, Typ, FM-relevant. Lage aus dem Datenblock, sonst aus der Kennzeichnung.
+  **Höhe** über dem Fußboden ebenfalls aus dem Datenblock (so sitzt der Pin in 3D an
+  seinem Rohr); ohne Höhe im Plan 1,0 m.
 - **Zugang** steht zunächst auf „noch nicht erfasst“ – beim Rundgang nachtragen.
 - Zähler haben das Feld **EM-Zähler** für die Nummer im Energiemanager (z. B. KWZ999);
   die Suche findet das Bauteil auch darüber.
 
 Erneut importieren (z. B. nach einer neuen Planrevision) legt nur Neues an und frischt die
 Plan-Felder auf. Lage, Name, Typ, Anlage, Zugang und eigene Felder bleiben, entfernte
-Bauteile bleiben entfernt.
+Bauteile bleiben entfernt. Einzige Ausnahme: Bauteile, die noch auf der Vorgabe-Höhe 1,0 m
+stehen und deren Höhe nie von Hand geändert wurde, bekommen die Höhe aus dem Plan
+(z. B. alles, was vor Version 0.8.1 importiert wurde). Dafür die TGA-Pläne vorher einmal
+**neu umwandeln**.
 
 ## Leitungen aus TGA-Plänen
 Die Rohre der TGA-Pläne liegen als eigene Ebene über dem Grundriss – farbig nach Medium
