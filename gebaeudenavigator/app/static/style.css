@@ -253,6 +253,19 @@ dl.eigenschaften dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap;
 .knopf.primaer { background: var(--primaer); border-color: var(--primaer); color: #fff; }
 .knopf.gefahr { color: var(--fehler); border-color: #f0c4c0; }
 .knopf.kette { color: #8a3a00; border-color: #ffc89a; background: #fff6ee; }
+.knopf.netz { color: #7a3300; border-color: #ff9e40; background: #fff0e0; }
+/* Netzbereich: Legende (Strich wie im Modell), Tabelle je Geschoss, Räume/Bauteile aufklappbar */
+.netz-linie { width: 24px; height: 0; border-top: 4px solid var(--farbe); flex-shrink: 0; }
+.netz-linie.gestrichelt { border-top-style: dashed; }
+.netz-abschnitt { border-top: 1px solid var(--rand); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.netz-abschnitt .knopf { align-self: flex-start; }
+#panel .chips { flex: none; flex-wrap: wrap; margin: 8px 0; }
+.typ-punkt.klein { min-width: 12px; height: 12px; padding: 0; border-radius: 6px; }
+.netz-tabelle tr.klickbar { cursor: pointer; }
+.netz-tabelle tr.klickbar:hover td { background: var(--primaer-hell); }
+.netz-geschoss { border-bottom: 1px solid var(--hinter); padding: 6px 0; }
+.netz-geschoss summary { cursor: pointer; font-weight: 500; padding: 2px 0; }
+.raumliste { font-size: 13px; color: var(--grau); line-height: 1.6; margin: 6px 0; }
 .knopf:disabled { opacity: .5; cursor: default; }
 .liste { list-style: none; margin: 0; padding: 0; }
 .liste li {

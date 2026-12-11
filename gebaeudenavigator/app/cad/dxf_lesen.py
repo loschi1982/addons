@@ -52,6 +52,8 @@ PLAUSIBEL_M = (5.0, 2000.0)
 
 MAX_TIEFE = 12          # Verschachtelungstiefe von Blöcken
 MAX_TEXTE = 20000
+#: Rohrnetz-Teile (Proxys mit 3D-Netz) je Plan – EPH-Wassergeschosse haben bis ~15 000
+MAX_NETZTEILE = 200000
 
 _NUMMER_SCHLUESSEL = ("ROOMNUMBER", "RAUMNUMMER", "RAUMNR")
 _NAME_SCHLUESSEL = ("ROOMNAME", "RAUMNAME", "RAUMBEZEICHNUNG", "BEZEICHNUNG")
@@ -127,6 +129,9 @@ class Ergebnis:
     fehler_gelesen: int
     #: AKS-Kennzeichnungen und Datenblöcke (TGA-Pläne), siehe ``aks.lese_aks``
     aks: dict = field(default_factory=dict)
+    #: Rohrnetz-Teile: je Proxy mit 3D-Netz (Layer, Klasse, Punkte (k, 3) in Planeinheiten),
+    #: Grundlage für das Leitungsnetz über alle Geschosse (``rohrnetz.py``)
+    netz: list = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -492,6 +497,12 @@ class _Leser:
         self.xrefs: set[str] = set()
         self.proxies = 0
         self.im_proxy = 0      # > 0: gerade in der Ersatzgrafik eines Proxys
+        self.netz_teile: list[tuple[str, str, np.ndarray]] = []
+        self._netz_punkte: list | None = None   # sammelt die Netzpunkte des äußersten Proxys
+        try:
+            self._klassen = [c.dxf.name for c in doc.classes.classes.values()]
+        except Exception:
+            self._klassen = []
         self.zu_tief = 0
         self.fehler = Counter()
         self.toleranz = 0.01
@@ -531,10 +542,17 @@ class _Leser:
                 return
             self.daten(layer).anzahl["PROXY"] += 1
             self.im_proxy += 1
+            aussen = self._netz_punkte is None
+            if aussen:
+                self._netz_punkte = []
             try:
                 self.entities(ersatz, layer, tiefe + 1)
             finally:
                 self.im_proxy -= 1
+                if aussen:
+                    punkte, self._netz_punkte = self._netz_punkte, None
+                    if punkte and len(self.netz_teile) < MAX_NETZTEILE:
+                        self.netz_teile.append((layer, self.proxy_klasse(e), np.vstack(punkte)))
             return
         if typ == "INSERT":
             self.einfuegung(e, layer, tiefe)
@@ -549,7 +567,10 @@ class _Leser:
                 # 3D-Netze nur aus Proxy-Ersatzgrafik (Rohre) – sonst Möbel/Modelle, die
                 # im Grundriss nur stören würden
                 if self.im_proxy:
-                    seg = netz_draufsicht(_netz_punkte(e))
+                    punkte = _netz_punkte(e)
+                    if self._netz_punkte is not None and len(punkte):
+                        self._netz_punkte.append(punkte)
+                    seg = netz_draufsicht(punkte)
                     if seg is not None and len(seg):
                         d.neu_mit_hoehe(seg)
                 return
@@ -568,6 +589,18 @@ class _Leser:
             self.text(layer, e.dxf.insert, e.dxf.text, e.dxf.get("height", 0.0))
         elif typ == "MTEXT":
             self.text(layer, e.dxf.insert, e.plain_text(), e.dxf.get("char_height", 0.0))
+
+    def proxy_klasse(self, e) -> str:
+        """Klassenname eines Proxys (CATS: ``CATSSANROHR1``, ``CATSSANRLBFRZ`` …): Gruppencode 91
+        = Klassennummer, ab 500 gezählt in der CLASSES-Sektion."""
+        try:
+            for t in getattr(e, "acdb_proxy_entity", None) or []:
+                if t.code == 91:
+                    i = int(t.value) - 500
+                    return self._klassen[i] if 0 <= i < len(self._klassen) else ""
+        except Exception:
+            pass
+        return ""
 
     def text(self, layer: str, pos, inhalt: str, hoehe: float) -> None:
         inhalt = (inhalt or "").strip()
@@ -753,4 +786,5 @@ def lese_dxf(pfad: str) -> Ergebnis:
         dxf_version=doc.dxfversion,
         fehler_gelesen=len(auditor.errors),
         aks=aks,
+        netz=leser.netz_teile,
     )

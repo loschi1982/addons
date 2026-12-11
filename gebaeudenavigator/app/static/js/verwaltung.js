@@ -153,9 +153,10 @@ async function zeigeGebaeude(ziel) {
 
 async function zeigePlaene(ziel) {
   const z = app.z;
-  const [geschosse, plaene] = await Promise.all([
+  const [geschosse, plaene, netz] = await Promise.all([
     api.get(`/api/szene${api.qs({ gebaeude_id: z.gebaeude.id })}`).then((s) => s.geschosse),
     api.get(`/api/plaene${api.qs({ gebaeude_id: z.gebaeude.id })}`),
+    api.get(`/api/netz${api.qs({ gebaeude_id: z.gebaeude.id })}`).catch(() => null),
   ]);
   if (reiter !== 'plaene') return;
 
@@ -270,11 +271,42 @@ async function zeigePlaene(ziel) {
   setze(ziel, geschossTabelle, abschnitt('Pläne', el('p', {
     class: 'hinweistext',
     text: 'Je Geschoss den Architektur-Grundriss hochladen (DWG bis 150 MB oder DXF). Danach unter „Layer“ festlegen, was Wand ist und was ausgeblendet wird. Alle Geschosse müssen im selben Koordinatensystem liegen. TGA-Pläne (Art „TGA …“) erscheinen nicht im Modell – aus ihnen übernimmt der Reiter „AKS-Import“ Anlagen und Bauteile.',
-  }), planListe));
+  }), planListe), netzAbschnitt(netz, ziel));
 
-  if (plaene.some((p) => p.status === 'laeuft' || p.status === 'neu')) {
+  if (plaene.some((p) => p.status === 'laeuft' || p.status === 'neu') || netz?.zustand === 'laeuft') {
     abfrage = setTimeout(() => { if (reiter === 'plaene' && !$('#vollbild').hidden) zeigePlaene(ziel); }, 2500);
   }
+}
+
+// Leitungsnetz aus allen TGA-Plänen (für „Bereich dahinter“): Stand + neu berechnen
+const NETZ_ZUSTAND = {
+  aktuell: ['aktuell', 'ok'], veraltet: ['veraltet – wird bei der nächsten Abfrage neu berechnet', 'laeuft'],
+  laeuft: ['wird berechnet …', 'laeuft'], fehlt: ['noch nicht berechnet', ''], fehler: ['Fehler', 'fehler'],
+};
+
+function netzAbschnitt(st, ziel) {
+  if (!st || st.zustand === 'keine_plaene') return null;
+  const [text, klasse] = NETZ_ZUSTAND[st.zustand] || [st.zustand, ''];
+  const medien = Object.values(st.medien || {}).sort((a, b) => b.teile - a.teile);
+  const neu = knopf('Jetzt neu berechnen', async () => mitSperre(neu, async () => {
+    try {
+      await api.post('/api/netz/aufbauen', { gebaeude_id: app.z.gebaeude.id });
+      toast('Leitungsnetz wird berechnet.');
+      zeigePlaene(ziel);
+    } catch (e) { fehler(e); }
+  }));
+  return abschnitt('Leitungsnetz',
+    el('p', { class: 'hinweistext', text: 'Aus den Rohren aller aktiven TGA-Pläne, über alle Geschosse – Grundlage für „Bereich dahinter“ '
+      + 'in der Bauteil-Karte. Wird nach dem Umwandeln von TGA-Plänen automatisch neu berechnet (nach 1,5 min Ruhe).' }),
+    el('dl', { class: 'eigenschaften' },
+      el('dt', { text: 'Stand' }), el('dd', {}, el('span', { class: `badge ${klasse}`.trim(), text: text }),
+        st.geplant ? ' (Neuberechnung geplant)' : ''),
+      st.erstellt ? [el('dt', { text: 'Berechnet' }), el('dd', { text: `${datum(st.erstellt)} (${zahl(st.dauer_s, 0)} s)` })] : null,
+      el('dt', { text: 'TGA-Pläne' }), el('dd', { text: `${st.plaene}${st.ohne_netzdaten.length
+        ? ` – ${st.ohne_netzdaten.length} ohne Rohrnetzdaten (vor Version 0.9 umgewandelt → neu umwandeln)` : ''}` }),
+      medien.length ? [el('dt', { text: 'Medien' }), el('dd', { text: medien.map((m) => `${m.name} ${m.teile}`).join(' · ') })] : null),
+    st.fehler ? el('p', { class: 'warnung', text: st.fehler }) : null,
+    app.z.info?.darf_bearbeiten && st.zustand !== 'laeuft' ? el('div', { class: 'knoepfe' }, neu) : null);
 }
 
 function planZeile(p, ziel) {

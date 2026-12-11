@@ -69,7 +69,7 @@ def _konvertiere(plan_id: int) -> None:
         if quelle is None:
             raise RuntimeError("Quelldatei fehlt.")
         ausgabe = plan_ordner(plan_id)
-        for alt in ("roh.npz", "meta.json", "texte.json", "aks.json"):
+        for alt in ("roh.npz", "meta.json", "texte.json", "aks.json", "netz.npz"):
             (ausgabe / alt).unlink(missing_ok=True)
         lauf = subprocess.run(
             [sys.executable, "-m", "app.cad.worker", str(quelle), str(ausgabe), s.dwg2dxf or ""],
@@ -100,6 +100,15 @@ def _konvertiere(plan_id: int) -> None:
         # "fertig" erst zusammen mit Ansicht + Aktivierung (sonst sieht die Oberfläche
         # kurz einen fertigen Plan ohne Ansichtsdatei)
         aktualisiere_ansicht(plan_id, abschluss=True)
+        if art.startswith("tga-"):
+            # Leitungsnetz des Gebäudes neu berechnen – verzögert, weil oft mehrere Pläne kommen
+            from . import netz
+            with db.verbindung() as conn:
+                gid = conn.execute(
+                    "SELECT g.gebaeude_id FROM plaene p JOIN geschosse g ON g.id = p.geschoss_id WHERE p.id=?",
+                    (plan_id,),
+                ).fetchone()["gebaeude_id"]
+            netz.plane_aufbau(gid)
     except subprocess.TimeoutExpired:
         _fehler(plan_id, f"Umwandlung nach {s.konvertierung_timeout} s abgebrochen (Plan zu groß?).")
     except Exception as ex:  # nie einen Job hängen lassen

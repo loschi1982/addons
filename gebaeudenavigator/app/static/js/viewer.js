@@ -28,6 +28,14 @@ const RAND_LEITUNG = 10;      // m um den Grundriss – weiter draußen steht nu
 const BREITE_LEITUNG = 2.5;    // px – WebGL-Linien sind sonst immer 1 px breit und gehen im Grundriss unter
 const PX_JE_M = 10;           // Orthokamera: Pixel je Meter bei Zoom 1
 const DECKKRAFT_ANDERE = 0.22;  // nicht gewählte Geschosse in 3D
+// Netzbereich (Bereich hinter einem Bauteil): eigene Ebene über allen anderen, durch Wände sichtbar
+export const NETZ_STIL = {
+  verbunden: { farbe: '#ff6f00', breite: 5, text: 'im Plan verbunden' },
+  unsicher: { farbe: '#ff6f00', breite: 4, strich: true, text: 'über versetzten Schachtübergang (unsicher)' },
+  aks: { farbe: '#c51162', breite: 3, strich: true, text: 'nicht verbunden, nur per AKS zugeordnet' },
+};
+const HOEHE_NETZ = 0.05;       // 2D: über den Leitungen
+const DECKKRAFT_LEITUNG_NETZ = 0.25;   // übrige Leitungen, solange ein Netzbereich gezeigt wird
 
 export class Viewer {
   constructor(canvas, beiRender) {
@@ -56,6 +64,7 @@ export class Viewer {
     this.ausgeblendet = new Set();
     this.spreizung = 0;                    // zusätzlicher Abstand je Geschoss in 3D (m)
     this.leitungen = { an: true, aus: new Set() };   // TGA-Leitungen: Schalter + ausgeblendete Medien
+    this.netz = { da: false, an: true };   // Netzbereich geladen / eingeschaltet
     this.aktiv = null;
     this.bbox = null;                      // [minx, miny, maxx, maxy] in Gebäudekoordinaten
     this._angefordert = false;
@@ -87,6 +96,7 @@ export class Viewer {
   * _breiteMaterialien() {
     for (const e of this.ebenen?.values() || []) {
       for (const t of e.tga.values()) for (const { o } of t.objekte) if (o.material.isLineMaterial) yield o.material;
+      for (const o of e.netz?.objekte || []) yield o.material;
     }
   }
 
@@ -296,6 +306,7 @@ export class Viewer {
     e.teile = {}; e.materialien = []; e.hash = null;
     if (ganz) {
       for (const planId of [...e.tga.keys()]) this._entsorgeLeitungen(e, planId);
+      this._entsorgeNetz(e);
       this.scene.remove(e.gruppe);
     }
   }
@@ -386,6 +397,59 @@ export class Viewer {
     return out;
   }
 
+  // --- Netzbereich (aus dem Leitungsnetz aller TGA-Pläne) -------------------
+  // daten: Map(geschoss_id -> {verbunden, unsicher, aks}) mit Float32Array je 6 Werte
+  // (x1, y1, x2, y2, z1, z2; z über FFB) oder null = weg. Liegt in der Geschossgruppe,
+  // erscheint also in jedem sichtbaren Geschoss (3D) bzw. im gewählten (2D, flach).
+  setzeNetz(daten) {
+    for (const e of this.ebenen.values()) this._entsorgeNetz(e);
+    this.netz.da = false;
+    for (const [gid, arten] of daten || []) {
+      const e = this.ebenen.get(gid);
+      if (!e) continue;
+      const gruppe = new THREE.Group();
+      const objekte = [];
+      for (const [art, stil] of Object.entries(NETZ_STIL)) {
+        const seg = arten[art];
+        if (!seg?.length) continue;
+        const pos = new Float32Array(seg.length);
+        for (let i = 0; i < seg.length; i += 6) {
+          pos[i] = seg[i]; pos[i + 1] = seg[i + 4]; pos[i + 2] = -seg[i + 1];
+          pos[i + 3] = seg[i + 2]; pos[i + 4] = seg[i + 5]; pos[i + 5] = -seg[i + 3];
+        }
+        const geo = new LineSegmentsGeometry();
+        geo.setPositions(pos);
+        const material = new LineMaterial({
+          color: new THREE.Color(stil.farbe), linewidth: stil.breite, depthTest: false, depthWrite: false,
+          transparent: true, dashed: !!stil.strich, dashSize: 0.35, gapSize: 0.25,
+        });
+        material.resolution.set(this.breite, this.hoehePx);
+        const o = new LineSegments2(geo, material);
+        if (stil.strich) o.computeLineDistances();
+        o.renderOrder = 20;
+        gruppe.add(o);
+        objekte.push(o);
+      }
+      if (!objekte.length) continue;
+      e.gruppe.add(gruppe);
+      e.netz = { gruppe, objekte };
+      this.netz.da = true;
+    }
+    this.aktualisiereDarstellung();
+  }
+
+  setzeNetzAn(an) {
+    this.netz.an = !!an;
+    this.aktualisiereDarstellung();
+  }
+
+  _entsorgeNetz(e) {
+    if (!e.netz) return;
+    for (const o of e.netz.objekte) { o.geometry.dispose(); o.material.dispose(); }
+    e.gruppe.remove(e.netz.gruppe);
+    e.netz = null;
+  }
+
   aktualisiereDarstellung() {
     const dreiD = this.modus === '3d';
     for (const g of this.geschosse) {
@@ -414,8 +478,10 @@ export class Viewer {
         m.depthWrite = deckkraft === 1;
         m.needsUpdate = true;
       }
-      // Leitungen nur im gewählten Geschoss; dann tritt der Grundriss zurück
+      // Leitungen nur im gewählten Geschoss; dann tritt der Grundriss zurück.
+      // Ist ein Netzbereich zu sehen, treten die übrigen Leitungen zurück.
       const leitungen = istAktiv && this.leitungen.an;
+      const netzAn = this.netz.da && this.netz.an;
       let sichtbar = false;
       for (const tga of e.tga.values()) {
         tga.gruppe.visible = leitungen;
@@ -424,7 +490,19 @@ export class Viewer {
         for (const { o, medium } of tga.objekte) {
           o.visible = !medium || !this.leitungen.aus.has(medium);
           if (leitungen && o.visible && medium) sichtbar = true;
+          const deck = netzAn ? DECKKRAFT_LEITUNG_NETZ : 1;
+          if (o.material.opacity !== deck) {
+            o.material.transparent = deck < 1;
+            o.material.opacity = deck;
+            o.material.needsUpdate = true;
+          }
         }
+      }
+      if (e.netz) {
+        e.netz.gruppe.visible = netzAn;
+        e.netz.gruppe.scale.y = dreiD ? 1 : FLACH;
+        e.netz.gruppe.position.y = dreiD ? 0 : HOEHE_NETZ;
+        if (netzAn && istAktiv) sichtbar = true;
       }
       t.linien?.material.color.setHex(sichtbar ? FARBE.linieBlass : FARBE.linie);
       t.details?.material.color.setHex(sichtbar ? FARBE.detailBlass : FARBE.detail);

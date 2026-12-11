@@ -148,6 +148,10 @@ export class Panel {
       el('button', { class: 'knopf', type: 'button', onclick: () => this.app.zeigeBauteil(b.id, { fliegen: true }) }, 'Im Plan zeigen'),
       el('button', { class: 'knopf kette', type: 'button', onclick: () => this.zeigeKette('auf') }, 'Was sperrt das ab?'),
       el('button', { class: 'knopf kette', type: 'button', onclick: () => this.zeigeKette('ab') }, 'Was hängt dran?'),
+      this.z.geschosse.some((g) => g.tga?.length) ? el('button', {
+        class: 'knopf netz', type: 'button', title: 'Leitungsnetz hinter diesem Bauteil aus den TGA-Plänen, über alle Geschosse',
+        onclick: () => this.zeigeNetzBereich(b),
+      }, 'Bereich dahinter') : null,
     ];
     const bearbeiten = this.darf && b.status !== 'entfernt' ? [
       el('button', { class: 'knopf', type: 'button', onclick: () => this.formular(b) }, 'Bearbeiten'),
@@ -285,6 +289,102 @@ export class Panel {
       }
       this.zeige(...teile);
     } catch (e) { fehler(e); }
+  }
+
+  // --- Netzbereich (aus den TGA-Plänen) --------------------------------------
+
+  async zeigeNetzBereich(b, { medium = null, richtung = 'auto' } = {}, versuch = 0) {
+    const token = {};
+    this.netzToken = token;
+    const zurueck = el('button', { class: 'knopf', type: 'button', onclick: () => { this.netzToken = null; this.render(b); } }, '← zurück');
+    if (!versuch) this.zeige(zurueck, el('p', { class: 'hinweistext' }, el('span', { class: 'lade' }), ' Bereich wird ermittelt …'));
+    let e;
+    try {
+      e = await this.app.ladeNetzBereich(b.id, { medium, richtung });
+    } catch (err) {
+      if (this.netzToken !== token) return;
+      this.zeige(zurueck, el('h2', { text: `Bereich hinter ${b.kennung}` }),
+        el('p', { class: 'warnung', text: err.message || 'Bereich konnte nicht ermittelt werden.' }));
+      return;
+    }
+    if (this.netzToken !== token) return;
+    if (e.zustand === 'laeuft' && !e.geschosse) {
+      // Netz wird gerade (erstmals) berechnet – nachfragen, solange diese Ansicht offen ist
+      this.zeige(zurueck, el('h2', { text: `Bereich hinter ${b.kennung}` }),
+        el('p', { class: 'hinweistext' }, el('span', { class: 'lade' }),
+          ' Das Leitungsnetz aller TGA-Pläne wird berechnet (einmalig nach Planänderungen, etwa eine Minute) …'));
+      if (versuch < 200) {
+        setTimeout(() => { if (this.netzToken === token) this.zeigeNetzBereich(b, { medium, richtung }, versuch + 1); }, 3000);
+      }
+      return;
+    }
+    this.app.zeigeNetzBereich(e);
+    this.renderNetzBereich(b, e);
+  }
+
+  renderNetzBereich(b, e) {
+    const s = e.summe;
+    const titel = { auto: `Bereich hinter ${b.kennung}`, umgekehrt: `Bereich vor ${b.kennung}`, ganz: `Netz an ${b.kennung}` }[e.richtung];
+    const neu = (opt) => this.zeigeNetzBereich(b, { medium: e.medium, richtung: e.richtung, ...opt });
+    const kurz = e.geschosse.map((g) => g.kurz);
+    const knoepfe = [
+      e.richtung !== 'ganz' ? el('button', { class: 'knopf', type: 'button', title: 'Die andere Seite des Bauteils (Zulauf)',
+        onclick: () => neu({ richtung: e.richtung === 'umgekehrt' ? 'auto' : 'umgekehrt' }) }, 'Richtung umkehren') : null,
+      e.richtung === 'ganz'
+        ? el('button', { class: 'knopf', type: 'button', onclick: () => neu({ richtung: 'auto' }) }, 'Nur dahinter')
+        : el('button', { class: 'knopf', type: 'button', onclick: () => neu({ richtung: 'ganz' }) }, 'Ganzes Netz'),
+      el('button', { class: 'knopf', type: 'button', onclick: () => this.app.zeigeNetzBereich(e) }, 'Ganzen Bereich zeigen'),
+      el('button', { class: 'knopf', type: 'button', onclick: () => { this.app.netzAus(); this.netzToken = null; this.render(b); } }, 'Ausblenden'),
+    ];
+    const medien = e.medien.length > 1 ? el('div', { class: 'chips' }, e.medien.map((m) => el('button', {
+      class: `chip${m.medium === e.medium ? ' aktiv' : ''}`, type: 'button', 'aria-pressed': String(m.medium === e.medium),
+      onclick: () => { if (m.medium !== e.medium) neu({ medium: m.medium }); },
+    }, m.name))) : null;
+    const zeile = (g) => el('tr', { class: 'klickbar', onclick: () => this.app.waehleGeschoss(g.geschoss_id) },
+      el('td', {}, el('strong', { text: g.kurz })),
+      el('td', { class: 'zahl', text: String(g.teile) }),
+      el('td', { class: 'zahl', text: g.unsicher ? String(g.unsicher) : '' }),
+      el('td', { class: 'zahl', text: g.aks ? String(g.aks) : '' }),
+      el('td', { class: 'zahl', text: zahl(g.laenge_m, 0) }),
+      el('td', { class: 'zahl', text: String(g.raeume.length) }),
+      el('td', { class: 'zahl', text: String(g.bauteile.length) }));
+    const tabelle = el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle netz-tabelle' },
+      el('thead', {}, el('tr', {}, [['Geschoss'], ['Teile', 'im Plan verbunden'], ['unsicher', 'nur über versetzte Schachtübergänge'],
+        ['AKS', 'nicht verbunden, per AKS zugeordnet'], ['Rohr m', 'Rohrlänge ca.'], ['Räume'], ['Bauteile']].map(([t, tip]) =>
+        el('th', { text: t, title: tip || '' })))),
+      el('tbody', {}, e.geschosse.map(zeile))));
+    const details = e.geschosse.map((g) => {
+      const bauteile = g.bauteile.map((id) => this.z.bauteile.get(id)).filter(Boolean);
+      return el('details', { class: 'netz-geschoss' },
+        el('summary', {}, `${g.kurz} – ${g.raeume.length} Räume, ${bauteile.length} Bauteile`),
+        g.raeume.length ? el('p', { class: 'raumliste' }, g.raeume.map((r, i) => [i ? ', ' : '',
+          el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); this.app.zeigeRaum(r.nummer, g.geschoss_id); } }, r.nummer),
+          r.name ? ` ${r.name}` : ''])) : null,
+        bauteile.length ? el('ul', { class: 'liste' }, bauteile.map((x) => this.bauteilZeile(x))) : null);
+    });
+    this.zeige(
+      el('button', { class: 'knopf', type: 'button', onclick: () => { this.netzToken = null; this.render(b); } }, '← zurück'),
+      el('h2', { text: titel }),
+      el('p', { class: 'unterzeile' },
+        el('span', { class: 'typ-punkt klein', style: { '--farbe': e.farbe } }, ''), ` ${e.medium_name}`,
+        e.anlage ? ` · Anlage ${e.anlage}` : ''),
+      medien,
+      e.veraltet ? el('p', { class: 'warnung', text: 'Die TGA-Pläne haben sich geändert – das Leitungsnetz wird gerade neu berechnet. '
+        + 'Gezeigt wird der letzte Stand.' }) : null,
+      ...e.hinweise.map((h) => el('p', { class: 'warnung', text: h })),
+      el('dl', { class: 'eigenschaften' },
+        el('dt', { text: 'Geschosse' }), el('dd', { text: kurz.length > 1 ? `${kurz.length} (${kurz[0]} … ${kurz.at(-1)})` : (kurz[0] || '–') }),
+        el('dt', { text: 'Rohrlänge' }), el('dd', { text: `ca. ${zahl(s.laenge_m, 0)} m` }),
+        el('dt', { text: 'Netzteile' }), el('dd', { text: `${s.verbunden} verbunden${s.unsicher ? `, ${s.unsicher} unsicher` : ''}${s.aks ? `, ${s.aks} per AKS` : ''}` })),
+      this.app.netzLegende(e),
+      el('div', { class: 'knoepfe' }, knoepfe),
+      el('h3', { text: 'Je Geschoss' }),
+      tabelle,
+      ...details,
+      el('p', { class: 'hinweistext', text: 'Automatisch aus den Rohren der TGA-Pläne: am Bauteil aufgetrennt, die Seite ohne '
+        + 'Verteiler ist der Bereich dahinter. Räume = nächster Raumstempel an den Rohren (ungefähr). '
+        + (e.netz_erstellt ? `Netzstand ${datum(e.netz_erstellt)}.` : '') }),
+    );
   }
 
   // --- Verknüpfen -----------------------------------------------------------

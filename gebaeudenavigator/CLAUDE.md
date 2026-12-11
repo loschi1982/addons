@@ -28,10 +28,10 @@ gebaeudenavigator/
 │   ├── main.py        # App, Middleware (Absender-IP, Benutzer, Schreibschutz, CSP-Nonce), index.html
 │   ├── config.py      # Settings aus GN_*-Umgebung (bei jedem Aufruf frisch gelesen)
 │   ├── auth.py        # Benutzer aus X-Remote-User-*; bearbeiter-Liste (leer = alle)
-│   ├── db.py models.py kennung.py jobs.py aks_katalog.py aks_import.py
+│   ├── db.py models.py kennung.py jobs.py aks_katalog.py aks_import.py netz.py
 │   ├── cad/           # dxf_lesen (Rekursion, Einheiten, Räume), layer_vorschlag, aks, medien,
-│   │                  # geometrie_format (roh.npz, GNV1-Ansicht), worker (Unterprozess)
-│   ├── routers/       # system stamm plaene bauteile szene etiketten aks
+│   │                  # geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz (Unterprozesse)
+│   ├── routers/       # system stamm plaene bauteile szene etiketten aks netz
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
 │                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck}.js vendor/
 └── tests/             # conftest baut synthetische DXF (UTM-Versatz, Bulges, Blöcke, Raumstempel, XREF)
@@ -224,6 +224,37 @@ gebaeudenavigator/
     vorhandene Bauteile mit z = 1,0, deren Historie keine Hand-Änderung von `z` hat
     (Bauteil-PATCH schreibt Schlüssel `"z"`, der Import `"Höhe (m)"`), bekommen die Plan-Höhe.
     Bericht `hoehen` = Anzahl. EPH-OG07 lokal: 74 von 82 Bauteilen mit Höhe.
+18. **Leitungsnetz / Bereich hinter einem Bauteil** (0.9.0, keine Migration): der Worker
+    speichert je **äußerstem Proxy** dessen Netzpunkte + CATS-Klasse (`dxf_lesen`
+    `netz_teile`, Klasse = Gruppencode 91 − 500 → CLASSES) als `netz.npz` (float32 relativ
+    zu `bezug` = Median der endlichen Punkte – EPH-OG07 hat Netze mit NaN, mit dem Mittelwert
+    waren alle xy NaN). `cad/rohrnetz.py` (Unterprozess, ~55–75 s für EPH-Wasser) baut je
+    Medium einen Graphen über alle Geschosse → `/data/netz/<gebaeude>/<medium>.npz` +
+    `netz.json` (`stand` = Prüfsumme über Pläne/Dateien/Rollen/Lage). Teile: Layer-Rolle
+    `leitung` (Medium aus dem Layernamen) + Geräte-Layer (OBJEKT/GERÄT/ARMATUR, Rolle ≠ aus)
+    mit passender KG. **Regeln** (an KWZ066 geprüft): gemeinsame Punkte (20-mm-Raster),
+    Ende ↔ Punkt ≤ 75 mm, kollineare Überlappung (nur parallel – Abzweig-auf-Mantel gab
+    Kurzschlüsse), Rohrenden in Großgeräte-Kasten (> 0,8 m; flache Bodengeräte auf 2 m
+    erhöht, nicht VERTEILER), Geschossübergang senkrecht oben (> 1,5 m) ↔ Punkt < 0,6 m im
+    Geschoss darüber ≤ 6 cm (und umgekehrt), senkrecht ↔ senkrecht ≤ 5 cm, **unsicher**:
+    offene senkrechte Enden gleichen Layer-Bereichs (K_/H_ …), gegenseitig nächstes Paar
+    ≤ 1 m. `enden()`: Achse vt[0] oder vt[-1]; sind beide gut (Güte ≤ 0,05), gilt der
+    **kleinere Radius** – Steigleitungen aus nur zwei Ringen (35 mm × 4 m) wurden sonst in
+    float32 zu 4-cm-Stummeln mit 2 m Radius und das Netz riss an jedem Geschoss.
+    Datenblöcke (AKS-Anlage) gegen die Achslinien ≤ 0,3 m. Abfrage `netz.bereich` im
+    Hauptprozess (< 0,4 s): Startteil ≤ 0,5 m in der **Draufsicht**, Höhe mit Gewicht 0,3
+    (Bauteile ohne Plan-Höhe stehen auf 1,0 m); Schnitt am Teil, sonst Umkreis 0,15/0,3/0,5 m;
+    Zulauf = Seite mit VERTEILER > die ins tiefste Geschoss reicht > größer. „per AKS“ =
+    Komponenten, deren Datenblöcke nur die im Bereich **überwiegende** Anlage tragen (≥ 3
+    Blöcke, ≥ 60 %, ohne das Bauteil – nicht dessen AKS: Zähler gehören zu ZAE001).
+    Aufbau: `jobs._konvertiere` → `netz.plane_aufbau` (90 s Ruhe, jede Umwandlung schiebt);
+    veraltet → Abfrage antwortet aus dem alten Netz (`veraltet`) und startet den Neubau;
+    fehlt → 202, Client fragt alle 3 s nach. Viewer: `setzeNetz` = LineSegments2 je
+    Geschoss in der Geschossgruppe (`depthTest: false`, renderOrder 20, 2D gestaucht),
+    übrige Leitungen 25 %, Pins außerhalb des Bereichs aus (`overlay`), 3D `stapel: eigene`.
+    EPH-KWZ066 lokal: 2863 verbunden / 1256 unsicher / 992 per AKS, OG06–OG25, nur K_-Layer,
+    Unterzähler WVA001… dahinter (Prototyp: 2925 / 21 / 1755 – der Prototyp verband die
+    Schachtversätze OG10–OG13 nicht, dort kamen sie per AKS).
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -284,8 +315,10 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       (`LinAlgError`, EPH-OG07 2×) → Umriss statt übersprungen
 - [x] 0.8.0 Leitungen in echter Höhe (z aus den Proxy-Netzen); lokal mit EPH-OG07 geprüft
       (Architektur + TGA, 2D unverändert, 3D unter der Decke, Steigleitungen senkrecht)
-- [ ] EPH-TGA-Pläne auf HA nach 0.8.0 neu umwandeln (Höhe steckt nur in neuen `roh.npz`)
 - [x] 0.8.1 Armaturen-Pins in Höhe aus `CTS_CAFM2` (z), auch nachträglich für vorhandene
-- [ ] EPH auf HA nach 0.8.1: TGA neu umwandeln, dann AKS-Import (trägt Höhen nach)
+- [x] EPH auf HA nach 0.8.1 (2026-12-11): 29/29 TGA neu umgewandelt, AKS-Import trug 1003 Höhen nach
+- [x] 0.9.0 Leitungsnetz über alle Geschosse, „Bereich dahinter“ (Ebene + Tabelle je Geschoss);
+      lokal mit EPH-Wasser geprüft (KWZ066, alle KWZ-Zähler, PC + Handy)
+- [ ] EPH auf HA nach 0.9.0: TGA-Pläne neu umwandeln (`netz.npz` ist neu), Netz prüfen
 - [ ] Weitere Gewerke (Heizung, Kälte, Strom)
 - [ ] Danach: HA-Live-Werte, Offline

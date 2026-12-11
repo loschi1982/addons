@@ -137,6 +137,38 @@ blau …). Das Medium kommt aus dem Layernamen (z. B. `K_412_TWK`, `A_411_SW_HOC
   vorher wurden die Rohre nicht gelesen. Ab **Version 0.8** kommt die Höhe dazu: Pläne
   von vorher zeigen die Rohre in 3D flach am Boden, bis sie neu umgewandelt sind.
 
+## Bereich hinter einem Bauteil (Zählerbereich, Strang)
+Aus den Rohren aller TGA-Pläne setzt der Gebäudenavigator ein zusammenhängendes
+**Leitungsnetz über alle Geschosse** zusammen (je Medium). Damit lässt sich zu einem
+Bauteil – z. B. einem Wasserzähler oder Absperrschieber – zeigen, welcher Teil des
+Netzes dahinter liegt.
+
+- In der Bauteil-Karte **Bereich dahinter** antippen. Das Netz wird am Bauteil aufgetrennt;
+  die Seite ohne den Verteiler (bzw. die nicht ins tiefste Geschoss reicht) ist der Bereich
+  dahinter. **Richtung umkehren** zeigt die andere Seite (den Zulauf), **Ganzes Netz** alles,
+  was zusammenhängt.
+- Im Modell erscheint der Bereich als eigene Ebene in **Orange**, über alle Geschosse und
+  durch Wände sichtbar; in 3D werden nur die betroffenen Geschosse gezeigt. Pins anderer
+  Bauteile sind solange ausgeblendet, die übrigen Leitungen treten zurück.
+  - **durchgezogen**: im Plan verbunden,
+  - **gestrichelt orange**: nur über eine im Schacht **versetzt gezeichnete** Steigleitung
+    verbunden (bis 1 m Versatz – wahrscheinlich, aber nicht sicher),
+  - **gestrichelt magenta**: im Plan gar nicht angeschlossen, trägt aber nur Bauteile
+    derselben Anlage (laut AKS) wie der Bereich.
+- Darunter eine **Tabelle je Geschoss** (Netzteile, Rohrlänge, Räume, Bauteile); aufgeklappt
+  die Räume (nächster Raumstempel an den Rohren – ungefähr) und die Bauteile im Bereich.
+  Ein Tipp auf eine Zeile wechselt in das Geschoss.
+- Liegen am Bauteil Leitungen mehrerer Medien (z. B. kalt/warm/Zirkulation), lässt sich
+  das Medium oben umschalten.
+- **Ausblenden** (oder Karte schließen) beendet die Anzeige; im Fenster **Leitungen**
+  lässt sich der Bereich auch kurz aus- und einschalten.
+- Das Netz wird nach dem Umwandeln von TGA-Plänen automatisch neu berechnet (1,5 Minuten
+  nach der letzten Umwandlung, bei EPH etwa eine Minute). Stand und **Jetzt neu berechnen**
+  unter **Verwaltung → Geschosse & Pläne → Leitungsnetz**. TGA-Pläne von **vor Version 0.9**
+  einmal neu umwandeln – erst dann enthalten sie die Rohrnetzdaten.
+- Grenzen: Lücken in den Plänen (nicht verbundene Rohre) trennen das Netz; Kreuzungen
+  ohne Formstück verbinden nicht. Das Ergebnis ist eine Hilfe zum Finden, kein Nachweis.
+
 ## Schema und Fließrichtung
 Grundlage sind die „versorgt“-Verknüpfungen zwischen Bauteilen. Daraus entsteht ohne
 Zeichnen ein Fließschema; im Plan erscheinen dieselben Verbindungen als Pfeile.

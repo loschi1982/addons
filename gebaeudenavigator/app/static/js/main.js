@@ -3,7 +3,7 @@
 import * as api from './api.js';
 import { el, setze, $, toast, fehler, istHandy, speicher } from './dom.js';
 import { ladeAnsicht } from './geometrie.js';
-import { Viewer } from './viewer.js';
+import { Viewer, NETZ_STIL } from './viewer.js';
 import { Overlay } from './overlay.js';
 import { Panel } from './panel.js';
 import { oeffneScanner, kennungAusText } from './scanner.js';
@@ -39,7 +39,8 @@ const z = {
   tuerAuswahl: null,
   deepLink: null,
   kette: null,
-  hervorgehoben: null,       // Set der Bauteil-ids einer Anlage („im Plan zeigen“)
+  hervorgehoben: null,       // Set der Bauteil-ids einer Anlage („im Plan zeigen“) bzw. eines Netzbereichs
+  netz: null,                // gezeigter Netzbereich (Antwort von /api/netz/bereich)
   aktion: null,              // {art: 'setzen'|'verschieben'|'verknuepfen'|'messen', …}
   vorschau: null,
   filter: { typen: new Set(), ausserBetrieb: true, raeume: speicher('zeige_raeume') !== '0', tueren: speicher('zeige_tueren') !== '0' },
@@ -105,6 +106,7 @@ const app = {
   async wechsleGebaeude(id) {
     if (id === z.gebaeude?.id) return;
     app.auswahlAufheben();
+    app.netzAus();
     panel.verstecke();
     z.gebaeude = { id };
     z.aktivGeschoss = null;
@@ -255,6 +257,7 @@ const app = {
     z.tuerAuswahl = null;
     z.kette = null;
     z.hervorgehoben = null;
+    if (z.netz) app.netzAus();
     app.beendeAktion();
     overlay.aktualisiere();
   },
@@ -389,6 +392,56 @@ const app = {
     overlay.aktualisiere();
   },
 
+  // --- Netzbereich (Leitungsnetz aus den TGA-Plänen) --------------------------
+
+  netzLegende: (e) => netzLegende(e),
+
+  ladeNetzBereich(bauteilId, { medium = null, richtung = 'auto' } = {}) {
+    return api.get(`/api/netz/bereich${api.qs({ gebaeude_id: z.gebaeude.id, bauteil_id: bauteilId, medium, richtung })}`);
+  },
+
+  // Bereich als eigene Ebene zeigen: Linien über alle Geschosse, Bauteile hervorgehoben,
+  // über mehrere Geschosse in 3D nur diese Geschosse, Kamera auf den ganzen Bereich
+  zeigeNetzBereich(e, { fliegen = true } = {}) {
+    z.netz = e;
+    z.kette = null;
+    const geo = new Map(Object.entries(e.geometrie).map(([gid, arten]) => [Number(gid),
+      Object.fromEntries(Object.entries(arten).map(([art, b64]) => [art, f32(b64)]))]));
+    viewer.setzeNetz(geo);
+    viewer.setzeNetzAn(true);
+    z.hervorgehoben = new Set(e.geschosse.flatMap((g) => g.bauteile));
+    $('#overlay-linien').style.setProperty('--anlage', NETZ_STIL.verbunden.farbe);
+    const geschosse = e.geschosse.map((g) => g.geschoss_id);
+    if (fliegen && geschosse.length) {
+      if (geschosse.length > 1) {
+        setzeModus('3d');
+        if (!geschosse.includes(z.aktivGeschoss)) {
+          app.waehleGeschoss(geschosse.includes(e.bauteil.geschoss_id) ? e.bauteil.geschoss_id : geschosse[0]);
+        }
+        setzeEbenen({ stapel: 'eigene', ausgeblendet: new Set(z.geschosse.map((g) => g.id).filter((g) => !geschosse.includes(g))) });
+      } else if (geschosse[0] !== z.aktivGeschoss) {
+        app.waehleGeschoss(geschosse[0]);
+      }
+      if (e.box) {
+        const hs = geschosse.map((g) => viewer.hoehe(g));
+        const unten = Math.min(...hs), oben = Math.max(...hs) + 3;
+        const naheM = Math.max(e.box[2] - e.box[0], e.box[3] - e.box[1], viewer.modus === '3d' ? oben - unten : 0) * 1.15 + 8;
+        viewer.fliegeZu((e.box[0] + e.box[2]) / 2, (e.box[1] + e.box[3]) / 2, (unten + oben) / 2, { naheM, exakt: true });
+      }
+    }
+    zeichneLeitungen();
+    overlay.aktualisiere();
+  },
+
+  netzAus() {
+    if (!z.netz) return;
+    z.netz = null;
+    z.hervorgehoben = null;
+    viewer.setzeNetz(null);
+    zeichneLeitungen();
+    overlay.aktualisiere();
+  },
+
   zeigeAlle3D() {
     setzeModus('3d');
     setzeEbenen({ stapel: 'alle' });
@@ -502,6 +555,34 @@ async function ladeLeitungen() {
   zeichneLeitungen();
 }
 
+// Base64 (little-endian float32) -> Float32Array
+function f32(b64) {
+  const s = atob(b64);
+  const u = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+  return new Float32Array(u.buffer);
+}
+
+// Netzbereich im Fenster „Leitungen“: Schalter, Legende, ausblenden
+function netzAbschnitt() {
+  const e = z.netz;
+  if (!e) return null;
+  const an = el('input', { type: 'checkbox', checked: viewer.netz.an });
+  an.addEventListener('change', () => viewer.setzeNetzAn(an.checked));
+  const titel = { auto: 'Bereich hinter', umgekehrt: 'Bereich vor', ganz: 'Netz an' }[e.richtung] || 'Bereich an';
+  return el('div', { class: 'netz-abschnitt' },
+    el('label', { class: 'ebene' }, an, el('strong', { text: `${titel} ${e.bauteil.kennung}` })),
+    netzLegende(e),
+    el('button', { class: 'knopf', type: 'button', onclick: () => app.netzAus() }, 'Bereich ausblenden'));
+}
+
+function netzLegende(e) {
+  return el('div', { class: 'ebenen-liste' }, Object.entries(NETZ_STIL).filter(([art]) => e.summe[art]).map(([art, stil]) =>
+    el('div', { class: 'ebene medium' },
+      el('i', { class: `netz-linie${stil.strich ? ' gestrichelt' : ''}`, style: { '--farbe': stil.farbe }, 'aria-hidden': 'true' }),
+      el('span', { text: `${stil.text} (${e.summe[art]})` }))));
+}
+
 function zeigeLeitungsFenster(an) {
   const pop = $('#leitungen');
   pop.hidden = !an;
@@ -549,6 +630,7 @@ function zeichneLeitungen() {
     el('label', { class: 'ebene' }, haupt, el('strong', { text: 'Leitungen zeigen' })),
     plaene.length ? el('p', { class: 'hinweistext', text: `aus TGA-Plan: ${plaene.map((p) => GEWERK[p.art] || p.art).join(', ')}` }) : null,
     inhalt,
+    netzAbschnitt(),
   );
 }
 

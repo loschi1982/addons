@@ -94,6 +94,9 @@ def speichere_roh(erg: Ergebnis, ordner: Path) -> dict:
                    "datenbloecke": len(aks.get("datenbloecke", []))}
     if meta["aks"]["kennzeichnungen"] or meta["aks"]["datenbloecke"]:
         (ordner / "aks.json").write_text(json.dumps(aks, ensure_ascii=False), encoding="utf-8")
+    meta["netz"] = {"teile": len(erg.netz)}
+    if erg.netz:
+        schreibe_netz(ordner, erg.netz)
     (ordner / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
     (ordner / "texte.json").write_text(json.dumps(erg.texte, ensure_ascii=False), encoding="utf-8")
     return meta
@@ -101,6 +104,49 @@ def speichere_roh(erg: Ergebnis, ordner: Path) -> dict:
 
 def lade_meta(ordner: Path) -> dict:
     return json.loads((ordner / "meta.json").read_text(encoding="utf-8"))
+
+
+def schreibe_netz(ordner: Path, teile: list[tuple[str, str, np.ndarray]]) -> None:
+    """``netz.npz``: Rohrnetz-Teile eines Plans (je Proxy Layer, Klasse, 3D-Netzpunkte).
+
+    Punkte als float32 **relativ zu** ``bezug`` (float64) – Planeinheiten können groß sein
+    (EPH: mm bis 1e5, UTM-Pläne 5,9e6 m).
+    """
+    layer: dict[str, int] = {}
+    klassen: dict[str, int] = {}
+    alle = np.concatenate([np.asarray(p, dtype=np.float64).reshape(-1, 3) for _, _, p in teile])
+    bezug = np.zeros(3)
+    # nur endliche Punkte (EPH-OG07: einzelne Netze mit NaN machten sonst alle xy zu NaN),
+    # Median statt Mittel – Ausreißer weit neben dem Plan verschieben den Bezug nicht
+    ok = np.isfinite(alle).all(axis=1)
+    if ok.any():
+        bezug[:2] = np.round(np.median(alle[ok, :2], axis=0))
+    start = np.zeros(len(teile) + 1, dtype=np.int64)
+    start[1:] = np.cumsum([len(np.asarray(p).reshape(-1, 3)) for _, _, p in teile])
+    np.savez_compressed(
+        ordner / "netz.npz",
+        punkte=(alle - bezug).astype(np.float32),
+        start=start,
+        layer_idx=np.array([layer.setdefault(l, len(layer)) for l, _, _ in teile], dtype=np.int32),
+        klasse_idx=np.array([klassen.setdefault(k or "", len(klassen)) for _, k, _ in teile], dtype=np.int32),
+        bezug=bezug,
+        namen=np.array(json.dumps({"layer": list(layer), "klassen": list(klassen)}, ensure_ascii=False)),
+    )
+
+
+def lade_netz(ordner: Path) -> dict | None:
+    """Gegenstück zu ``schreibe_netz``: {punkte (float64, Planeinheiten), start, layer_idx,
+    klasse_idx, layer, klassen} oder None, wenn der Plan (noch) keine Netzdaten hat."""
+    pfad = ordner / "netz.npz"
+    if not pfad.exists():
+        return None
+    with np.load(pfad) as z:
+        namen = json.loads(str(z["namen"]))
+        return {
+            "punkte": z["punkte"].astype(np.float64) + z["bezug"],
+            "start": z["start"], "layer_idx": z["layer_idx"], "klasse_idx": z["klasse_idx"],
+            "layer": namen["layer"], "klassen": namen["klassen"],
+        }
 
 
 # ---------------------------------------------------------------------------
