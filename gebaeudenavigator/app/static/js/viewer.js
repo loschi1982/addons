@@ -7,7 +7,8 @@
 //     den Wand-Schraffuren (von oben = klassischer Grundriss)
 //   - heller Bodenplatte (nur aktives Geschoss)
 //   - Leitungen aus TGA-Plänen (farbig je Medium, nur aktives Geschoss, zuschaltbar);
-//     solange sie sichtbar sind, tritt der Grundriss zurück
+//     solange sie sichtbar sind, tritt der Grundriss zurück. In 3D in echter Höhe
+//     über dem Fußboden (aus dem Plan), in 2D flach auf dem Grundriss
 // Gerendert wird nur bei Änderungen (Akku am Handy).
 
 import * as THREE from 'three';
@@ -21,7 +22,8 @@ const FARBE = {
   wand: 0xdcd6cc, kappe: 0x3a3f47, boden: 0xffffff,
   linieBlass: 0xbcc3cb, detailBlass: 0xdde1e6, tgaLinie: 0x56606b, tgaDetail: 0xa7b0ba,
 };
-const HOEHE_LEITUNG = 0.04;     // über Grundrisslinien (0,02), damit sie obenauf liegen
+const HOEHE_LEITUNG = 0.04;     // über Grundrisslinien (0,02), damit sie obenauf liegen (2D, ohne Höhe)
+const FLACH = 1e-4;             // 2D: Leitungshöhen so weit gestaucht, dass alles auf HOEHE_LEITUNG liegt
 const RAND_LEITUNG = 10;      // m um den Grundriss – weiter draußen steht nur die Planlegende
 const BREITE_LEITUNG = 2.5;    // px – WebGL-Linien sind sonst immer 1 px breit und gehen im Grundriss unter
 const PX_JE_M = 10;           // Orthokamera: Pixel je Meter bei Zoom 1
@@ -313,13 +315,18 @@ export class Viewer {
     const nachMedium = new Map(), sonst = { linie: [], detail: [] };
     for (const gr of daten.header.gruppen) {
       if (!gr.sn) continue;
-      const seg = imRahmen(daten.seg.subarray(gr.s0 * 4, (gr.s0 + gr.sn) * 4), e.bbox, RAND_LEITUNG);
+      const z = gr.z0 !== undefined && daten.z.length ? daten.z.subarray(gr.z0 * 2, (gr.z0 + gr.sn) * 2) : null;
+      const { seg, hz } = imRahmen(daten.seg.subarray(gr.s0 * 4, (gr.s0 + gr.sn) * 4), z, e.bbox, RAND_LEITUNG);
       if (!seg.length) continue;
       if (gr.rolle === 'leitung') {
-        if (!nachMedium.has(gr.medium)) nachMedium.set(gr.medium, []);
-        nachMedium.get(gr.medium).push(seg);
+        if (!nachMedium.has(gr.medium)) nachMedium.set(gr.medium, { seg: [], z: [] });
+        const m = nachMedium.get(gr.medium);
+        m.seg.push(seg);
+        m.z.push(hz || new Float32Array(seg.length / 2).fill(NaN));
       } else if (sonst[gr.rolle]) sonst[gr.rolle].push(seg);
     }
+    // Die Gruppe wird in 2D gestaucht (aktualisiereDarstellung): dort liegt alles auf
+    // HOEHE_LEITUNG, in 3D jede Leitung auf ihrer Höhe aus dem Plan (ohne Höhe: HOEHE_LEITUNG).
     const neu = (seg, farbe, y, medium) => {
       const o = linienObjekt(verbinde(seg), y, new THREE.LineBasicMaterial({ color: farbe }));
       if (!o) return;
@@ -329,8 +336,8 @@ export class Viewer {
     };
     neu(sonst.detail, FARBE.tgaDetail, HOEHE_LEITUNG - 0.01, null);
     neu(sonst.linie, FARBE.tgaLinie, HOEHE_LEITUNG - 0.005, null);
-    for (const [medium, seg] of nachMedium) {
-      const o = breiteLinien(verbinde(seg), HOEHE_LEITUNG, new LineMaterial({
+    for (const [medium, { seg, z }] of nachMedium) {
+      const o = breiteLinien(verbinde(seg), verbinde(z), HOEHE_LEITUNG, new LineMaterial({
         color: new THREE.Color(eintrag.medien[medium]?.farbe || '#546e7a'), linewidth: BREITE_LEITUNG,
       }));
       if (!o) continue;
@@ -412,6 +419,8 @@ export class Viewer {
       let sichtbar = false;
       for (const tga of e.tga.values()) {
         tga.gruppe.visible = leitungen;
+        tga.gruppe.scale.y = dreiD ? 1 : FLACH;
+        tga.gruppe.position.y = dreiD ? 0 : HOEHE_LEITUNG;
         for (const { o, medium } of tga.objekte) {
           o.visible = !medium || !this.leitungen.aus.has(medium);
           if (leitungen && o.visible && medium) sichtbar = true;
@@ -539,30 +548,37 @@ function linienObjekt(seg, y, material) {
   return new THREE.LineSegments(geo, material);
 }
 
-// Segmente, die mit mindestens einem Ende im Rahmen (bbox ± rand) liegen; ohne bbox alle
-function imRahmen(seg, bbox, rand) {
-  if (!bbox) return seg;
+// Segmente (+ Höhen z, falls da), die mit mindestens einem Ende im Rahmen (bbox ± rand)
+// liegen; ohne bbox alle
+function imRahmen(seg, z, bbox, rand) {
+  if (!bbox) return { seg, hz: z };
   const [x0, y0, x1, y1] = [bbox[0] - rand, bbox[1] - rand, bbox[2] + rand, bbox[3] + rand];
   const drin = (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
   const out = new Float32Array(seg.length);
+  const outZ = z ? new Float32Array(z.length) : null;
   let n = 0;
   for (let i = 0; i < seg.length; i += 4) {
     if (drin(seg[i], seg[i + 1]) || drin(seg[i + 2], seg[i + 3])) {
-      out.set(seg.subarray(i, i + 4), n); n += 4;
+      out.set(seg.subarray(i, i + 4), n);
+      if (z) outZ.set(z.subarray(i / 2, i / 2 + 2), n / 2);
+      n += 4;
     }
   }
-  return n === seg.length ? seg : out.subarray(0, n);
+  if (n === seg.length) return { seg, hz: z };
+  return { seg: out.subarray(0, n), hz: z ? outZ.subarray(0, n / 2) : null };
 }
 
-// Linien mit fester Bildschirmbreite (three.js LineSegments2) – für die Leitungen
-function breiteLinien(seg, y, material) {
+// Linien mit fester Bildschirmbreite (three.js LineSegments2) – für die Leitungen.
+// z: je Segment zwei Höhen (NaN = keine -> y)
+function breiteLinien(seg, z, y, material) {
   if (!seg) return null;
   const n = seg.length / 4;
   const pos = new Float32Array(n * 6);
+  const h = (k) => (z && Number.isFinite(z[k]) ? z[k] : y);
   for (let i = 0; i < n; i++) {
     const s = i * 4, p = i * 6;
-    pos[p] = seg[s]; pos[p + 1] = y; pos[p + 2] = -seg[s + 1];
-    pos[p + 3] = seg[s + 2]; pos[p + 4] = y; pos[p + 5] = -seg[s + 3];
+    pos[p] = seg[s]; pos[p + 1] = h(i * 2); pos[p + 2] = -seg[s + 1];
+    pos[p + 3] = seg[s + 2]; pos[p + 4] = h(i * 2 + 1); pos[p + 5] = -seg[s + 3];
   }
   const geo = new LineSegmentsGeometry();
   geo.setPositions(pos);

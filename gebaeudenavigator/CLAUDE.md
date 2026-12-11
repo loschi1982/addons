@@ -206,6 +206,19 @@ gebaeudenavigator/
     gingen in 176 000 EPH-Grundrisslinien unter), Grundriss-Linien solange blasser;
     Segmente > 10 m außerhalb der Architektur-bbox fallen weg (Planlegende).
     EPH-EG: 43 Leitungs-Layer, ~19 000 Segmente, Umwandlung ~60 s.
+    **Echte Höhe** (0.8.0): Proxy-Netze haben z in Planeinheiten **über FFB des Geschosses**
+    (EPH UG02/EG/OG07 geprüft: −1,6 … 4,8 m, Median ~3 m; Architektur-Block bei z = 0).
+    `netz_draufsicht` liefert (k, 6) = x1, y1, x2, y2, z1, z2; Fallleitung = Kreis oben +
+    senkrechte Achse (von oben ein Punkt), Formstück-Umriss auf mittlerer Höhe.
+    `LayerDaten.hoehen` {Listenindex → (k, 2)}, `roh.npz` `hz_<i>` (NaN = keine Höhe,
+    z. B. Polylinien auf Rohr-Layern), Layer-Meta `mit_hoehe`. GNV1 Header `version` 2,
+    `hoehen` + je Leitungsgruppe `z0`; Höhenblock **hinter** den Dreiecken (alte Leser
+    ignorieren ihn). `bereinige_segmente(seg, hz)` misst 3D-Länge, sonst fiele die
+    Fallleitung (2D-Länge 0) weg. Viewer: Leitungsgruppe in 3D auf echter Höhe, in **2D
+    gestaucht** (`scale.y = 1e-4`, `position.y = HOEHE_LEITUNG`) → 2D unverändert, und
+    Rohre unter dem Boden verschwinden dort nicht unter der Bodenplatte.
+    Armaturen-Datenblöcke `CTS_CAFM2` haben ebenfalls echte z (EPH 0,05–3,5 m) – werden
+    noch nicht für `bauteile.z` genutzt (Re-Import ändert keine Lage, Entscheidung offen).
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -264,5 +277,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] EPH-TGA-Pläne auf HA neu umgewandelt (2026-12-10, 0.7.0): 29/29 fertig, 15–41 Leitungs-Layer
       je Geschoss, 9–452 s je Plan; AKS-Anlagen/-Bauteile unverändert. 0.7.1: entartete Netze
       (`LinAlgError`, EPH-OG07 2×) → Umriss statt übersprungen
-- [ ] Leitungen in echter Höhe (z aus den Proxy-Netzen), weitere Gewerke (Heizung, Kälte, Strom)
+- [x] 0.8.0 Leitungen in echter Höhe (z aus den Proxy-Netzen); lokal mit EPH-OG07 geprüft
+      (Architektur + TGA, 2D unverändert, 3D unter der Decke, Steigleitungen senkrecht)
+- [ ] EPH-TGA-Pläne auf HA nach 0.8.0 neu umwandeln (Höhe steckt nur in neuen `roh.npz`)
+- [ ] Armaturen-Pins in Höhe aus `CTS_CAFM2` (z); weitere Gewerke (Heizung, Kälte, Strom)
 - [ ] Danach: HA-Live-Werte, Offline

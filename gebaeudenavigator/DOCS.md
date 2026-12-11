@@ -120,12 +120,17 @@ blau …). Das Medium kommt aus dem Layernamen (z. B. `K_412_TWK`, `A_411_SW_HOC
   Leitungen ein-/ausblenden und einzelne Medien abwählen; die Liste ist zugleich die
   Legende. Gezeigt werden nur die Leitungen des gewählten Geschosses; solange sie
   sichtbar sind, tritt der Grundriss etwas zurück.
+- **In 3D** liegen die Rohre in ihrer echten Höhe über dem Fußboden, so wie sie im
+  TGA-Plan stehen (z. B. unter der Decke, Abwasser mit Gefälle, Leitungen unter dem
+  Boden darunter). Steig- und Fallleitungen stehen senkrecht. In 2D liegen alle flach
+  auf dem Grundriss.
 - Fallleitungen erscheinen von oben als kleiner Kreis, Formstücke als Umriss.
 - Welche Layer Leitung, graue Linie (z. B. Sanitärobjekte) oder ausgeblendet sind
   (Beschriftung, Dämmung, eingebundene Fremdpläne), schlägt der Gebäudenavigator vor;
   ändern unter **Verwaltung → Geschosse & Pläne → Layer**.
 - TGA-Pläne, die **vor Version 0.7** hochgeladen wurden, einmal **neu umwandeln** –
-  vorher wurden die Rohre nicht gelesen.
+  vorher wurden die Rohre nicht gelesen. Ab **Version 0.8** kommt die Höhe dazu: Pläne
+  von vorher zeigen die Rohre in 3D flach am Boden, bis sie neu umgewandelt sind.
 
 ## Schema und Fließrichtung
 Grundlage sind die „versorgt“-Verknüpfungen zwischen Bauteilen. Daraus entsteht ohne

@@ -2,6 +2,7 @@
 
 Ergebnis je Layer:
 - ``segmente``: Linienstücke (x1, y1, x2, y2) in Planeinheiten (float64)
+- ``hoehen``: dazu (z1, z2), nur für Rohre aus Proxy-Netzen (TGA-Pläne, Höhe über FFB)
 - ``dreiecke``: Füllflächen aus Schraffuren (x1, y1, x2, y2, x3, y3) – für Wände
   ergeben die Schraffuren genau den Wandquerschnitt (inkl. Öffnungen)
 
@@ -76,12 +77,27 @@ class LayerDaten:
     #: je Dreieck die mittlere Dicke seines Schraffur-Polygons (2·Fläche/Umfang, Planeinheiten);
     #: trennt Wandquerschnitte von Flächenfüllungen auf Wand-Layern
     dicken: list = field(default_factory=list)     # Liste von np.ndarray (k,)
+    #: Höhen (z1, z2) der Linienstücke, nur wo bekannt (Rohre aus Proxy-Netzen):
+    #: Index in ``segmente`` -> np.ndarray (k, 2); alle übrigen Stücke haben keine Höhe
+    hoehen: dict = field(default_factory=dict)
     anzahl: Counter = field(default_factory=Counter)
+
+    def neu_mit_hoehe(self, seg: np.ndarray) -> None:
+        """Linienstücke (k, 6) = x1, y1, x2, y2, z1, z2 anhängen."""
+        self.hoehen[len(self.segmente)] = seg[:, 4:6]
+        self.segmente.append(seg[:, :4])
 
     def seg_array(self) -> np.ndarray:
         if not self.segmente:
             return np.zeros((0, 4), dtype=np.float64)
         return np.concatenate(self.segmente).astype(np.float64)
+
+    def hoehen_array(self) -> np.ndarray | None:
+        """(n, 2) passend zu ``seg_array`` (NaN = keine Höhe) – None, wenn keine bekannt ist."""
+        if not self.hoehen:
+            return None
+        teile = [self.hoehen.get(i, np.full((len(s), 2), np.nan)) for i, s in enumerate(self.segmente)]
+        return np.concatenate(teile).astype(np.float64)
 
     def tri_array(self) -> np.ndarray:
         if not self.dreiecke:
@@ -180,13 +196,23 @@ def _huelle(p: np.ndarray) -> np.ndarray:
     return np.array(unten[:-1] + oben[:-1])
 
 
-def netz_draufsicht(punkte: np.ndarray) -> np.ndarray | None:
-    """2D-Darstellung eines 3D-Netzes aus der Proxy-Ersatzgrafik (EPH-Wasserpläne:
-    jedes Rohrstück ist ein Zylindermantel als Polyface-Netz).
+def _mit_hoehe(seg: np.ndarray, z1: float, z2: float | None = None) -> np.ndarray:
+    """(k, 4) -> (k, 6) mit festen Höhen z1, z2."""
+    z = np.empty((len(seg), 2))
+    z[:, 0], z[:, 1] = z1, z1 if z2 is None else z2
+    return np.hstack([seg, z])
 
-    - gerades Rohr → Achse als Strecke (wie im Strangschema, unabhängig vom Durchmesser)
-    - senkrechtes Rohr (Fallleitung, Steigleitung) → Kreis mit dem Rohrradius
-    - sonst (Bogen, T-Stück, Armatur) → Umriss von oben (konvexe Hülle)
+
+def netz_draufsicht(punkte: np.ndarray) -> np.ndarray | None:
+    """Linienstücke (k, 6) = x1, y1, x2, y2, z1, z2 für ein 3D-Netz aus der
+    Proxy-Ersatzgrafik (EPH-Wasserpläne: jedes Rohrstück ist ein Zylindermantel als
+    Polyface-Netz, z = Höhe über Fertigfußboden). Spalten 0–3 sind die Draufsicht.
+
+    - gerades Rohr → Achse als Strecke (wie im Strangschema, unabhängig vom Durchmesser),
+      mit der Höhe beider Enden (Gefälle bleibt erhalten)
+    - senkrechtes Rohr (Fallleitung, Steigleitung) → senkrechte Achse + Kreis mit dem
+      Rohrradius am oberen Ende (von oben bleibt der Kreis)
+    - sonst (Bogen, T-Stück, Armatur) → Umriss von oben (konvexe Hülle) auf mittlerer Höhe
     """
     p = np.asarray(punkte, dtype=np.float64).reshape(-1, 3)
     p = p[np.isfinite(p).all(axis=1)]
@@ -207,15 +233,18 @@ def netz_draufsicht(punkte: np.ndarray) -> np.ndarray | None:
         laenge = rm = 0.0
     if rm > 0 and laenge > 3 * rm and r.std() < 0.2 * rm:
         a, b = c + t.min() * achse, c + t.max() * achse
+        stueck = np.array([[a[0], a[1], b[0], b[1], a[2], b[2]]], dtype=np.float64)
         if math.hypot(b[0] - a[0], b[1] - a[1]) < 2 * rm:
-            return _kreis_segmente((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, rm)
-        return np.array([[a[0], a[1], b[0], b[1]]], dtype=np.float64)
+            kreis = _kreis_segmente((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, rm)
+            return np.vstack([_mit_hoehe(kreis, max(a[2], b[2])), stueck])
+        return stueck
     h = _huelle(p[:, :2])
     if len(h) < 2:
         return None
+    zm = float(c[2])
     if len(h) == 2:
-        return np.array([[h[0][0], h[0][1], h[1][0], h[1][1]]], dtype=np.float64)
-    return np.column_stack([h, np.roll(h, -1, axis=0)])
+        return _mit_hoehe(np.array([[h[0][0], h[0][1], h[1][0], h[1][1]]], dtype=np.float64), zm)
+    return _mit_hoehe(np.column_stack([h, np.roll(h, -1, axis=0)]), zm)
 
 
 def _netz_punkte(e) -> np.ndarray:
@@ -522,7 +551,7 @@ class _Leser:
                 if self.im_proxy:
                     seg = netz_draufsicht(_netz_punkte(e))
                     if seg is not None and len(seg):
-                        d.segmente.append(seg)
+                        d.neu_mit_hoehe(seg)
                 return
             for seg in _pfad_segmente(ezpath.make_path(e), self.toleranz):
                 d.segmente.append(seg)

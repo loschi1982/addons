@@ -13,7 +13,7 @@ import pytest
 from ezdxf.render import forms
 
 from app.cad.dxf_lesen import _Leser, _netz_punkte, lese_dxf, netz_draufsicht
-from app.cad.geometrie_format import Transformation, baue_ansicht, speichere_roh
+from app.cad.geometrie_format import Transformation, baue_ansicht, bereinige_segmente, lese_ansicht, speichere_roh
 from app.cad.layer_vorschlag import schlage_vor_tga
 from app.cad.medien import beschreibung, ist_tga_layer, medium
 from conftest import warte_auf_plan
@@ -96,18 +96,21 @@ def _rohr_netz(msp, von, bis, radius=50):
 def test_netz_draufsicht_rohr_fallleitung_formstueck():
     doc = ezdxf.new()
     msp = doc.modelspace()
-    # waagerechtes Rohr (leicht geneigt wie eine Abwasserleitung) → Achse
+    # waagerechtes Rohr (leicht geneigt wie eine Abwasserleitung) → Achse mit Höhe beider Enden
     seg = netz_draufsicht(_netz_punkte(_rohr_netz(msp, (0, 0, 3000), (5000, 2000, 2950))))
-    assert seg.shape == (1, 4)
-    a, b = seg[0, :2], seg[0, 2:]
-    assert np.allclose(sorted([tuple(a), tuple(b)]), [(0, 0), (5000, 2000)], atol=1)
-    # senkrechtes Rohr (Fallleitung) → Kreis mit Rohrradius um die Achse
+    assert seg.shape == (1, 6)
+    enden = sorted([(seg[0, 0], seg[0, 1], seg[0, 4]), (seg[0, 2], seg[0, 3], seg[0, 5])])
+    assert np.allclose(enden, [(0, 0, 3000), (5000, 2000, 2950)], atol=1)
+    # senkrechtes Rohr (Fallleitung) → Kreis mit Rohrradius oben + senkrechte Achse
     seg = netz_draufsicht(_netz_punkte(_rohr_netz(msp, (800, 900, 0), (800, 900, 3350), radius=60)))
-    assert len(seg) == 12
-    assert np.allclose(np.hypot(seg[:, 0] - 800, seg[:, 1] - 900), 60, atol=0.5)
-    # kurzes, dickes Formstück → Umriss von oben (geschlossen)
-    seg = netz_draufsicht(_netz_punkte(_rohr_netz(msp, (0, 0, 0), (40, 0, 0), radius=50)))
-    assert len(seg) >= 4 and np.allclose(seg[0, :2], seg[-1, 2:])
+    kreis, achse = seg[:12], seg[12:]
+    assert len(achse) == 1 and np.allclose(np.hypot(kreis[:, 0] - 800, kreis[:, 1] - 900), 60, atol=0.5)
+    assert np.allclose(kreis[:, 4:], 3350, atol=1)
+    assert np.allclose(achse[0, :4], [800, 900, 800, 900], atol=1) and np.allclose(sorted(achse[0, 4:]), [0, 3350], atol=1)
+    # kurzes, dickes Formstück → Umriss von oben (geschlossen) auf mittlerer Höhe
+    seg = netz_draufsicht(_netz_punkte(_rohr_netz(msp, (0, 0, 1000), (40, 0, 1000), radius=50)))
+    assert len(seg) >= 4 and np.allclose(seg[0, :2], seg[-1, 2:4])
+    assert np.allclose(seg[:, 4:], 1000, atol=1)
 
 
 def test_netz_draufsicht_entartet(monkeypatch):
@@ -117,7 +120,7 @@ def test_netz_draufsicht_entartet(monkeypatch):
     monkeypatch.setattr(np.linalg, "svd", kaputt)
     punkte = [(0, 0, 0), (1000, 0, 0), (1000, 50, 0), (0, 50, 0), (np.nan, 1, 1)]
     seg = netz_draufsicht(np.array(punkte, dtype=float))
-    assert seg is not None and len(seg) == 4 and np.isfinite(seg).all()
+    assert seg is not None and seg.shape == (4, 6) and np.isfinite(seg).all()
 
 
 def test_proxy_netz_wird_achse_netz_sonst_ignoriert():
@@ -125,10 +128,35 @@ def test_proxy_netz_wird_achse_netz_sonst_ignoriert():
     msp = doc.modelspace()
     leser = _Leser(doc)
     leser.entity(_proxy("A_411_SW_HOCH", [_rohr_netz(msp, (0, 0, 300), (4000, 0, 300))]), None, 0)
-    assert len(leser.layer["A_411_SW_HOCH"].seg_array()) == 1
+    d = leser.layer["A_411_SW_HOCH"]
+    assert len(d.seg_array()) == 1 and np.allclose(d.hoehen_array(), [[300, 300]], atol=1)
     # dasselbe Netz ohne Proxy (3D-Möbel o. Ä.) bleibt draußen
     leser.entity(_rohr_netz(msp, (0, 0, 0), (4000, 0, 0)), None, 0)
     assert len(leser.layer["0"].seg_array()) == 0
+
+
+def test_hoehen_nur_wo_bekannt():
+    doc = ezdxf.new()
+    leser = _Leser(doc)
+    leser.entity(doc.modelspace().add_line((0, 0), (1, 0), dxfattribs={"layer": "K_412_TWK"}), None, 0)
+    d = leser.layer["K_412_TWK"]
+    assert d.hoehen_array() is None                                  # ohne Netze keine Höhen
+    d.neu_mit_hoehe(np.array([[0, 0, 2, 0, 2.5, 2.4]]))
+    hz = d.hoehen_array()
+    assert hz.shape == (2, 2) and np.isnan(hz[0]).all() and hz[1].tolist() == [2.5, 2.4]
+
+
+def test_bereinige_segmente_mit_hoehen():
+    seg = np.array([[0, 0, 1, 0], [1, 0, 0, 0], [5, 5, 5, 5], [5, 5, 5, 5], [2, 2, 3, 2], [2, 2, 3, 2]], dtype=float)
+    hz = np.array([[1, 2], [2, 1], [0, 3], [0, 0], [np.nan, np.nan], [np.nan, np.nan]])
+    s, z = bereinige_segmente(seg, hz)
+    zeilen = sorted(zip(map(tuple, s.tolist()), map(tuple, z.tolist())), key=str)
+    # umgedrehte Dublette mit getauschten Höhen = eins; senkrechte Fallleitung bleibt (von oben ein Punkt),
+    # ein Punkt ohne Höhenunterschied fällt weg; Dubletten ohne Höhe = eins, Höhe bleibt NaN
+    assert len(zeilen) == 3
+    assert ((0, 0, 1, 0), (1, 2)) in zeilen and ((5, 5, 5, 5), (0, 3)) in zeilen
+    ohne = [zz for ss, zz in zeilen if ss == (2, 2, 3, 2)]
+    assert len(ohne) == 1 and np.isnan(ohne[0]).all()
 
 
 def _baue_tga_plan(pfad) -> None:
@@ -158,6 +186,32 @@ def test_ansicht_mit_leitungen(tmp_path):
     assert header["medien"]["twk"] == {"name": "Trinkwasser kalt", "farbe": "#2e7d32", "segmente": 2}
     assert set(header["medien"]) == {"twk", "sw"}
     assert not any(g["layer"] == "A-WA-CONC" for g in header["gruppen"])
+    assert header["hoehen"] == 0 and not any("z0" in g for g in header["gruppen"])   # keine Rohrnetze
+
+
+def test_ansicht_mit_leitungshoehen(tmp_path):
+    pfad = tmp_path / "tga.dxf"
+    _baue_tga_plan(pfad)
+    erg = lese_dxf(str(pfad))
+    # wie aus Proxy-Netzen: Rohr unter der Decke mit Gefälle, Fallleitung (von oben ein Punkt)
+    erg.layer["K_412_TWK"].neu_mit_hoehe(np.array([[2, 5, 10, 5, 2.8, 2.7], [6, 6, 6, 6, -0.5, 3.0]]))
+    meta = speichere_roh(erg, tmp_path / "roh")
+    assert next(l for l in meta["layer"] if l["name"] == "K_412_TWK")["mit_hoehe"] == 2
+    config = {"K_412_TWK": "leitung", "A_411_SW_HOCH": "leitung", "A-WA-CONC": "aus", "K_412_TWK_ISO": "aus"}
+    daten, header = baue_ansicht(tmp_path / "roh", meta, config, Transformation(faktor=2.0))
+    twk = next(g for g in header["gruppen"] if g["layer"] == "K_412_TWK")
+    sw = next(g for g in header["gruppen"] if g["layer"] == "A_411_SW_HOCH")
+    assert twk["sn"] == 4 and "z0" not in sw and header["hoehen"] == 4
+    h2, seg, tri, hz = lese_ansicht(daten, mit_hoehen=True)
+    assert h2 == header
+    stuecke = {tuple(np.round(seg[twk["s0"] + i], 3)): hz[twk["z0"] + i] for i in range(twk["sn"])}
+    assert np.allclose(stuecke[(4, 10, 20, 10)], [5.6, 5.4])          # Höhe mit Einheitenfaktor
+    assert np.allclose(sorted(stuecke[(12, 12, 12, 12)]), [-1.0, 6.0])
+    ohne = [z for s, z in stuecke.items() if s not in {(4, 10, 20, 10), (12, 12, 12, 12)}]
+    assert len(ohne) == 2 and np.isnan(ohne).all()                      # Polylinie ohne Höhe
+    # Rolle „linie“: Höhen fallen weg
+    _, header = baue_ansicht(tmp_path / "roh", meta, {**config, "K_412_TWK": "linie"}, Transformation())
+    assert header["hoehen"] == 0
 
 
 def test_tga_plan_ueber_api(client, tmp_path):

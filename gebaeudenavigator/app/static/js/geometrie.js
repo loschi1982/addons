@@ -2,6 +2,7 @@
 //
 // Format siehe app/cad/geometrie_format.py:
 //   "GNV1" | u32 Header-Länge | Header-JSON | float32 Segmente*4 | float32 Dreiecke*6
+//   | float32 Höhen*2 (nur Leitungsgruppen mit z0; m über Fußboden, NaN = keine)
 // Die Datei kommt gzip-komprimiert (der Supervisor entfernt Content-Encoding,
 // daher entpacken wir selbst per DecompressionStream).
 
@@ -40,5 +41,6 @@ export function lies(puffer) {
   const start = 8 + n;
   const seg = new Float32Array(puffer, start, header.segmente * 4);
   const tri = new Float32Array(puffer, start + header.segmente * 16, header.dreiecke * 6);
-  return { header, seg, tri };
+  const z = new Float32Array(puffer, start + header.segmente * 16 + header.dreiecke * 24, (header.hoehen || 0) * 2);
+  return { header, seg, tri, z };
 }
