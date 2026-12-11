@@ -482,16 +482,31 @@ const app = {
     if (z.zaehler) viewer.hebeZaehlerHervor(index);
   },
 
-  // Kennzahlen aus dem Energiemanager (alle Zähler des Gebäudes, 1 h zwischengespeichert im Add-on)
-  async ladeEmWerte({ neu = false } = {}) {
+  // Kennzahlen aus dem Energiemanager (alle Zähler des Gebäudes, 1 h zwischengespeichert im Add-on).
+  // Fehlen Werte, holt das Add-on sie im Hintergrund (202 + Fortschritt) – hier alle 3 s nachfragen.
+  // fortschritt(d) bekommt {fertig, gesamt} (Zähler), solange geladen wird.
+  async ladeEmWerte({ neu = false, fortschritt = null } = {}) {
     if (!z.info?.em_konfiguriert) return null;
     const gid = z.gebaeude.id;
-    if (!neu && z.em?.gebaeude_id === gid) return z.em.laden || z.em.daten;
-    const laden = api.get(`/api/em/werte${api.qs({ gebaeude_id: gid })}`)
-      .then((daten) => { z.em = { gebaeude_id: gid, daten }; return daten; })
-      .catch((e) => { z.em = null; throw e; });
-    z.em = { gebaeude_id: gid, laden };
-    return laden;
+    if (!neu && z.em?.gebaeude_id === gid) {
+      if (z.em.laden && fortschritt) { z.em.beobachter.add(fortschritt); if (z.em.stand) fortschritt(z.em.stand); }
+      return z.em.laden || z.em.daten;
+    }
+    const em = { gebaeude_id: gid, beobachter: new Set(fortschritt ? [fortschritt] : []), stand: null };
+    em.laden = (async () => {
+      const ende = Date.now() + 10 * 60 * 1000;
+      for (;;) {
+        const d = await api.get(`/api/em/werte${api.qs({ gebaeude_id: gid })}`);
+        if (d?.zustand !== 'laedt') return d;
+        em.stand = d;
+        for (const f of em.beobachter) { try { f(d); } catch { /* Anzeige schon weg */ } }
+        if (Date.now() > ende) throw new Error('Der Energiemanager antwortet zu langsam – später noch einmal versuchen.');
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+    })().then((daten) => { if (z.em === em) z.em = { gebaeude_id: gid, daten }; return daten; })
+      .catch((e) => { if (z.em === em) z.em = null; throw e; });
+    z.em = em;
+    return em.laden;
   },
 
   // EM-Zählerliste für die Auswahl im Formular (einmal je Sitzung)

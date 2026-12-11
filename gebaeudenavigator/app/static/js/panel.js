@@ -369,7 +369,7 @@ export class Panel {
         e.zaehler.kinder.map((k, i) => [i ? ', ' : '', this.bauteilLink(k)])] : '; kein Zähler dahinter', '.') : null;
     const emZeile = b.felder?.[EM_FELD] && this.z.info?.em_konfiguriert ? el('p', { class: 'hinweistext' }, el('span', { class: 'lade' }), ' Energiemanager …') : null;
     if (emZeile) {
-      this.app.ladeEmWerte().then((d) => {
+      this.app.ladeEmWerte({ fortschritt: (s) => setze(emZeile, el('span', { class: 'lade' }), ` Energiemanager: Werte werden geholt (${s.fertig} von ${s.gesamt}) …`) }).then((d) => {
         const w = d?.zaehler?.[String(b.id)];
         setze(emZeile, el('strong', { text: 'Energiemanager: ' }), w ? kurzZeile(w) : 'kein passender EM-Zähler', ' ', w ? hinweise(w) : null);
       }).catch((err) => setze(emZeile, `Energiemanager: ${err.message}`));
@@ -728,7 +728,8 @@ export class Panel {
     );
     liste.querySelector('.aktiv')?.scrollIntoView({ block: 'center' });
     if (emFelder.size) {
-      this.app.ladeEmWerte().then((w) => {
+      const lauf = (s) => { for (const ziel of emFelder.values()) setze(ziel, `Energiemanager: Werte werden geholt (${s.fertig} von ${s.gesamt}) …`); };
+      this.app.ladeEmWerte({ fortschritt: lauf }).then((w) => {
         for (const [bid, ziel] of emFelder) {
           const x = w?.zaehler?.[String(bid)];
           if (x) setze(ziel, kurzZeile(x), ' ', hinweise(x));

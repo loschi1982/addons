@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -25,7 +26,9 @@ ZAEHLER = [
 class FakeEm(BaseHTTPRequestHandler):
     logins = 0
     abgelaufen = False          # nächste Anfrage mit Token → 401 (Token abgelaufen)
+    kaputt = False              # Zeitreihen → 500
     anfragen: list = []
+    pakete: list = []           # Anzahl Zähler je Zeitreihen-Anfrage
 
     def log_message(self, *a):  # still
         pass
@@ -59,7 +62,10 @@ class FakeEm(BaseHTTPRequestHandler):
         if u.path == "/api/v1/meters/tree":
             return self._json(200, {"items": ZAEHLER, "total": len(ZAEHLER)})
         if u.path == "/api/v1/analytics/timeseries":
+            if FakeEm.kaputt:
+                return self._json(500, {})
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            FakeEm.pakete.append(len(q["meter_ids"].split(",")))
             von, bis = date.fromisoformat(q["start_date"]), date.fromisoformat(q["end_date"])
             reihen = []
             for mid in q["meter_ids"].split(","):
@@ -90,13 +96,36 @@ def em_server(monkeypatch):
     monkeypatch.setenv("GN_EM_URL", f"http://127.0.0.1:{srv.server_address[1]}/")
     monkeypatch.setenv("GN_EM_BENUTZER", "gn-lesen")
     monkeypatch.setenv("GN_EM_PASSWORT", PASSWORT)
-    FakeEm.logins, FakeEm.abgelaufen, FakeEm.anfragen = 0, False, []
+    FakeEm.logins, FakeEm.abgelaufen, FakeEm.kaputt, FakeEm.anfragen, FakeEm.pakete = 0, False, False, [], []
     em.leere_zwischenspeicher()
     em._token.clear()
     yield srv
     srv.shutdown()
     em.leere_zwischenspeicher()
     em._token.clear()
+
+
+def _werte(client, gid, zeit=15.0):
+    """/api/em/werte bis zur fertigen Antwort (erst 202 + Fortschritt, Hintergrund-Thread)."""
+    ende = time.time() + zeit
+    while True:
+        r = client.get("/api/em/werte", params={"gebaeude_id": gid})
+        if r.status_code != 202:
+            return r
+        d = r.json()
+        assert d["zustand"] == "laedt" and 0 <= d["fertig"] <= d["gesamt"]
+        assert time.time() < ende, "EM-Werte kommen nicht"
+        time.sleep(0.05)
+
+
+def _zaehler_anlegen(client, felder):
+    gid = client.get("/api/gebaeude").json()[0]["id"]
+    g = client.post("/api/geschosse", json={"gebaeude_id": gid, "name": "EG", "kurz": "EG"}).json()["id"]
+    typ = next(t["id"] for t in client.get("/api/typen").json() if t["schluessel"] == "zaehler")
+    ids = [client.post("/api/bauteile", json={"name": name, "typ_id": typ, "geschoss_id": g, "x": 0, "y": 0,
+                                              "zugang": "frei", "felder": {"EM-Zähler": feld}}).json()["id"]
+           for name, feld in felder]
+    return gid, ids
 
 
 def test_schluessel_und_zuordnung():
@@ -124,16 +153,11 @@ def test_werte_einheit_rest_grundlast(client, em_server):
     namen = [m["name"] for m in liste]
     assert namen == sorted(namen) and namen[0] == "Strom Haus" and "schluessel" not in liste[0]
 
-    gid = client.get("/api/gebaeude").json()[0]["id"]
-    g = client.post("/api/geschosse", json={"gebaeude_id": gid, "name": "EG", "kurz": "EG"}).json()["id"]
-    typ = next(t["id"] for t in client.get("/api/typen").json() if t["schluessel"] == "zaehler")
-    neu = lambda name, feld: client.post("/api/bauteile", json={  # noqa: E731
-        "name": name, "typ_id": typ, "geschoss_id": g, "x": 0, "y": 0, "zugang": "frei", "felder": {"EM-Zähler": feld}}).json()["id"]
-    haupt = neu("Hauptzähler", "X01001-ANL001TEI001ZZZ101 (vermutlich)")
-    unter = neu("Unterzähler", "X01001-ANL001TEI001ZZZ102")
-    fehlt = neu("Unbekannt", "GIBT-ES-NICHT")
+    gid, (haupt, unter, fehlt) = _zaehler_anlegen(client, [
+        ("Hauptzähler", "X01001-ANL001TEI001ZZZ101 (vermutlich)"), ("Unterzähler", "X01001-ANL001TEI001ZZZ102"),
+        ("Unbekannt", "GIBT-ES-NICHT")])
 
-    w = client.get("/api/em/werte", params={"gebaeude_id": gid}).json()
+    w = _werte(client, gid).json()
     h = w["zaehler"][str(haupt)]
     assert h["em"]["id"] == M1 and h["em"]["einheit"] == "m³" and h["unterzaehler_em"] == 1
     # „kWh“ aus dem EM wird mit 10,3 in m³ zurückgerechnet; 12 volle Monate
@@ -152,15 +176,40 @@ def test_werte_einheit_rest_grundlast(client, em_server):
     assert d["unterzaehler"][0]["bauteil_id"] == unter and len(d["grundlast"]["tage"]) >= 20
     assert client.get(f"/api/em/zaehler/{fehlt}").status_code == 404
 
-    # Zwischenspeicher: zweiter Abruf fragt den EM nicht erneut
+    # Zwischenspeicher je Zähler: Karte und zweiter Abruf fragen den EM nicht erneut
     n = len(FakeEm.anfragen)
-    client.get("/api/em/werte", params={"gebaeude_id": gid})
+    assert client.get("/api/em/werte", params={"gebaeude_id": gid}).status_code == 200
     assert len(FakeEm.anfragen) == n
 
     # Zählerbaum → (Eltern-, Kind-Bauteil)
     from app import fluss
     assert fluss.em_paare(gid) == [(haupt, unter)]
     assert FakeEm.logins == 1
+    em.leere_zwischenspeicher()
+
+
+def test_werte_in_paketen_und_fehler_im_hintergrund(client, em_server, monkeypatch):
+    from app import em
+    monkeypatch.setattr(em, "PAKET", 1)
+    gid, (haupt, unter) = _zaehler_anlegen(client, [("Haupt", "X01001-ANL001TEI001ZZZ101"), ("Unter", "X01001-ANL001TEI001ZZZ102")])
+    r = client.get("/api/em/werte", params={"gebaeude_id": gid})
+    assert r.status_code == 202 and r.json()["gesamt"] == 4          # Monate: M1, M2 (je 2 Bauteile); Grundlast: M1, M2
+    assert _werte(client, gid).status_code == 200
+    # Monate je Zähler eine Anfrage, Grundlast je Zähler zwei (jetzt + Vorjahr)
+    assert FakeEm.pakete == [1] * 6
+
+    # Fehler im Hintergrund → nächste Abfrage 502 (ohne Geheimnisse), danach Pause statt neuer Anfragen
+    em.leere_zwischenspeicher()
+    FakeEm.kaputt = True
+    assert client.get("/api/em/werte", params={"gebaeude_id": gid}).status_code == 202
+    ende = time.time() + 10
+    while (r := client.get("/api/em/werte", params={"gebaeude_id": gid})).status_code == 202:
+        assert time.time() < ende
+        time.sleep(0.05)
+    assert r.status_code == 502 and "500" in r.json()["detail"] and PASSWORT not in r.text
+    n = len(FakeEm.anfragen)
+    assert client.get("/api/em/werte", params={"gebaeude_id": gid}).status_code == 502
+    assert len(FakeEm.anfragen) == n
     em.leere_zwischenspeicher()
 
 

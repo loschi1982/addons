@@ -212,8 +212,10 @@ In der Karte eines Zählers erscheint der Abschnitt **Energiemanager**:
   Tage im Vorjahr. Hinweise **Dauerlauf** (nachts an allen 7 letzten Tagen Verbrauch) und
   **Grundlast gestiegen** (über das 1,5-Fache des Vorjahres).
 
-Die Werte werden eine Stunde zwischengespeichert. Ist der Energiemanager nicht erreichbar,
-läuft der Gebäudenavigator ohne die Werte weiter. Der Status steht unter
+Die Werte werden eine Stunde zwischengespeichert. Beim ersten Öffnen der Zählerübersicht
+holt der Gebäudenavigator die Werte aller Zähler im Hintergrund – das kann ein bis zwei
+Minuten dauern; solange steht dort „Werte werden geholt (x von y)“. Ist der Energiemanager
+nicht erreichbar, läuft der Gebäudenavigator ohne die Werte weiter. Der Status steht unter
 **Verwaltung → Geschosse & Pläne → Verknüpfungen aus dem Netz**.
 
 ## Schema und Fließrichtung

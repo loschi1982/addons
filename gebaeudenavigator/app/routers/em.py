@@ -6,6 +6,7 @@ import json
 from datetime import date
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
 
 from .. import db, em, fluss
 
@@ -81,6 +82,10 @@ def werte(gebaeude_id: int = Query(...)):
     ids = {m["id"] for m in treffer.values()}
     alle = ids | {k["id"] for mid in ids for k in kinder.get(mid, [])}
     try:
+        # Werte fehlen im Zwischenspeicher → im Hintergrund holen, der Browser fragt nach
+        lauf = em.vorladen(sorted(alle), sorted(ids))
+        if lauf:
+            return JSONResponse({"zustand": "laedt", **lauf}, status_code=202)
         monate = em.monatswerte(sorted(alle))
         grund = em.grundlast(sorted(ids))
     except em.EmFehler as ex:

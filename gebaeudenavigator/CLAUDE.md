@@ -303,6 +303,14 @@ gebaeudenavigator/
     Kennzahlen: 12 Monate vs. Vorjahr, Unterzähler laut EM-Baum, Rest, Grundlast =
     Tagesminimum der Stundenwerte (≥ 20 h) der letzten 28 Tage vs. 364 Tage früher
     (Median der letzten 7 bzw. des Vorjahres). Cache 1 h, nach Fehler 60 s Pause.
+    **Laufzeit** (0.10.1): der echte EM rechnet jede Reihe einzeln aus den Ablesungen
+    (+ Suche nach eingefrorenen Zählerständen), auf HA 0,4–4 s je Zähler und Anfrage – alle
+    18 EPH-Zähler samt Unterzählern in **einer** Anfrage lief in den 30-s-Timeout. Jetzt:
+    Anfragen zu höchstens `PAKET` = 4 Zählern, Timeout 60 s, Zwischenspeicher **je Zähler**
+    (`_je_zaehler`, Schlüssel (art, id, Tag)), Übersicht `/api/em/werte` → `em.vorladen`
+    (Hintergrund-Thread) antwortet 202 `{zustand: laedt, fertig, gesamt}`, Client
+    (`app.ladeEmWerte`) fragt alle 3 s nach und zeigt den Fortschritt. Die Karte eines Zählers
+    (`/api/em/zaehler/{id}`) bleibt synchron (ein Zähler + Unterzähler).
     Tests mit Fake-EM (`tests/test_em.py`), nie echte EM-Daten im Repo.
 
 ## Entwicklung (lokal, Windows)
@@ -373,6 +381,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.10.0 Leitungen aller sichtbaren Geschosse in 3D, Fließrichtung → automatische
       Verknüpfungen (+ Einspeisung, Ausnahmen), Zählerbereiche, Energiemanager-Anbindung;
       lokal mit EPH-Wasser + Fake-EM geprüft (Schema, Karte, Bereich, Verwaltung, Handy)
-- [ ] Auf HA nach 0.10.0: EM-Optionen (Lesebenutzer) eintragen, Ableitung + EM-Werte prüfen
+- [x] Auf HA nach 0.10.0 (2026-12-11): Ableitung 611 Verknüpfungen (lokal 612) + 7 aus dem EM-Zählerbaum,
+      EM angebunden (295 Zähler, 18 Zähler-Bauteile mit EM-Feld); Übersicht lief in den Timeout → 0.10.1
+- [ ] Auf HA nach 0.10.1: Zählerübersicht mit EM-Werten prüfen (Dauer des ersten Ladens)
 - [ ] Weitere Gewerke (Heizung, Kälte, Strom)
 - [ ] Danach: HA-Live-Werte, Offline

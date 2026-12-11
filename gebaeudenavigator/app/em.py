@@ -12,6 +12,11 @@ nicht. Alternativ die Zählernummer oder die EM-ID.
 **EM-Falle**: ``analytics/timeseries`` rechnet m³, l, kg … mit Energiefaktoren in „kWh“
 um (auch Wasser). Meldet die Reihe „kWh“, der Zähler aber eine andere Einheit, wird mit
 ``FAKTOR`` zurückgerechnet.
+
+**Laufzeit**: der EM rechnet jede Reihe einzeln aus den Ablesungen (auf HA 0,4–4 s je Zähler
+und Anfrage). Darum Anfragen zu höchstens ``PAKET`` Zählern, Zwischenspeicher **je Zähler**
+und für die Übersicht (``vorladen``) ein Hintergrund-Thread – alle 18 EPH-Zähler samt
+Unterzählern in einer Anfrage liefen in den Timeout.
 """
 
 from __future__ import annotations
@@ -34,7 +39,8 @@ log = logging.getLogger("gebaeudenavigator.em")
 
 GUELTIG_S = 3600.0          # Zählerliste und Verbräuche so lange zwischenspeichern
 FEHLER_PAUSE_S = 60.0       # nach einem Fehler so lange nicht erneut fragen
-TIMEOUT_S = 30.0
+TIMEOUT_S = 60.0
+PAKET = 4                   # Zähler je Zeitreihen-Anfrage
 FELD = "EM-Zähler"
 #: EM-Umrechnung in „kWh“ (EM: analytics_service.CONVERSION_FACTORS) – hier rückwärts
 FAKTOR = {"m³": 10.3, "l": 9.8, "kg": 4.8, "MWh": 1000.0}
@@ -46,6 +52,7 @@ _sperre = threading.Lock()
 _token: dict = {}
 _cache: dict = {}
 _fehler: dict = {}
+_laeufe: dict = {}
 
 
 class EmFehler(Exception):
@@ -145,6 +152,7 @@ def leere_zwischenspeicher() -> None:
     with _sperre:
         _cache.clear()
         _fehler.clear()
+        _laeufe.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -233,24 +241,65 @@ def monatsanfang(d: date, zurueck: int) -> date:
     return date(j, m, 1)
 
 
-def monatswerte(ids: list[str], heute: date | None = None) -> dict[str, dict[str, float]]:
+def _aus_speicher(art: str, ids: list[str], tag: str) -> tuple[dict, list[str]]:
+    """(Werte im Zwischenspeicher, fehlende IDs); ein Zähler in der Fehlerpause → ``EmFehler``."""
+    jetzt = time.time()
+    da, fehlt = {}, []
+    with _sperre:
+        for i in ids:
+            c = _cache.get((art, i, tag))
+            if c and c[0] > jetzt:
+                da[i] = c[1]
+                continue
+            f = _fehler.get((art, i, tag))
+            if f and f[0] > jetzt:
+                raise EmFehler(f[1])
+            fehlt.append(i)
+    return da, fehlt
+
+
+def _je_zaehler(art: str, ids: list[str], heute: date, holen, fortschritt=None) -> dict:
+    """Werte je Zähler: aus dem Zwischenspeicher, fehlende in Paketen zu ``PAKET`` Zählern.
+    ``holen(paket)`` liefert für **jeden** Zähler des Pakets einen Eintrag."""
+    tag = heute.isoformat()
+    out, fehlt = _aus_speicher(art, sorted(set(ids)), tag)
+    for k in range(0, len(fehlt), PAKET):
+        paket = fehlt[k:k + PAKET]
+        try:
+            erg = holen(paket)
+        except EmFehler as e:
+            with _sperre:
+                bis = time.time() + FEHLER_PAUSE_S
+                for i in paket:
+                    _fehler[(art, i, tag)] = (bis, str(e))
+            raise
+        with _sperre:
+            bis = time.time() + GUELTIG_S
+            for i in paket:
+                _cache[(art, i, tag)] = (bis, erg[i])
+                _fehler.pop((art, i, tag), None)
+        out.update({i: erg[i] for i in paket})
+        if fortschritt:
+            fortschritt(len(paket))
+    return out
+
+
+def monatswerte(ids: list[str], heute: date | None = None, fortschritt=None) -> dict[str, dict[str, float]]:
     """{EM-ID: {"JJJJ-MM": Verbrauch}} für den laufenden und die 24 vollen Monate davor."""
     heute = heute or date.today()
-    ids = sorted(set(ids))
 
-    def holen():
-        roh = _reihen(ids, monatsanfang(heute, MONATE - 1), heute, "monthly")
-        return {mid: {ts[:7]: v for ts, v in werte} for mid, werte in roh.items()}
-    return _zwischen(("monate", tuple(ids), heute.isoformat()), holen)
+    def holen(paket):
+        roh = _reihen(paket, monatsanfang(heute, MONATE - 1), heute, "monthly")
+        return {mid: {ts[:7]: v for ts, v in roh.get(mid, [])} for mid in paket}
+    return _je_zaehler("monate", ids, heute, holen, fortschritt)
 
 
-def grundlast(ids: list[str], heute: date | None = None) -> dict[str, dict]:
+def grundlast(ids: list[str], heute: date | None = None, fortschritt=None) -> dict[str, dict]:
     """Kleinster Stundenwert je Tag (letzte ``GRUNDLAST_TAGE`` Tage und dieselben Tage vor einem Jahr)."""
     heute = heute or date.today()
-    ids = sorted(set(ids))
 
-    def tageswerte(von: date, bis: date) -> dict[str, list[tuple[str, float]]]:
-        roh = _reihen(ids, von, bis, "hourly")
+    def tageswerte(paket: list[str], von: date, bis: date) -> dict[str, list[tuple[str, float]]]:
+        roh = _reihen(paket, von, bis, "hourly")
         out = {}
         for mid, werte in roh.items():
             je_tag: dict[str, list[float]] = defaultdict(list)
@@ -259,13 +308,13 @@ def grundlast(ids: list[str], heute: date | None = None) -> dict[str, dict]:
             out[mid] = [(t, min(v)) for t, v in sorted(je_tag.items()) if len(v) >= MIN_STUNDEN]
         return out
 
-    def holen():
+    def holen(paket):
         bis = heute - timedelta(days=1)
         von = bis - timedelta(days=GRUNDLAST_TAGE - 1)
-        jetzt = tageswerte(von, bis)
-        vorher = tageswerte(von - timedelta(days=364), bis - timedelta(days=364))
+        jetzt = tageswerte(paket, von, bis)
+        vorher = tageswerte(paket, von - timedelta(days=364), bis - timedelta(days=364))
         out = {}
-        for mid in ids:
+        for mid in paket:
             t = jetzt.get(mid, [])
             v = vorher.get(mid, [])
             out[mid] = {
@@ -275,7 +324,46 @@ def grundlast(ids: list[str], heute: date | None = None) -> dict[str, dict]:
                 "daten_bis": t[-1][0] if t else None,
             }
         return out
-    return _zwischen(("grundlast", tuple(ids), heute.isoformat()), holen)
+    return _je_zaehler("grundlast", ids, heute, holen, fortschritt)
+
+
+def vorladen(monat_ids: list[str], grund_ids: list[str], heute: date | None = None) -> dict | None:
+    """Fehlende Werte im Hintergrund holen (für die Übersicht aller Zähler).
+
+    ``None`` = alles im Zwischenspeicher; sonst Fortschritt ``{"fertig", "gesamt"}`` in Zählern.
+    Scheitert ein Paket, steht es in der Fehlerpause → der nächste Aufruf wirft ``EmFehler``."""
+    heute = heute or date.today()
+    tag = heute.isoformat()
+    mi, gi = sorted(set(monat_ids)), sorted(set(grund_ids))
+    _, fm = _aus_speicher("monate", mi, tag)
+    _, fg = _aus_speicher("grundlast", gi, tag)
+    if not fm and not fg:
+        return None
+    schl = (tuple(mi), tuple(gi), tag)
+    with _sperre:
+        lauf = _laeufe.get(schl)
+        if lauf is None or not lauf["thread"].is_alive():
+            lauf = {"fertig": 0, "gesamt": len(fm) + len(fg)}
+
+            def weiter(n: int, lauf=lauf) -> None:
+                with _sperre:
+                    lauf["fertig"] += n
+
+            def arbeit() -> None:
+                t0 = time.time()
+                try:
+                    monatswerte(fm, heute, weiter)
+                    grundlast(fg, heute, weiter)
+                    log.info("Energiemanager: %d Reihen in %.1f s geholt", len(fm) + len(fg), time.time() - t0)
+                except EmFehler as e:
+                    log.warning("Energiemanager: %s", e)
+                except Exception:
+                    log.exception("Energiemanager: Werte holen fehlgeschlagen")
+
+            lauf["thread"] = threading.Thread(target=arbeit, name="em-vorladen", daemon=True)
+            _laeufe[schl] = lauf
+            lauf["thread"].start()
+        return {"fertig": lauf["fertig"], "gesamt": lauf["gesamt"]}
 
 
 def _summe(werte: dict[str, float], monate: list[str]) -> float | None:
