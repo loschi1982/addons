@@ -1,0 +1,137 @@
+"""Fließrichtung im Leitungsnetz: abgeleitete Verknüpfungen, Ausnahmen, Einspeisung, Zählerbereiche.
+
+Synthetisches Netz aus ``test_netz._anlegen`` (UG: Verteiler ─ A ─ Zähler ─ B ─ C, EG: D ─ E ─ J,
+OG01: K ─ L über einen versetzten Schachtübergang).
+"""
+
+from __future__ import annotations
+
+import base64
+
+import numpy as np
+import pytest
+
+from test_netz import _anlegen, _warte_netz
+
+
+@pytest.fixture
+def ohne_timer(monkeypatch):
+    """Abgleich nicht im Hintergrund (Timer) – die Tests rufen ihn selbst auf."""
+    from app import fluss
+    geplant = []
+    monkeypatch.setattr(fluss, "plane_abgleich", lambda gid, verzoegerung=0: geplant.append((gid, verzoegerung)))
+    return geplant
+
+
+def _schieber(client, geschoss_id, x, y, name):
+    typ = next(t["id"] for t in client.get("/api/typen").json() if t["schluessel"] == "schieber")
+    r = client.post("/api/bauteile", json={"name": name, "typ_id": typ, "geschoss_id": geschoss_id,
+                                           "x": x, "y": y, "z": 1.0, "zugang": "frei"})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def _netz_paare(client, gid) -> dict[tuple[int, int], dict]:
+    return {(v["von_id"], v["zu_id"]): v for v in client.get("/api/verknuepfungen", params={"gebaeude_id": gid}).json()
+            if v["art"] == "versorgt"}
+
+
+def test_verknuepfungen_aus_dem_netz(client, ohne_timer):
+    gid, gs, zaehler = _anlegen(client, None)
+    vor = _schieber(client, gs[0], 1.0, 0.0, "Schieber vor Zähler")        # Rohr A
+    hinter = _schieber(client, gs[1], 4.5, 0.0, "Schieber EG")             # Rohr E
+    oben = _schieber(client, gs[2], 7.0, 0.0, "Schieber OG01")             # Rohr L (nur über den Versatz)
+    client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": zaehler})
+    assert _warte_netz(client, gid)["zustand"] == "aktuell"
+    assert (gid, 1.0) in ohne_timer                  # nach dem Netzaufbau eingeplant
+
+    erg = client.post("/api/netz/verknuepfungen", json={"gebaeude_id": gid}).json()
+    assert erg["am_netz"] == 4 and erg["neu"] == 3 and erg["netz"] == 3 and not erg["em_verfuegbar"]
+    paare = _netz_paare(client, gid)
+    assert set(paare) == {(vor, zaehler), (zaehler, hinter), (hinter, oben)}
+    assert all(v["quelle"] == "netz" for v in paare.values())
+    assert "unsicher" in paare[(hinter, oben)]["notiz"] and "unsicher" not in paare[(vor, zaehler)]["notiz"]
+    karte = client.get(f"/api/bauteile/{zaehler}").json()
+    assert {v["quelle"] for v in karte["verknuepfungen"]} == {"netz"}
+
+    # zweiter Lauf ändert nichts; Status zeigt die Zusammenfassung
+    erg = client.post("/api/netz/verknuepfungen", json={"gebaeude_id": gid}).json()
+    assert (erg["neu"], erg["entfernt"]) == (0, 0)
+    assert client.get("/api/netz", params={"gebaeude_id": gid}).json()["verknuepfungen"]["netz"] == 3
+
+    # automatische Verknüpfung gelöscht → kommt nicht wieder; von Hand gegenläufig → bleibt allein
+    r = client.delete(f"/api/verknuepfungen/{paare[(zaehler, hinter)]['id']}")
+    assert r.status_code == 200
+    r = client.post("/api/verknuepfungen", json={"von_id": oben, "zu_id": hinter, "art": "versorgt"})
+    assert r.status_code == 201
+    erg = client.post("/api/netz/verknuepfungen", json={"gebaeude_id": gid}).json()
+    assert erg["ausnahmen"] == 1 and erg["netz"] == 1
+    paare = _netz_paare(client, gid)
+    assert set(paare) == {(vor, zaehler), (oben, hinter)} and paare[(oben, hinter)]["quelle"] is None
+
+    # Bauteil entfernt → seine Verknüpfungen fallen weg, der nächste Abgleich wird geplant
+    ohne_timer.clear()
+    assert client.delete(f"/api/bauteile/{vor}").status_code == 200
+    assert [g for g, _ in ohne_timer] == [gid]
+    client.post("/api/netz/verknuepfungen", json={"gebaeude_id": gid})
+    assert (vor, zaehler) not in _netz_paare(client, gid)
+
+
+def test_einspeisung_dreht_die_fliessrichtung(client, ohne_timer):
+    gid, gs, zaehler = _anlegen(client, None)
+    hinter = _schieber(client, gs[1], 4.5, 0.0, "Schieber EG")
+    client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": zaehler})
+    _warte_netz(client, gid)
+    client.post("/api/netz/verknuepfungen", json={"gebaeude_id": gid})
+    assert set(_netz_paare(client, gid)) == {(zaehler, hinter)}
+
+    r = client.post("/api/netz/einspeisung", json={"gebaeude_id": gid, "bauteil_id": hinter})
+    assert r.status_code == 200 and r.json()["einspeisungen"] == [hinter]
+    st = client.get("/api/netz", params={"gebaeude_id": gid}).json()
+    assert [b["id"] for b in st["einspeisungen"]] == [hinter]
+    # Bereich hinter dem Zähler ist jetzt die Verteilerseite (Zulauf kommt von oben)
+    e = client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": zaehler}).json()
+    assert e["summe"]["teile"] == 2 and not e["einspeisung"]
+    assert client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": hinter}).json()["einspeisung"]
+    erg = client.post("/api/netz/verknuepfungen", json={"gebaeude_id": gid}).json()
+    assert erg["einspeisungen"] == [hinter] and (erg["neu"], erg["entfernt"]) == (1, 1)
+    assert set(_netz_paare(client, gid)) == {(hinter, zaehler)}
+
+    # zurücknehmen
+    client.post("/api/netz/einspeisung", json={"gebaeude_id": gid, "bauteil_id": hinter, "an": False})
+    client.post("/api/netz/verknuepfungen", json={"gebaeude_id": gid})
+    assert set(_netz_paare(client, gid)) == {(zaehler, hinter)}
+
+
+def test_zaehlerbereiche(client, ohne_timer):
+    gid, gs, zaehler = _anlegen(client, None)
+    r = client.get("/api/netz/zaehler", params={"gebaeude_id": gid})
+    assert r.status_code == 202                       # noch kein Netz
+    client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": zaehler})
+    _warte_netz(client, gid)
+    d = client.get("/api/netz/zaehler", params={"gebaeude_id": gid}).json()
+    assert d["medium"] == "twk" and [m["medium"] for m in d["medien"]] == ["twk"]
+    (z,) = d["zaehler"]
+    assert z["bauteil_id"] == zaehler and z["eltern"] is None and z["kinder"] == []
+    assert z["geschosse"] == ["UG", "EG", "OG01"] and z["unsicher"] == 2 and z["teile"] >= 8
+    assert d["ungezaehlt"] >= 2                        # Verteiler + Rohr A
+    ug = d["geometrie"][str(gs[0])]
+    seg = np.frombuffer(base64.b64decode(ug["seg"]), dtype="<f4").reshape(-1, 6)
+    idx = np.frombuffer(base64.b64decode(ug["zaehler"]), dtype="<u2")
+    assert len(seg) == len(idx) and set(idx.tolist()) == {0}
+    assert client.get("/api/netz/zaehler", params={"gebaeude_id": gid, "medium": "gibtsnicht"}).json()["zaehler"] == []
+    # aus der Zähler-Karte: Medium aus dem Bauteil
+    v = client.get("/api/netz/zaehler", params={"gebaeude_id": gid, "bauteil_id": zaehler}).json()
+    assert v["medium"] == "twk" and [x["bauteil_id"] for x in v["zaehler"]] == [zaehler]
+    assert client.get("/api/netz/zaehler", params={"gebaeude_id": gid, "bauteil_id": 999999}).status_code == 404
+    # Bereich-Antwort kennt den Zähler
+    e = client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": zaehler}).json()
+    assert e["zaehler"] == {"medium": "twk", "eltern": None, "kinder": []}
+
+
+def test_einspeisung_und_ableiten_nur_fuer_bearbeiter(client, monkeypatch, ohne_timer):
+    gid, gs, zaehler = _anlegen(client, None)
+    assert client.post("/api/netz/verknuepfungen", json={"gebaeude_id": gid}).status_code == 409   # noch kein Netz
+    monkeypatch.setenv("GN_BEARBEITER", "jemand_anders")
+    assert client.post("/api/netz/verknuepfungen", json={"gebaeude_id": gid}).status_code == 403
+    assert client.post("/api/netz/einspeisung", json={"gebaeude_id": gid, "bauteil_id": zaehler}).status_code == 403

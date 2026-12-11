@@ -217,6 +217,10 @@ def _baue(gebaeude_id: int) -> None:
         job.update(laeuft=False, fehler=fehler, nochmal=False)
     if nochmal:
         plane_aufbau(gebaeude_id)
+    elif fehler is None:
+        # Verknüpfungen aus dem neuen Netz ableiten (Fließrichtung, Zählerbaum)
+        from . import fluss
+        fluss.plane_abgleich(gebaeude_id, 1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -390,6 +394,10 @@ def bereich(gebaeude_id: int, bauteil_id: int, medium: str | None = None, richtu
             ids = np.unique(n.geschoss_id[s])
             return (bool(n.verteiler[s].any()), -min(index.get(int(g), 0) for g in ids), int(s.sum()))
         seiten.sort(key=schluessel, reverse=True)
+        from . import fluss
+        w = fluss.wurzel_seite(gebaeude_id, med, seiten)
+        if w:                                  # Wurzel (Einspeisung/Verteiler) liegt auf einer anderen Seite
+            seiten.insert(0, seiten.pop(w))
         if richtung == "umgekehrt":
             flaeche, zulauf = seiten[0], np.logical_or.reduce(seiten[1:])
         else:

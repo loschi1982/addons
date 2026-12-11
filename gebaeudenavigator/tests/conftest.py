@@ -85,6 +85,8 @@ def daten(tmp_path, monkeypatch):
     monkeypatch.delenv("GN_DEV", raising=False)
     monkeypatch.delenv("GN_BEARBEITER", raising=False)
     monkeypatch.delenv("GN_QR_BASIS_URL", raising=False)
+    for k in ("GN_EM_URL", "GN_EM_BENUTZER", "GN_EM_PASSWORT"):
+        monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("GN_DWG2DXF", str(tmp_path / "gibt-es-nicht"))
     return tmp_path
 

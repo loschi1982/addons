@@ -1,0 +1,192 @@
+"""Energiemanager-Anbindung gegen einen kleinen Fake-EM (nur lesend, Token, Einheiten, Grundlast)."""
+
+from __future__ import annotations
+
+import json
+import threading
+from datetime import date, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+PASSWORT = "geheim-123456"
+M1, M2, M3 = "11111111-0000-0000-0000-000000000001", "11111111-0000-0000-0000-000000000002", "11111111-0000-0000-0000-000000000003"
+ZAEHLER = [
+    {"id": M1, "name": "X01001-ANL001TEI001ZZZ101 - Trinkwasser Hauptzähler", "meter_number": "4711", "energy_type": "water",
+     "unit": "m³", "parent_meter_id": None, "location": "", "is_virtual": False},
+    {"id": M2, "name": "X01001-ANL001TEI001ZZZ102 - Unterzähler", "meter_number": "", "energy_type": "water",
+     "unit": "m³", "parent_meter_id": M1, "location": "", "is_virtual": False},
+    {"id": M3, "name": "Strom Haus", "meter_number": "S1", "energy_type": "electricity",
+     "unit": "kWh", "parent_meter_id": None, "location": "", "is_virtual": False},
+]
+
+
+class FakeEm(BaseHTTPRequestHandler):
+    logins = 0
+    abgelaufen = False          # nächste Anfrage mit Token → 401 (Token abgelaufen)
+    anfragen: list = []
+
+    def log_message(self, *a):  # still
+        pass
+
+    def _json(self, code, daten):
+        roh = json.dumps(daten).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(roh)))
+        self.end_headers()
+        self.wfile.write(roh)
+
+    def do_POST(self):
+        laenge = int(self.headers.get("Content-Length") or 0)
+        daten = json.loads(self.rfile.read(laenge) or b"{}")
+        if self.path == "/api/v1/auth/login":
+            FakeEm.logins += 1
+            if daten.get("password") != PASSWORT:
+                return self._json(401, {"detail": "falsch"})
+            return self._json(200, {"access_token": f"t{FakeEm.logins}", "expires_in": 1800})
+        self._json(404, {})
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        FakeEm.anfragen.append(u.path)
+        if not (self.headers.get("Authorization") or "").startswith("Bearer t"):
+            return self._json(401, {})
+        if FakeEm.abgelaufen:
+            FakeEm.abgelaufen = False
+            return self._json(401, {})
+        if u.path == "/api/v1/meters/tree":
+            return self._json(200, {"items": ZAEHLER, "total": len(ZAEHLER)})
+        if u.path == "/api/v1/analytics/timeseries":
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            von, bis = date.fromisoformat(q["start_date"]), date.fromisoformat(q["end_date"])
+            reihen = []
+            for mid in q["meter_ids"].split(","):
+                punkte = []
+                if q["granularity"] == "monthly":
+                    d = date(von.year, von.month, 1)
+                    while d <= bis:
+                        m3 = {M1: 10.0, M2: 4.0}.get(mid, 0.0) * (2 if d.year == bis.year and d < date(bis.year, bis.month, 1) else 1)
+                        punkte.append({"timestamp": f"{d.isoformat()}T00:00:00+00:00", "value": m3 * 10.3})
+                        d = date(d.year + (d.month == 12), d.month % 12 + 1, 1)
+                else:
+                    vorjahr = bis < date.today() - timedelta(days=200)
+                    t = datetime(von.year, von.month, von.day)
+                    while t.date() <= bis:
+                        m3 = 0.5 if t.hour != 3 else (0.1 if vorjahr else 0.3)
+                        punkte.append({"timestamp": t.isoformat() + "+00:00", "value": m3 * 10.3 if mid != M3 else 1.0})
+                        t += timedelta(hours=1)
+                reihen.append({"meter_id": mid, "unit": "kWh", "data": punkte})
+            return self._json(200, reihen)
+        self._json(404, {})
+
+
+@pytest.fixture
+def em_server(monkeypatch):
+    from app import em
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeEm)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("GN_EM_URL", f"http://127.0.0.1:{srv.server_address[1]}/")
+    monkeypatch.setenv("GN_EM_BENUTZER", "gn-lesen")
+    monkeypatch.setenv("GN_EM_PASSWORT", PASSWORT)
+    FakeEm.logins, FakeEm.abgelaufen, FakeEm.anfragen = 0, False, []
+    em.leere_zwischenspeicher()
+    em._token.clear()
+    yield srv
+    srv.shutdown()
+    em.leere_zwischenspeicher()
+    em._token.clear()
+
+
+def test_schluessel_und_zuordnung():
+    from app import em
+    liste = [{"id": z["id"], "name": z["name"], "nummer": z["meter_number"], "schluessel": em.schluessel(z["name"])} for z in ZAEHLER]
+    assert em.schluessel("X01001-ANL001TEI001ZZZ101 (vermutlich) - Text") == "X01001-ANL001TEI001ZZZ101"
+    assert em.zuordnen("x01001-anl001tei001zzz101 (vermutlich)", liste)["id"] == M1
+    assert em.zuordnen(M2, liste)["id"] == M2
+    assert em.zuordnen("S1", liste)["id"] == M3                 # Zählernummer
+    assert em.zuordnen("ZZZ101", liste) is None                 # nur Teil des Namens: kein Treffer
+    assert em.zuordnen("", liste) is None
+
+
+def test_nicht_eingerichtet(client):
+    assert client.get("/api/info").json()["em_konfiguriert"] is False
+    assert client.get("/api/em/status").json() == {"konfiguriert": False}
+    assert client.get("/api/em/liste").status_code == 409
+
+
+def test_werte_einheit_rest_grundlast(client, em_server):
+    from app import em
+    assert client.get("/api/info").json()["em_konfiguriert"] is True
+    assert client.get("/api/em/status").json() == {"konfiguriert": True, "erreichbar": True, "zaehler": 3}
+    liste = client.get("/api/em/liste").json()
+    namen = [m["name"] for m in liste]
+    assert namen == sorted(namen) and namen[0] == "Strom Haus" and "schluessel" not in liste[0]
+
+    gid = client.get("/api/gebaeude").json()[0]["id"]
+    g = client.post("/api/geschosse", json={"gebaeude_id": gid, "name": "EG", "kurz": "EG"}).json()["id"]
+    typ = next(t["id"] for t in client.get("/api/typen").json() if t["schluessel"] == "zaehler")
+    neu = lambda name, feld: client.post("/api/bauteile", json={  # noqa: E731
+        "name": name, "typ_id": typ, "geschoss_id": g, "x": 0, "y": 0, "zugang": "frei", "felder": {"EM-Zähler": feld}}).json()["id"]
+    haupt = neu("Hauptzähler", "X01001-ANL001TEI001ZZZ101 (vermutlich)")
+    unter = neu("Unterzähler", "X01001-ANL001TEI001ZZZ102")
+    fehlt = neu("Unbekannt", "GIBT-ES-NICHT")
+
+    w = client.get("/api/em/werte", params={"gebaeude_id": gid}).json()
+    h = w["zaehler"][str(haupt)]
+    assert h["em"]["id"] == M1 and h["em"]["einheit"] == "m³" and h["unterzaehler_em"] == 1
+    # „kWh“ aus dem EM wird mit 10,3 in m³ zurückgerechnet; 12 volle Monate
+    assert h["j12"] is not None and h["vj12"] is not None and h["j12"] > h["vj12"]
+    assert h["unterzaehler12"] == pytest.approx(h["j12"] * 0.4) and h["rest_anteil"] == pytest.approx(60.0)
+    gl = h["grundlast"]
+    assert gl["aktuell"] == pytest.approx(0.3) and gl["vorjahr"] == pytest.approx(0.1)
+    assert gl["dauerlauf"] and gl["gestiegen"]
+    assert w["ohne_treffer"] == {str(fehlt): "GIBT-ES-NICHT"}
+    assert str(unter) in w["zaehler"]
+
+    d = client.get(f"/api/em/zaehler/{haupt}").json()
+    assert len(d["monate"]) == 13 and d["monate"][-1]["laufend"]
+    m0 = d["monate"][0]
+    assert m0["wert"] in (pytest.approx(10.0), pytest.approx(20.0)) and m0["unterzaehler"] == pytest.approx(m0["wert"] * 0.4)
+    assert d["unterzaehler"][0]["bauteil_id"] == unter and len(d["grundlast"]["tage"]) >= 20
+    assert client.get(f"/api/em/zaehler/{fehlt}").status_code == 404
+
+    # Zwischenspeicher: zweiter Abruf fragt den EM nicht erneut
+    n = len(FakeEm.anfragen)
+    client.get("/api/em/werte", params={"gebaeude_id": gid})
+    assert len(FakeEm.anfragen) == n
+
+    # Zählerbaum → (Eltern-, Kind-Bauteil)
+    from app import fluss
+    assert fluss.em_paare(gid) == [(haupt, unter)]
+    assert FakeEm.logins == 1
+    em.leere_zwischenspeicher()
+
+
+def test_token_abgelaufen_und_falsches_passwort(client, em_server, monkeypatch):
+    from app import em
+    em.zaehler_liste()
+    em.leere_zwischenspeicher()
+    FakeEm.abgelaufen = True
+    assert len(em.zaehler_liste()) == 3 and FakeEm.logins == 2      # einmal neu angemeldet
+    em.leere_zwischenspeicher()
+    em._token.clear()
+    monkeypatch.setenv("GN_EM_PASSWORT", "falsch-falsch")
+    st = client.get("/api/em/status").json()
+    assert st["erreichbar"] is False and "abgelehnt" in st["fehler"]
+    assert "falsch-falsch" not in json.dumps(st) and PASSWORT not in json.dumps(st)
+    r = client.get("/api/em/liste")
+    assert r.status_code == 502 and "falsch" not in r.text
+
+
+def test_nicht_erreichbar(client, monkeypatch):
+    from app import em
+    em.leere_zwischenspeicher()
+    em._token.clear()
+    monkeypatch.setenv("GN_EM_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("GN_EM_BENUTZER", "x")
+    monkeypatch.setenv("GN_EM_PASSWORT", PASSWORT)
+    st = client.get("/api/em/status").json()
+    assert st == {"konfiguriert": True, "erreichbar": False, "fehler": st["fehler"]} and "nicht erreichbar" in st["fehler"]
+    em.leere_zwischenspeicher()

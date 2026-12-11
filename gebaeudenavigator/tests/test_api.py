@@ -305,7 +305,7 @@ def test_migration_v1_auf_aktuell_mit_sicherung(daten):
     conn.commit()
     conn.close()
 
-    assert db.init_db() == len(db.migrationen()) == 4
+    assert db.init_db() == len(db.migrationen()) == 5
     with db.verbindung() as c:
         # v3: Anlagen behalten ihre alphabetische Reihenfolge, alle auf oberster Ebene
         assert [tuple(r) for r in c.execute("SELECT name, eltern_id FROM anlagen ORDER BY sortierung")] == [
@@ -318,6 +318,9 @@ def test_migration_v1_auf_aktuell_mit_sicherung(daten):
             "Medium", "Zählernummer", "EM-Zähler"]
         assert c.execute("SELECT symbol FROM bauteiltypen WHERE schluessel='druckminderer'").fetchone()[0] == "DM"
         assert c.execute("SELECT COUNT(*) FROM anlagen WHERE aks IS NULL").fetchone()[0] == 3
+        # v5: Herkunft automatischer Verknüpfungen + Ausnahmen
+        assert "quelle" in [r[1] for r in c.execute("PRAGMA table_info(verknuepfungen)")]
+        assert c.execute("SELECT COUNT(*) FROM verknuepfung_ausnahmen").fetchone()[0] == 0
     assert list(s.backup_ordner.glob("vor-migration-v1-*.db"))
 
 

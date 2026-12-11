@@ -1,4 +1,5 @@
-"""Leitungsnetz aus den TGA-Plänen: Status, Neuberechnung, Bereich hinter einem Bauteil."""
+"""Leitungsnetz aus den TGA-Plänen: Status, Neuberechnung, Bereich hinter einem Bauteil,
+abgeleitete Verknüpfungen, Einspeisungen und Zählerbereiche."""
 
 from __future__ import annotations
 
@@ -6,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from .. import netz
+from .. import db, fluss, netz
 from ..auth import Benutzer, bearbeiter
 
 router = APIRouter(prefix="/api/netz")
@@ -14,6 +15,12 @@ router = APIRouter(prefix="/api/netz")
 
 class Aufbau(BaseModel):
     gebaeude_id: int
+
+
+class Einspeisung(BaseModel):
+    gebaeude_id: int
+    bauteil_id: int
+    an: bool = True
 
 
 def _status(gebaeude_id: int) -> dict:
@@ -25,7 +32,62 @@ def _status(gebaeude_id: int) -> dict:
 
 @router.get("")
 def status(gebaeude_id: int = Query(...)):
-    return _status(gebaeude_id)
+    st = _status(gebaeude_id)
+    with db.verbindung() as conn:
+        st["verknuepfungen"] = fluss.zusammenfassung(conn, gebaeude_id)
+        st["einspeisungen"] = [dict(r) for r in conn.execute(
+            f"SELECT id, kennung, name FROM bauteile WHERE id IN ({','.join('?' * len(e))})", e)]             if (e := fluss.einspeisungen(conn, gebaeude_id)) else []
+    st["abgleich_geplant"] = fluss.abgleich_geplant(gebaeude_id)
+    return st
+
+
+def _netz_da(gebaeude_id: int) -> None:
+    if netz.info(gebaeude_id) is None:
+        raise HTTPException(409, "Für dieses Gebäude ist noch kein Leitungsnetz berechnet.")
+
+
+@router.post("/verknuepfungen")
+def verknuepfungen_ableiten(daten: Aufbau, b: Benutzer = Depends(bearbeiter)):
+    """Verknüpfungen jetzt aus dem Netz (und dem Zählerbaum im EM) ableiten."""
+    _status(daten.gebaeude_id)
+    _netz_da(daten.gebaeude_id)
+    return fluss.abgleich_jetzt(daten.gebaeude_id)
+
+
+@router.post("/einspeisung")
+def einspeisung(daten: Einspeisung, b: Benutzer = Depends(bearbeiter)):
+    """Bauteil als Einspeisung (Wurzel der Fließrichtung) festlegen bzw. zurücknehmen."""
+    with db.verbindung() as conn:
+        row = conn.execute("SELECT gebaeude_id, kennung FROM bauteile WHERE id=?", (daten.bauteil_id,)).fetchone()
+        if row is None or row["gebaeude_id"] != daten.gebaeude_id:
+            raise HTTPException(404, "Bauteil nicht gefunden.")
+        liste = fluss.setze_einspeisung(conn, daten.gebaeude_id, daten.bauteil_id, daten.an)
+        conn.execute(
+            "INSERT INTO historie (bauteil_id, benutzer, zeit, aktion, details) VALUES (?,?,?,?,?)",
+            (daten.bauteil_id, b.kurz, db.jetzt(), "Einspeisung festgelegt" if daten.an else "Einspeisung zurückgenommen", "{}"),
+        )
+    if netz.info(daten.gebaeude_id) is not None:
+        fluss.plane_abgleich(daten.gebaeude_id, 1.0)
+    return {"einspeisungen": liste}
+
+
+@router.get("/zaehler")
+def zaehler(gebaeude_id: int = Query(...), medium: str | None = Query(None, max_length=40),
+            bauteil_id: int | None = Query(None)):
+    """Zähler eines Versorgungsmediums mit ihren Bereichen (bis zum nächsten Zähler).
+    Mit ``bauteil_id`` (ohne ``medium``): das Medium, in dem dieser Zähler hängt."""
+    _status(gebaeude_id)
+    if netz.info(gebaeude_id) is None:
+        return JSONResponse({"zustand": "fehlt"}, status_code=202)
+    if bauteil_id is not None and medium is None:
+        z = fluss.zaehler_von(gebaeude_id, bauteil_id)
+        if z is None:
+            raise HTTPException(404, "Der Zähler hängt in keinem Versorgungsnetz aus den TGA-Plänen.")
+        medium = z["medium"]
+    try:
+        return fluss.zaehler_bereiche(gebaeude_id, medium)
+    except netz.NetzFehlt as ex:
+        raise HTTPException(404, str(ex)) from ex
 
 
 @router.post("/aufbauen", status_code=202)
@@ -61,4 +123,7 @@ def bereich(gebaeude_id: int = Query(...), bauteil_id: int = Query(...), medium:
         raise HTTPException(404, str(ex)) from ex
     erg["zustand"] = z
     erg["veraltet"] = z != "aktuell"
+    with db.verbindung() as conn:
+        erg["einspeisung"] = bauteil_id in fluss.einspeisungen(conn, gebaeude_id)
+    erg["zaehler"] = fluss.zaehler_von(gebaeude_id, bauteil_id)
     return erg

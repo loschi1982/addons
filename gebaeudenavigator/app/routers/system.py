@@ -35,6 +35,7 @@ def info(b: Benutzer = Depends(benutzer)):
         "dwg_verfuegbar": bool(s.dwg2dxf),
         "qr_basis_url": s.qr_basis_url,
         "dev_modus": s.dev_modus,
+        "em_konfiguriert": bool(s.em_url and s.em_benutzer and s.em_passwort),
     }
 
 

@@ -9,7 +9,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
-from .. import db, kennung, models
+from .. import db, fluss, kennung, models, netz
 from ..auth import Benutzer, bearbeiter
 from ..config import get_settings
 
@@ -44,12 +44,12 @@ def _bauteil_voll(conn: sqlite3.Connection, bid: int) -> dict:
     ]
     d["verknuepfungen"] = [
         dict(r) for r in conn.execute(
-            """SELECT v.id, v.art, v.notiz, 'aus' AS richtung, b.id AS bauteil_id, b.kennung, b.name, b.typ_id, b.status
+            """SELECT v.id, v.art, v.notiz, v.quelle, 'aus' AS richtung, b.id AS bauteil_id, b.kennung, b.name, b.typ_id, b.status
                  FROM verknuepfungen v JOIN bauteile b ON b.id = v.zu_id WHERE v.von_id=?
                UNION ALL
-               SELECT v.id, v.art, v.notiz, 'ein' AS richtung, b.id, b.kennung, b.name, b.typ_id, b.status
+               SELECT v.id, v.art, v.notiz, v.quelle, 'ein' AS richtung, b.id, b.kennung, b.name, b.typ_id, b.status
                  FROM verknuepfungen v JOIN bauteile b ON b.id = v.von_id WHERE v.zu_id=?
-               ORDER BY 2, 6""",
+               ORDER BY 2, 7""",
             (bid, bid),
         )
     ]
@@ -60,6 +60,16 @@ def _bauteil_voll(conn: sqlite3.Connection, bid: int) -> dict:
         )
     ]
     return d
+
+
+def _neu_ableiten(gebaeude_id: int) -> None:
+    """Nach Änderungen an Bauteilen die Verknüpfungen aus dem Netz verzögert neu ableiten."""
+    if netz.info(gebaeude_id) is not None:
+        fluss.plane_abgleich(gebaeude_id)
+
+
+#: Änderungen, die Andocken/Fließrichtung/Zählerbaum beeinflussen
+_NETZ_FELDER = {"x", "y", "z", "geschoss_id", "typ_id", "felder", "status"}
 
 
 def _historie(conn, bid: int, b: Benutzer, aktion: str, details: dict | None = None) -> None:
@@ -146,7 +156,9 @@ def bauteil_neu(daten: models.BauteilNeu, b: Benutzer = Depends(bearbeiter)):
         )
         bid = cur.lastrowid
         _historie(conn, bid, b, "angelegt", {"kennung": k})
-        return _bauteil_voll(conn, bid)
+        antwort = _bauteil_voll(conn, bid)
+    _neu_ableiten(gebaeude_id)
+    return antwort
 
 
 @router.patch("/bauteile/{bid}")
@@ -180,14 +192,17 @@ def bauteil_aendern(bid: int, daten: models.BauteilAenderung, b: Benutzer = Depe
         if "felder" in diff:
             diff["felder"] = [json.loads(diff["felder"][0] or "{}"), json.loads(diff["felder"][1])]
         _historie(conn, bid, b, aktion, diff)
-        return _bauteil_voll(conn, bid)
+        antwort = _bauteil_voll(conn, bid)
+    if set(diff) & _NETZ_FELDER:
+        _neu_ableiten(alt["gebaeude_id"])
+    return antwort
 
 
 @router.delete("/bauteile/{bid}")
 def bauteil_entfernen(bid: int, b: Benutzer = Depends(bearbeiter)):
     """Weiches Löschen: Kennung bleibt reserviert, Historie bleibt erhalten."""
     with db.verbindung() as conn:
-        alt = conn.execute("SELECT status, version FROM bauteile WHERE id=?", (bid,)).fetchone()
+        alt = conn.execute("SELECT status, version, gebaeude_id FROM bauteile WHERE id=?", (bid,)).fetchone()
         if alt is None:
             raise HTTPException(404, "Bauteil nicht gefunden.")
         if alt["status"] != "entfernt":
@@ -196,6 +211,7 @@ def bauteil_entfernen(bid: int, b: Benutzer = Depends(bearbeiter)):
                 (b.kurz, db.jetzt(), bid),
             )
             _historie(conn, bid, b, "entfernt", {"status": [alt["status"], "entfernt"]})
+    _neu_ableiten(alt["gebaeude_id"])
     return {"ok": True}
 
 
@@ -246,7 +262,7 @@ def bauteil_kette(bid: int, richtung: str = "auf"):
 def verknuepfungen_liste(conn: sqlite3.Connection, gebaeude_id: int) -> list[dict]:
     """Alle Verknüpfungen zwischen (nicht entfernten) Bauteilen eines Gebäudes – für Schema und Plan."""
     return [dict(r) for r in conn.execute(
-        """SELECT v.id, v.von_id, v.zu_id, v.art, v.notiz FROM verknuepfungen v
+        """SELECT v.id, v.von_id, v.zu_id, v.art, v.notiz, v.quelle FROM verknuepfungen v
              JOIN bauteile a ON a.id = v.von_id JOIN bauteile z ON z.id = v.zu_id
             WHERE a.gebaeude_id = ? AND a.status <> 'entfernt' AND z.status <> 'entfernt'
             ORDER BY v.id""", (gebaeude_id,))]
@@ -294,6 +310,12 @@ def verknuepfung_loeschen(vid: int, b: Benutzer = Depends(bearbeiter)):
         if row is None:
             raise HTTPException(404, "Verknüpfung nicht gefunden.")
         conn.execute("DELETE FROM verknuepfungen WHERE id=?", (vid,))
+        if row["quelle"]:
+            # automatisch angelegt → merken, sonst legt der nächste Abgleich sie wieder an
+            conn.execute(
+                "INSERT OR REPLACE INTO verknuepfung_ausnahmen (von_id, zu_id, art, benutzer, zeit) VALUES (?,?,?,?,?)",
+                (row["von_id"], row["zu_id"], row["art"], b.kurz, db.jetzt()),
+            )
         _historie(conn, row["von_id"], b, "Verknüpfung gelöst", {"art": row["art"], "zu": row["zu_k"]})
         _historie(conn, row["zu_id"], b, "Verknüpfung gelöst", {"art": row["art"], "von": row["von_k"]})
     return {"ok": True}

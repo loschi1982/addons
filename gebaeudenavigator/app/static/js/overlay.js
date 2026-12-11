@@ -161,7 +161,8 @@ export class Overlay {
       }
     }
     // Anlage „im Plan zeigen“: alle Verbindungen ihrer Bauteile, Pfeil = Fließrichtung
-    if (z.hervorgehoben && !z.kette) {
+    // (nicht bei Netz- und Zählerbereichen – dort zeigen die Linien den Weg, Pfeile wären ein Fächer)
+    if (z.hervorgehoben && !z.kette && !z.netz && !z.zaehler) {
       for (const v of z.verknuepfungen || []) {
         if (!z.hervorgehoben.has(v.von_id) && !z.hervorgehoben.has(v.zu_id)) continue;
         const a = this._punkt(v.von_id, positionen), b = this._punkt(v.zu_id, positionen);

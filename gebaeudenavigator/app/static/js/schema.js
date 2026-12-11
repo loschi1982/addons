@@ -263,10 +263,12 @@ function zeichne() {
     }
     const k = (id) => z.bauteile.get(id)?.kennung || '?';
     const titel = `${k(v.von_id)} ${v.art === 'versorgt' ? 'versorgt' : v.art === 'gehoert_zu' ? 'gehört zu' : 'siehe auch'} ${k(v.zu_id)}`
-      + (v.notiz ? ` – ${v.notiz}` : '') + (zustand.verbinden ? ' (antippen = löschen)' : '');
+      + (v.notiz ? ` – ${v.notiz}` : '') + (v.quelle ? ' (automatisch)' : '') + (zustand.verbinden ? ' (antippen = löschen)' : '');
+    // automatisch abgeleitet (Leitungsnetz / Zählerbaum im EM): eigene Farbe, unsichere gestrichelt
+    const auto = v.quelle ? ` auto-${v.quelle}${/unsicher/.test(v.notiz || '') ? ' unsicher' : ''}` : '';
     return s('g', {},
       s('path', { d, class: 'treffer', onclick: () => kanteTipp(v) }, s('title', {}, titel)),
-      s('path', { d, class: `kante ${v.art}`, 'marker-end': v.art === 'versorgt' ? 'url(#schema-pfeil)' : null }));
+      s('path', { d, class: `kante ${v.art}${auto}`, 'marker-end': v.art === 'versorgt' ? 'url(#schema-pfeil)' : null }));
   });
 
   // Knoten
@@ -307,12 +309,15 @@ function zeichne() {
   // Kopf + Hinweis
   const quelle = zustand.quelle ? z.bauteile.get(zustand.quelle) : null;
   const flussAnzahl = kanten.filter((v) => v.art === 'versorgt').length;
+  const autoAnzahl = kanten.filter((v) => v.art === 'versorgt' && v.quelle).length;
   const hinweis = zustand.verbinden
     ? (quelle
       ? `Von ${quelle.kennung}: jetzt das Bauteil antippen, das davon versorgt wird. Esc = neu ansetzen. Verbindung antippen = löschen.`
       : 'Verbinden: zuerst das versorgende Bauteil antippen, dann das versorgte – und so weiter in Fließrichtung.')
     : flussAnzahl
       ? 'Pfeile zeigen die Fließrichtung („versorgt“). Bauteil antippen öffnet seine Karte.'
+        + (autoAnzahl ? ` ${autoAnzahl} Verbindungen sind automatisch aus dem Leitungsnetz bzw. dem Zählerbaum `
+          + 'im Energiemanager abgeleitet (blau, gestrichelt = über versetzten Schachtübergang, unsicher).' : '')
       : 'Noch keine Verbindungen. Mit „Verbinden“ hier oder „Strang verbinden“ im Plan die Bauteile in Fließrichtung verbinden.';
   const zoom = (f) => () => {
     zustand.zoom = Math.min(2, Math.max(0.4, zustand.zoom * f));
@@ -364,7 +369,8 @@ async function knotenTipp(id) {
 async function kanteTipp(v) {
   if (!zustand?.verbinden) return;
   const k = (id) => zustand.app.z.bauteile.get(id)?.kennung || '?';
-  if (!confirm(`Verbindung ${k(v.von_id)} → ${k(v.zu_id)} löschen?`)) return;
+  const auto = v.quelle ? '\n\nSie wurde automatisch abgeleitet und wird danach nicht wieder angelegt.' : '';
+  if (!confirm(`Verbindung ${k(v.von_id)} → ${k(v.zu_id)} löschen?${auto}`)) return;
   try { await api.del(`/api/verknuepfungen/${v.id}`); } catch (e) { fehler(e); return; }
   await zustand.app.ladeVerknuepfungen();
   zeichne();

@@ -410,8 +410,39 @@ nav.pfad { color: var(--grau); font-size: 13px; margin: -4px 0 6px; }
 .schema-svg .sym { font: 700 9px system-ui, sans-serif; fill: #fff; }
 .schema-svg .kante { fill: none; stroke: #3d4b5c; stroke-width: 2; pointer-events: none; }
 .schema-svg .kante.gehoert_zu, .schema-svg .kante.siehe_auch { stroke: #8796a8; stroke-width: 1.5; stroke-dasharray: 5 4; }
+.schema-svg .kante.auto-netz { stroke: #1e6fb8; }
+.schema-svg .kante.auto-em { stroke: #6a1b9a; }
+.schema-svg .kante.unsicher { stroke-dasharray: 6 4; }
 .schema-svg .treffer { fill: none; stroke: transparent; stroke-width: 14; }
 .schema-svg.verbinden .treffer { cursor: pointer; }
 .schema-svg.verbinden .treffer:hover + .kante { stroke: var(--fehler); stroke-width: 3; }
 .schema-pfeilspitze { fill: #3d4b5c; }
 .schema-svg .lose-titel { font: 600 12px system-ui, sans-serif; fill: var(--grau); letter-spacing: .04em; }
+
+/* --- Automatische Verknüpfungen, Zählerbereiche, Energiemanager (0.10) --- */
+.badge.auto { background: #e3eefa; color: #1e6fb8; }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.knopf.klein { padding: 3px 10px; font-size: 13px; min-height: 0; }
+.zaehler-legende .ebene span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zaehler-baum li { padding-left: calc(8px + var(--tiefe, 0) * 18px); align-items: flex-start; }
+.zaehler-baum .farbe { width: 14px; height: 14px; border-radius: 3px; background: var(--farbe); flex-shrink: 0; margin-top: 3px; }
+.zaehler-baum li.still { opacity: .7; }
+.zaehler-baum li.still .farbe { opacity: .5; }
+.zaehler-baum .em-zeile { white-space: normal; }
+.zaehler-baum .em-zeile .badge { margin-left: 4px; }
+.liste.kompakt li { padding-top: 4px; padding-bottom: 4px; }
+.liste li.still { cursor: default; }
+.liste li .zahl { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--grau); font-size: 13px; }
+.em-abschnitt h4 { margin: 12px 0 4px; font-size: 14px; }
+.em-grafik { margin: 8px 0; }
+.em-grafik svg { width: 100%; height: auto; display: block; }
+.em-balken rect.wert { fill: var(--primaer); }
+.em-balken rect.wert.laufend { fill: #6fa3bb; }
+.em-balken rect.vorjahr { fill: #c9d3dc; }
+.em-balken text { fill: var(--grau); font-size: 9px; }
+.em-linie polyline { fill: none; stroke: var(--primaer); stroke-width: 1.6; }
+.em-linie circle { fill: var(--primaer); }
+.em-linie line.null { stroke: var(--rand); stroke-width: 1; }
+.em-leg { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
+.em-leg.wert { background: var(--primaer); }
+.em-leg.vorjahr { background: #c9d3dc; }

@@ -243,9 +243,26 @@ VALUES ('druckminderer', 'Druckminderer', 'HLS', 'DM', '#00838f', '["Medium", "D
 """
 
 
+#: v5: Verknüpfungen aus dem Leitungsnetz bzw. dem Zählerbaum des Energiemanagers
+#: (``quelle``; NULL = von Hand). Löscht jemand eine automatische Verknüpfung, merkt sich
+#: ``verknuepfung_ausnahmen`` das – der nächste Abgleich legt sie nicht wieder an.
+_V5 = """
+ALTER TABLE verknuepfungen ADD COLUMN quelle TEXT;
+CREATE INDEX ix_verkn_quelle ON verknuepfungen(quelle);
+CREATE TABLE verknuepfung_ausnahmen (
+    von_id    INTEGER NOT NULL,
+    zu_id     INTEGER NOT NULL,
+    art       TEXT NOT NULL DEFAULT 'versorgt',
+    benutzer  TEXT,
+    zeit      TEXT NOT NULL,
+    PRIMARY KEY (von_id, zu_id, art)
+);
+"""
+
+
 def migrationen() -> list[str]:
     """Liste der Migrationsskripte; Index i hebt von Version i auf i+1."""
-    return [_V1 + _seed_v1(), _V2, _V3, _V4]
+    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5]
 
 
 def jetzt() -> str:

@@ -6,7 +6,7 @@ import json
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
-from .. import aks_import, db, models
+from .. import aks_import, db, fluss, models, netz
 from ..aks_katalog import lese_katalog
 from ..auth import Benutzer, bearbeiter
 
@@ -68,4 +68,7 @@ def vorschau(daten: models.AksImport, b: Benutzer = Depends(bearbeiter)):
 @router.post("/import")
 def importieren(daten: models.AksImport, b: Benutzer = Depends(bearbeiter)):
     with db.verbindung() as conn:
-        return _lauf(conn, daten, b)
+        erg = _lauf(conn, daten, b)
+    if netz.info(daten.gebaeude_id) is not None:      # neue/verschobene Bauteile → Verknüpfungen neu ableiten
+        fluss.plane_abgleich(daten.gebaeude_id, 5.0)
+    return erg

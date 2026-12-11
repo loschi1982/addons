@@ -6,9 +6,10 @@
 //   - Wänden: senkrechte Flächen aus den Wand-Segmenten + dunkle Kappen aus
 //     den Wand-Schraffuren (von oben = klassischer Grundriss)
 //   - heller Bodenplatte (nur aktives Geschoss)
-//   - Leitungen aus TGA-Plänen (farbig je Medium, nur aktives Geschoss, zuschaltbar);
-//     solange sie sichtbar sind, tritt der Grundriss zurück. In 3D in echter Höhe
-//     über dem Fußboden (aus dem Plan), in 2D flach auf dem Grundriss
+//   - Leitungen aus TGA-Plänen (farbig je Medium, zuschaltbar; in 3D wahlweise in allen
+//     sichtbaren Geschossen, sonst nur im gewählten); solange sie sichtbar sind, tritt der
+//     Grundriss zurück. In 3D in echter Höhe über dem Fußboden (aus dem Plan), in 2D flach
+//   - eine Netz-Ebene über allem: „Bereich dahinter“ bzw. die Zählerbereiche (je Zähler eine Farbe)
 // Gerendert wird nur bei Änderungen (Akku am Handy).
 
 import * as THREE from 'three';
@@ -63,7 +64,7 @@ export class Viewer {
     this.stapel = 'darunter';
     this.ausgeblendet = new Set();
     this.spreizung = 0;                    // zusätzlicher Abstand je Geschoss in 3D (m)
-    this.leitungen = { an: true, aus: new Set() };   // TGA-Leitungen: Schalter + ausgeblendete Medien
+    this.leitungen = { an: true, aus: new Set(), alle: true };   // TGA-Leitungen: Schalter, ausgeblendete Medien, 3D alle Geschosse
     this.netz = { da: false, an: true };   // Netzbereich geladen / eingeschaltet
     this.aktiv = null;
     this.bbox = null;                      // [minx, miny, maxx, maxy] in Gebäudekoordinaten
@@ -381,17 +382,26 @@ export class Viewer {
     e.tga.delete(planId);
   }
 
-  setzeLeitungsFilter({ an = this.leitungen.an, aus = this.leitungen.aus } = {}) {
-    this.leitungen = { an: !!an, aus: new Set(aus) };
+  setzeLeitungsFilter({ an = this.leitungen.an, aus = this.leitungen.aus, alle = this.leitungen.alle } = {}) {
+    this.leitungen = { an: !!an, aus: new Set(aus), alle: !!alle };
     this.aktualisiereDarstellung();
   }
 
-  // Legende: Medien der geladenen TGA-Pläne eines Geschosses {schluessel: {name, farbe, segmente}}
-  leitungsMedien(geschossId) {
+  // Zeigt dieses Geschoss gerade Leitungen? (gewähltes immer; in 3D alle sichtbaren, wenn gewünscht)
+  zeigtLeitungen(geschossId) {
+    if (!this.leitungen.an) return false;
+    if (geschossId === this.aktiv) return true;
+    return this.modus === '3d' && this.leitungen.alle && this.istSichtbar(geschossId);
+  }
+
+  // Legende: Medien der geladenen TGA-Pläne {schluessel: {name, farbe, segmente}} – eines oder mehrerer Geschosse
+  leitungsMedien(geschossIds) {
     const out = {};
-    for (const t of this.ebenen.get(geschossId)?.tga.values() || []) {
-      for (const [k, m] of Object.entries(t.medien)) {
-        out[k] = out[k] ? { ...out[k], segmente: out[k].segmente + m.segmente } : { ...m };
+    for (const gid of [].concat(geschossIds)) {
+      for (const t of this.ebenen.get(gid)?.tga.values() || []) {
+        for (const [k, m] of Object.entries(t.medien)) {
+          out[k] = out[k] ? { ...out[k], segmente: out[k].segmente + m.segmente } : { ...m };
+        }
       }
     }
     return out;
@@ -438,6 +448,54 @@ export class Viewer {
     this.aktualisiereDarstellung();
   }
 
+  // Zählerbereiche: daten = Map(geschoss_id -> {seg: Float32Array (6 je Linie), zaehler: Uint16Array
+  // (Index in farben je Linie)}), farben = ['#rrggbb', …]. Belegt dieselbe Ebene wie der Netzbereich.
+  setzeZaehlerNetz(daten, farben) {
+    for (const e of this.ebenen.values()) this._entsorgeNetz(e);
+    this.netz.da = false;
+    this._zaehlerFarben = farben.map((f) => new THREE.Color(f));
+    for (const [gid, { seg, zaehler }] of daten || []) {
+      const e = this.ebenen.get(gid);
+      if (!e || !seg?.length) continue;
+      const pos = new Float32Array(seg.length);
+      for (let i = 0; i < seg.length; i += 6) {
+        pos[i] = seg[i]; pos[i + 1] = seg[i + 4]; pos[i + 2] = -seg[i + 1];
+        pos[i + 3] = seg[i + 2]; pos[i + 4] = seg[i + 5]; pos[i + 5] = -seg[i + 3];
+      }
+      const geo = new LineSegmentsGeometry();
+      geo.setPositions(pos);
+      const material = new LineMaterial({ color: 0xffffff, vertexColors: true, linewidth: 4, depthTest: false, depthWrite: false, transparent: true });
+      material.resolution.set(this.breite, this.hoehePx);
+      const o = new LineSegments2(geo, material);
+      o.renderOrder = 20;
+      o.userData.zaehler = zaehler;
+      const gruppe = new THREE.Group();
+      gruppe.add(o);
+      e.gruppe.add(gruppe);
+      e.netz = { gruppe, objekte: [o] };
+      this.netz.da = true;
+    }
+    this.hebeZaehlerHervor(null);
+  }
+
+  // Einen Zähler (Index) hervorheben, die anderen grau; null = alle farbig
+  hebeZaehlerHervor(index) {
+    const grau = new THREE.Color('#b0b7c0');
+    for (const e of this.ebenen.values()) {
+      for (const o of e.netz?.objekte || []) {
+        const idx = o.userData.zaehler;
+        if (!idx) continue;
+        const farben = new Float32Array(idx.length * 6);
+        for (let i = 0; i < idx.length; i++) {
+          const c = index === null || idx[i] === index ? (this._zaehlerFarben[idx[i]] || grau) : grau;
+          farben.set([c.r, c.g, c.b, c.r, c.g, c.b], i * 6);
+        }
+        o.geometry.setColors(farben);
+      }
+    }
+    this.aktualisiereDarstellung();
+  }
+
   setzeNetzAn(an) {
     this.netz.an = !!an;
     this.aktualisiereDarstellung();
@@ -478,9 +536,10 @@ export class Viewer {
         m.depthWrite = deckkraft === 1;
         m.needsUpdate = true;
       }
-      // Leitungen nur im gewählten Geschoss; dann tritt der Grundriss zurück.
+      // Leitungen im gewählten Geschoss (dann tritt der Grundriss zurück), in 3D auf Wunsch
+      // auch in allen anderen sichtbaren – dort nur die Rohre, keine übrigen TGA-Linien.
       // Ist ein Netzbereich zu sehen, treten die übrigen Leitungen zurück.
-      const leitungen = istAktiv && this.leitungen.an;
+      const leitungen = this.zeigtLeitungen(g.id);
       const netzAn = this.netz.da && this.netz.an;
       let sichtbar = false;
       for (const tga of e.tga.values()) {
@@ -488,8 +547,8 @@ export class Viewer {
         tga.gruppe.scale.y = dreiD ? 1 : FLACH;
         tga.gruppe.position.y = dreiD ? 0 : HOEHE_LEITUNG;
         for (const { o, medium } of tga.objekte) {
-          o.visible = !medium || !this.leitungen.aus.has(medium);
-          if (leitungen && o.visible && medium) sichtbar = true;
+          o.visible = medium ? !this.leitungen.aus.has(medium) : istAktiv;
+          if (istAktiv && leitungen && o.visible && medium) sichtbar = true;
           const deck = netzAn ? DECKKRAFT_LEITUNG_NETZ : 1;
           if (o.material.opacity !== deck) {
             o.material.transparent = deck < 1;

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import FrozenSet, Optional
 
@@ -26,6 +26,9 @@ class Settings:
     qr_basis_url: str               # Ziel-URL der QR-Codes (leer = aus dem Browser ermitteln)
     dwg2dxf: Optional[str]          # Pfad zum LibreDWG-Konverter, None = nicht verfügbar
     konvertierung_timeout: int      # Sekunden je Plan
+    em_url: str = ""                # Energiemanager (leer = keine Anbindung)
+    em_benutzer: str = ""
+    em_passwort: str = field(default="", repr=False)   # nie ausgeben
 
     @property
     def db_pfad(self) -> Path:
@@ -70,4 +73,7 @@ def get_settings() -> Settings:
         qr_basis_url=os.environ.get("GN_QR_BASIS_URL", "").strip().rstrip("/"),
         dwg2dxf=_finde_dwg2dxf(),
         konvertierung_timeout=int(os.environ.get("GN_KONV_TIMEOUT", "600")),
+        em_url=os.environ.get("GN_EM_URL", "").strip().rstrip("/"),
+        em_benutzer=os.environ.get("GN_EM_BENUTZER", "").strip(),
+        em_passwort=os.environ.get("GN_EM_PASSWORT", ""),
     )

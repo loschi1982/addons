@@ -10,6 +10,10 @@ miteinander verknüpft werden.
 | `bearbeiter`    | Liste von HA-Benutzernamen, die Bauteile und Pläne ändern dürfen. **Leer = alle** angemeldeten Benutzer. Alle anderen können nur lesen. |
 | `qr_basis_url`  | Adresse, die in die QR-Etiketten gedruckt wird: die Adresse aus der Browserzeile, wenn der Gebäudenavigator in der Seitenleiste geöffnet ist (z. B. `https://homeassistant.elphi.musik/xxxxxxxx_gebaeudenavigator`). Leer = wird beim Drucken aus der aktuellen Adresse übernommen. |
 
+| `em_url`        | Adresse des Energiemanagers (z. B. `http://10.0.0.5:8099`), leer = ohne Energiemanager. |
+| `em_benutzer`   | Benutzer im Energiemanager – am besten ein eigener Benutzer **nur mit Leserechten**. |
+| `em_passwort`   | Passwort dieses Benutzers (wird nicht angezeigt und nicht protokolliert). |
+
 Das Add-on erscheint in der Seitenleiste für **alle** Benutzer (nicht nur Admins).
 
 ## Mehrere Gebäude
@@ -123,7 +127,9 @@ blau …). Das Medium kommt aus dem Layernamen (z. B. `K_412_TWK`, `A_411_SW_HOC
 
 - **Leitungen** (Knopf oben, erscheint, sobald ein Geschoss einen TGA-Plan hat):
   Leitungen ein-/ausblenden und einzelne Medien abwählen; die Liste ist zugleich die
-  Legende. Gezeigt werden nur die Leitungen des gewählten Geschosses; solange sie
+  Legende. In 2D sieht man die Leitungen des gewählten Geschosses, in 3D (Schalter
+  **In 3D alle sichtbaren Geschosse**) das ganze Leitungsnetz aller eingeblendeten
+  Geschosse – welche Geschosse das sind, bestimmt **Ebenen**. Solange Leitungen
   sichtbar sind, tritt der Grundriss etwas zurück.
 - **In 3D** liegen die Rohre in ihrer echten Höhe über dem Fußboden, so wie sie im
   TGA-Plan stehen (z. B. unter der Decke, Abwasser mit Gefälle, Leitungen unter dem
@@ -160,6 +166,13 @@ Netzes dahinter liegt.
   Ein Tipp auf eine Zeile wechselt in das Geschoss.
 - Liegen am Bauteil Leitungen mehrerer Medien (z. B. kalt/warm/Zirkulation), lässt sich
   das Medium oben umschalten.
+- Bei Zählern steht dazu, hinter welchem Zähler er hängt und welche Zähler hinter ihm
+  liegen, und – mit Energiemanager – der Verbrauch der letzten 12 Monate.
+- **Als Einspeisung festlegen**: Wo das Wasser (bzw. das Medium) ins Haus kommt, erkennt
+  der Gebäudenavigator am Verteiler oder am tiefsten Geschoss. Stimmt das nicht, das
+  Bauteil an der Einspeisung (z. B. Hauswasserzähler) so markieren – dann gilt die
+  Fließrichtung von dort aus, für den Bereich dahinter, die Zählerbereiche und die
+  automatischen Verknüpfungen.
 - **Ausblenden** (oder Karte schließen) beendet die Anzeige; im Fenster **Leitungen**
   lässt sich der Bereich auch kurz aus- und einschalten.
 - Das Netz wird nach dem Umwandeln von TGA-Plänen automatisch neu berechnet (1,5 Minuten
@@ -169,9 +182,56 @@ Netzes dahinter liegt.
 - Grenzen: Lücken in den Plänen (nicht verbundene Rohre) trennen das Netz; Kreuzungen
   ohne Formstück verbinden nicht. Das Ergebnis ist eine Hilfe zum Finden, kein Nachweis.
 
+## Zählerbereiche
+Welcher Teil des Netzes hinter welchem Zähler liegt, zeigt **Leitungen → Zählerbereiche
+zeigen** (oder in der Karte eines Zählers **Zählerbereiche**): je Zähler die Leitungen
+stromab bis zum nächsten Zähler in einer eigenen Farbe, über alle Geschosse.
+
+- Im Panel steht der **Zählerbaum**: eingerückt = hängt im Netz hinter dem Zähler darüber.
+  Je Zähler Geschosse, Rohrlänge und Anzahl Bauteile im Bereich; mit Energiemanager
+  zusätzlich Verbrauch, ungezählter Anteil und Grundlast.
+- Eine Zeile antippen hebt nur diesen Bereich hervor (die anderen werden grau), noch
+  einmal antippen oder **Alle farbig** zeigt wieder alle. **Karte** öffnet den Zähler.
+- Bei mehreren Medien (Trinkwasser kalt, warm …) oben umschalten.
+- „kein eigener Bereich im Plan“: der Zähler sitzt im Plan am Leitungsende oder neben dem
+  Strang – dann ist sein Bereich aus den Plänen nicht ablesbar.
+- Netzteile vor dem ersten Zähler (oder in Netzen ohne Zähler) bleiben ungefärbt.
+
+## Energiemanager
+Mit `em_url`, `em_benutzer` und `em_passwort` (siehe Konfiguration) holt der
+Gebäudenavigator Werte aus dem Energiemanager. Zuordnung über das Feld **EM-Zähler** des
+Zähler-Bauteils: beim Bearbeiten eine Auswahlliste der EM-Zähler; eingetragen wird der
+Zählername aus dem Energiemanager (der Teil vor „ - “) oder dessen Zählernummer.
+
+In der Karte eines Zählers erscheint der Abschnitt **Energiemanager**:
+- **Letzte 12 Monate** gegen den **Vorjahreszeitraum**, als Balken je Monat
+  (grau = Vorjahr, hellblau = laufender Monat),
+- **Unterzähler (EM)** und **Ungezählter Rest** = Zähler minus Summe seiner Unterzähler
+  laut Zählerbaum im Energiemanager,
+- **Grundlast nachts**: kleinster Stundenwert je Tag der letzten 4 Wochen gegen dieselben
+  Tage im Vorjahr. Hinweise **Dauerlauf** (nachts an allen 7 letzten Tagen Verbrauch) und
+  **Grundlast gestiegen** (über das 1,5-Fache des Vorjahres).
+
+Die Werte werden eine Stunde zwischengespeichert. Ist der Energiemanager nicht erreichbar,
+läuft der Gebäudenavigator ohne die Werte weiter. Der Status steht unter
+**Verwaltung → Geschosse & Pläne → Verknüpfungen aus dem Netz**.
+
 ## Schema und Fließrichtung
 Grundlage sind die „versorgt“-Verknüpfungen zwischen Bauteilen. Daraus entsteht ohne
 Zeichnen ein Fließschema; im Plan erscheinen dieselben Verbindungen als Pfeile.
+
+- **Automatisch aus dem Leitungsnetz**: Sobald das Leitungsnetz berechnet ist, verknüpft
+  der Gebäudenavigator die Bauteile, die an den Rohren sitzen, in Fließrichtung
+  (Einspeisung → Zähler → Schieber …; bei Abwasser zur Grundleitung hin). Dazu kommen
+  „versorgt“-Verbindungen aus dem Zählerbaum des Energiemanagers, wenn das Netz sie nicht
+  schon zeigt. Im Schema sind sie **blau** (Netz) bzw. **violett** (Energiemanager),
+  **gestrichelt** = nur über einen versetzt gezeichneten Schacht verbunden (unsicher);
+  in der Karte tragen sie das Zeichen **automatisch**.
+- Sie werden nach jeder Netzberechnung und nach Änderungen an Bauteilen (Lage, Typ,
+  Geschoss) neu abgeglichen. Eine **gelöschte** automatische Verbindung wird nicht wieder
+  angelegt; eine von Hand angelegte Verbindung in Gegenrichtung hat Vorrang.
+  Stand und **Jetzt ableiten** unter **Verwaltung → Geschosse & Pläne → Verknüpfungen aus
+  dem Netz**.
 
 - **Strang verbinden** (Anlagen-Karte): im Plan die Bauteile **in Fließrichtung**
   nacheinander antippen (Übergabe → Schieber → Verteiler …). Jedes Paar wird verbunden.

@@ -23,17 +23,20 @@ Kein BIM: Geschosse übereinander, Wände aus Wand-Layern/Schraffuren hochgezoge
 ## Projektstruktur
 ```
 gebaeudenavigator/
-├── config.yaml Dockerfile run.sh  (Optionen bearbeiter, qr_basis_url; Basis fest alpine:3.20)
+├── config.yaml Dockerfile run.sh  (Optionen bearbeiter, qr_basis_url, em_url/em_benutzer/em_passwort;
+│                                     Basis fest alpine:3.20)
 ├── app/
 │   ├── main.py        # App, Middleware (Absender-IP, Benutzer, Schreibschutz, CSP-Nonce), index.html
 │   ├── config.py      # Settings aus GN_*-Umgebung (bei jedem Aufruf frisch gelesen)
 │   ├── auth.py        # Benutzer aus X-Remote-User-*; bearbeiter-Liste (leer = alle)
 │   ├── db.py models.py kennung.py jobs.py aks_katalog.py aks_import.py netz.py
+│   ├── fluss.py       # Fließrichtung, automatische „versorgt“-Verknüpfungen, Zählerbereiche
+│   ├── em.py          # Energiemanager-Client (Login, Zählerbaum, Zeitreihen, Cache)
 │   ├── cad/           # dxf_lesen (Rekursion, Einheiten, Räume), layer_vorschlag, aks, medien,
 │   │                  # geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz (Unterprozesse)
-│   ├── routers/       # system stamm plaene bauteile szene etiketten aks netz
+│   ├── routers/       # system stamm plaene bauteile szene etiketten aks netz em
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
-│                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck}.js vendor/
+│                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck,em}.js vendor/
 └── tests/             # conftest baut synthetische DXF (UTM-Versatz, Bulges, Blöcke, Raumstempel, XREF)
 ```
 
@@ -200,7 +203,7 @@ gebaeudenavigator/
     Rohr → Achse als Strecke, Achse fast senkrecht → Kreis mit Rohrradius (Fallleitung),
     sonst konvexe Hülle von oben (Formstück). GNV1-Gruppen mit `medium`, Header `medien`
     (Name/Farbe/Segmente = Legende). Szene liefert je Geschoss `tga` (aktive, fertige TGA-Pläne);
-    der Client lädt deren Ansicht nur fürs aktive Geschoss und nur bei „Leitungen an“
+    der Client lädt deren Ansicht nur bei „Leitungen an“ (fürs aktive Geschoss, ab 0.10 s. 19)
     (`main.js ladeLeitungen`, localStorage `zeige_leitungen`/`leitungen_aus`).
     Viewer: Leitungen als `LineSegments2` (vendored `vendor/three/lines/`, 2,5 px – 1-px-Linien
     gingen in 176 000 EPH-Grundrisslinien unter), Grundriss-Linien solange blasser;
@@ -255,6 +258,52 @@ gebaeudenavigator/
     EPH-KWZ066 lokal: 2863 verbunden / 1256 unsicher / 992 per AKS, OG06–OG25, nur K_-Layer,
     Unterzähler WVA001… dahinter (Prototyp: 2925 / 21 / 1755 – der Prototyp verband die
     Schachtversätze OG10–OG13 nicht, dort kamen sie per AKS).
+19. **Leitungen über alle Geschosse** (0.10.0): `viewer.leitungen.alle` (localStorage
+    `leitungen_alle`, Standard an) → in 3D Leitungen aller **sichtbaren** Geschosse
+    (`zeigtLeitungen(gid)`), in 2D nur das aktive. Grundriss-Linien bleiben nur fürs aktive
+    Geschoss. `main.js ladeLeitungen`: ein Lauf zur Zeit; Aufrufe währenddessen setzen
+    `leitungenNochmal` → der Lauf bricht ab und beginnt neu. **Falle**: ohne `await null`
+    am Anfang des async-IIFE lief es synchron durch, bevor `leitungenLauf` gesetzt war →
+    blieb für immer „läuft“ und nichts wurde mehr geladen.
+20. **Fließrichtung + automatische Verknüpfungen** (0.10.0, Migration v5): `fluss.py` je
+    Medium-Art: VERSORGUNG (twk, tww, …), RUECKLAUF (twz, hzg_rl: Richtung umgekehrt),
+    ABLAUF (sw, rw, kondensat, entlueftung: zum tiefsten offenen Ende). Wurzel je
+    Netzkomponente: **Einspeisung** (von Hand, `einstellungen einspeisungen:<gid>`) >
+    VERTEILER > Erzeuger > tiefstes offenes Ende. Dijkstra über die Netzteile, Geräte
+    kosten 4, unsichere Übergänge 1000 (nur wenn es nicht anders geht). Bauteile docken
+    über die Anschlusspunkte an (wie `bereich`); Verknüpfung = nächstes angedocktes Bauteil
+    stromauf. `verknuepfungen.quelle` = `netz` | `em` (NULL = von Hand),
+    `verknuepfung_ausnahmen` = gelöschte automatische (werden nie wieder angelegt).
+    `abgleichen` (BEGIN IMMEDIATE) ist idempotent: löscht automatische, die nicht mehr
+    passen, und solche mit **händischer Gegenrichtung** (Hand hat Vorrang), ändert nur die
+    Notiz, legt neue an. EM-Verknüpfungen nur, wenn das Netz das Kind nicht ohnehin vom
+    Elternteil aus erreicht. Auslöser: Netzaufbau fertig (1 s), AKS-Import (5 s),
+    Bauteil POST/DELETE/PATCH von Lage/Typ/Geschoss/Feldern (30 s, `plane_abgleich`
+    schiebt), Einspeisung (1 s), „Jetzt ableiten“ (sofort). Ergebnis in `einstellungen
+    verknuepfungen:<gid>` (Verwaltung). `netz.bereich` nimmt die Wurzelseite als Zulauf.
+    EPH-Wasser lokal: 612 Verknüpfungen (twk 393, davon 151 unsicher; tww 135; sw 56 …),
+    943 von 1079 Bauteilen angedockt, zweiter Lauf 0,07 s ohne Änderung.
+21. **Zählerbereiche** (0.10.0): `fluss.zaehler_bereiche` = je Zähler (Typ-Schlüssel
+    `zaehler` oder „zähler“ im Typnamen) die Netzteile stromab bis zum nächsten Zähler (`zrep`), nur VERSORGUNG.
+    Geometrie je Geschoss base64 (`seg` <f4 ×6, `zaehler` <u2 Index), 16 Farben (wiederholen
+    sich). Viewer `setzeZaehlerNetz` (LineSegments2 mit vertexColors im `netz`-Platz),
+    `hebeZaehlerHervor` färbt die anderen grau. Overlay zeichnet dann keine Anlagen-Pfeile
+    (gab einen Fächer). EPH: KWZ066 → KWZ007 (3463 Teile) → KWZ076/077/078; viele Zähler
+    haben nur **1 Teil** (im Plan am Leitungsende/neben dem Strang) – Plangeometrie, kein
+    Fehler. `KWZ007` sitzt **in Reihe** im Hauptstrang (Engstelle in den Plandaten).
+22. **Energiemanager** (0.10.0, `em.py`, `routers/em.py`): Optionen `em_url/em_benutzer/
+    em_passwort` (password-Typ; run.sh gibt nur URL + Benutzer aus, Passwort nie in Log,
+    Fehlermeldungen oder Browser). Login `POST /api/v1/auth/login` → Token bis
+    `expires_in − 120 s`, bei 401 einmal neu. `GET /api/v1/meters/tree` (Zählerbaum),
+    `GET /api/v1/analytics/timeseries` (monthly/hourly). **Falle**: die Zeitreihe liefert
+    **kWh**, umgerechnet mit `CONVERSION_FACTORS` des EM (m³ × 10,3, l × 9,8, kg × 4,8,
+    MWh × 1000) → `_wert` teilt zurück, wenn der Zähler eine andere Einheit hat.
+    Zuordnung Bauteil ↔ EM über Feld „EM-Zähler“: `schluessel` (Teil vor „ - “, ohne
+    Klammern/Leerzeichen, groß) gegen Name/Nummer, sonst eindeutige Zählernummer.
+    Kennzahlen: 12 Monate vs. Vorjahr, Unterzähler laut EM-Baum, Rest, Grundlast =
+    Tagesminimum der Stundenwerte (≥ 20 h) der letzten 28 Tage vs. 364 Tage früher
+    (Median der letzten 7 bzw. des Vorjahres). Cache 1 h, nach Fehler 60 s Pause.
+    Tests mit Fake-EM (`tests/test_em.py`), nie echte EM-Daten im Repo.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -319,6 +368,11 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] EPH auf HA nach 0.8.1 (2026-12-11): 29/29 TGA neu umgewandelt, AKS-Import trug 1003 Höhen nach
 - [x] 0.9.0 Leitungsnetz über alle Geschosse, „Bereich dahinter“ (Ebene + Tabelle je Geschoss);
       lokal mit EPH-Wasser geprüft (KWZ066, alle KWZ-Zähler, PC + Handy)
-- [ ] EPH auf HA nach 0.9.0: TGA-Pläne neu umwandeln (`netz.npz` ist neu), Netz prüfen
+- [x] EPH auf HA nach 0.9.0 (2026-12-11): 29/29 TGA neu umgewandelt (9–446 s), Netz von selbst
+      gebaut (117 s, 7 Medien, OG03 ohne Proxys); KWZ066 auf HA = lokal (2863 / 1256 / 992)
+- [x] 0.10.0 Leitungen aller sichtbaren Geschosse in 3D, Fließrichtung → automatische
+      Verknüpfungen (+ Einspeisung, Ausnahmen), Zählerbereiche, Energiemanager-Anbindung;
+      lokal mit EPH-Wasser + Fake-EM geprüft (Schema, Karte, Bereich, Verwaltung, Handy)
+- [ ] Auf HA nach 0.10.0: EM-Optionen (Lesebenutzer) eintragen, Ableitung + EM-Werte prüfen
 - [ ] Weitere Gewerke (Heizung, Kälte, Strom)
 - [ ] Danach: HA-Live-Werte, Offline

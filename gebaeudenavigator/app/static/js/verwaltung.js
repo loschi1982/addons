@@ -153,10 +153,11 @@ async function zeigeGebaeude(ziel) {
 
 async function zeigePlaene(ziel) {
   const z = app.z;
-  const [geschosse, plaene, netz] = await Promise.all([
+  const [geschosse, plaene, netz, em] = await Promise.all([
     api.get(`/api/szene${api.qs({ gebaeude_id: z.gebaeude.id })}`).then((s) => s.geschosse),
     api.get(`/api/plaene${api.qs({ gebaeude_id: z.gebaeude.id })}`),
     api.get(`/api/netz${api.qs({ gebaeude_id: z.gebaeude.id })}`).catch(() => null),
+    z.info?.em_konfiguriert ? api.get('/api/em/status').catch(() => null) : Promise.resolve({ konfiguriert: false }),
   ]);
   if (reiter !== 'plaene') return;
 
@@ -271,7 +272,7 @@ async function zeigePlaene(ziel) {
   setze(ziel, geschossTabelle, abschnitt('Pläne', el('p', {
     class: 'hinweistext',
     text: 'Je Geschoss den Architektur-Grundriss hochladen (DWG bis 150 MB oder DXF). Danach unter „Layer“ festlegen, was Wand ist und was ausgeblendet wird. Alle Geschosse müssen im selben Koordinatensystem liegen. TGA-Pläne (Art „TGA …“) erscheinen nicht im Modell – aus ihnen übernimmt der Reiter „AKS-Import“ Anlagen und Bauteile.',
-  }), planListe), netzAbschnitt(netz, ziel));
+  }), planListe), netzAbschnitt(netz, ziel), verknuepfungsAbschnitt(netz, em, ziel));
 
   if (plaene.some((p) => p.status === 'laeuft' || p.status === 'neu') || netz?.zustand === 'laeuft') {
     abfrage = setTimeout(() => { if (reiter === 'plaene' && !$('#vollbild').hidden) zeigePlaene(ziel); }, 2500);
@@ -308,6 +309,42 @@ function netzAbschnitt(st, ziel) {
     st.fehler ? el('p', { class: 'warnung', text: st.fehler }) : null,
     app.z.info?.darf_bearbeiten && st.zustand !== 'laeuft' ? el('div', { class: 'knoepfe' }, neu) : null);
 }
+
+// Verknüpfungen aus dem Netz (Fließrichtung) und dem Zählerbaum im Energiemanager
+function verknuepfungsAbschnitt(st, em, ziel) {
+  if (!st || st.zustand === 'keine_plaene') return null;
+  const v = st.verknuepfungen;
+  const darf = app.z.info?.darf_bearbeiten;
+  const ableiten = knopf('Jetzt ableiten', async () => mitSperre(ableiten, async () => {
+    try {
+      const erg = await api.post('/api/netz/verknuepfungen', { gebaeude_id: app.z.gebaeude.id });
+      toast(`Verknüpfungen: ${erg.neu} neu, ${erg.entfernt} entfernt${erg.em_neu ? `, ${erg.em_neu} aus dem EM` : ''}.`);
+      await app.ladeVerknuepfungen();
+      zeigePlaene(ziel);
+    } catch (e) { fehler(e); }
+  }));
+  const medien = v ? Object.values(v.medien || {}).sort((a, b) => b.anzahl - a.anzahl) : [];
+  const emText = !em?.konfiguriert ? 'nicht eingerichtet (Add-on-Optionen em_url, em_benutzer, em_passwort)'
+    : em.erreichbar ? `verbunden, ${em.zaehler} Zähler` : `nicht erreichbar – ${em.fehler || ''}`;
+  return abschnitt('Verknüpfungen aus dem Netz',
+    el('p', { class: 'hinweistext', text: 'Aus der Fließrichtung im Leitungsnetz entstehen „versorgt“-Verknüpfungen zwischen den Bauteilen '
+      + '(Schema, „Was sperrt das ab?“, „Was hängt dran?“), dazu die Unter-/Hauptzähler aus dem Energiemanager. Sie werden nach '
+      + 'jeder Netzberechnung und nach Änderungen an Bauteilen automatisch nachgeführt. Von Hand angelegte Verknüpfungen bleiben '
+      + 'unberührt; gelöschte automatische kommen nicht wieder. Die Fließrichtung beginnt am Verteiler (bzw. tiefsten Punkt) – '
+      + 'oder an einem Bauteil, das im „Bereich dahinter“ als Einspeisung festgelegt ist.' }),
+    el('dl', { class: 'eigenschaften' },
+      el('dt', { text: 'Stand' }), el('dd', { text: v ? `${datum(v.zeit)}${st.abgleich_geplant ? ' (Abgleich geplant)' : ''}` : (st.abgleich_geplant ? 'Abgleich geplant' : 'noch nicht abgeleitet') }),
+      v ? [el('dt', { text: 'Bauteile am Netz' }), el('dd', { text: `${v.am_netz} von ${v.bauteile}` }),
+        el('dt', { text: 'Aus dem Netz' }), el('dd', { text: `${v.netz}${medien.length ? ` (${medien.map((m) => `${m.name} ${m.anzahl}${m.unsicher ? `, davon ${m.unsicher} unsicher` : ''}`).join(' · ')})` : ''}` }),
+        el('dt', { text: 'Aus dem EM' }), el('dd', { text: v.em_verfuegbar ? String(v.em) : `${v.em} (EM beim letzten Abgleich nicht verfügbar)` }),
+        v.ausnahmen ? [el('dt', { text: 'Gelöscht' }), el('dd', { text: `${v.ausnahmen} automatische Verknüpfungen von Hand gelöscht` })] : null] : null,
+      st.einspeisungen?.length ? [el('dt', { text: 'Einspeisungen' }), el('dd', {}, st.einspeisungen.map((b, i) => [i ? ', ' : '',
+        el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); app.zeigeBauteil(b.id); } }, b.kennung)]))] : null,
+      el('dt', { text: 'Energiemanager' }), el('dd', { text: emText })),
+    darf && netzDa(st) ? el('div', { class: 'knoepfe' }, ableiten) : null);
+}
+
+const netzDa = (st) => !!st.erstellt;
 
 function planZeile(p, ziel) {
   const [stText, stKlasse] = STATUS[p.status] || [p.status, ''];

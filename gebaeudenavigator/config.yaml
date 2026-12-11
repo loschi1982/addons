@@ -1,5 +1,5 @@
 name: Gebäudenavigator
-version: "0.9.0"
+version: "0.10.0"
 slug: gebaeudenavigator
 description: Schieber, Verteilungen und andere Bauteile im 2,5D-Gebäudemodell aus DWG-Plänen finden
 url: https://github.com/loschi1982/addons
@@ -18,7 +18,13 @@ panel_admin: false
 options:
   bearbeiter: []
   qr_basis_url: ""
+  em_url: ""
+  em_benutzer: ""
+  em_passwort: ""
 schema:
   bearbeiter:
     - str
   qr_basis_url: str?
+  em_url: str?
+  em_benutzer: str?
+  em_passwort: password?

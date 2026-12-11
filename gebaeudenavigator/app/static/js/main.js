@@ -10,6 +10,7 @@ import { oeffneScanner, kennungAusText } from './scanner.js';
 import { oeffneVerwaltung } from './verwaltung.js';
 import { anlagenBaum } from './anlagen.js';
 import { oeffneSchema } from './schema.js';
+import { kurzEm } from './em.js';
 
 // --- Zustand ------------------------------------------------------------------
 
@@ -41,6 +42,8 @@ const z = {
   kette: null,
   hervorgehoben: null,       // Set der Bauteil-ids einer Anlage („im Plan zeigen“) bzw. eines Netzbereichs
   netz: null,                // gezeigter Netzbereich (Antwort von /api/netz/bereich)
+  zaehler: null,             // gezeigte Zählerbereiche (Antwort von /api/netz/zaehler)
+  em: null,                  // Kennzahlen aus dem Energiemanager (/api/em/werte), je Gebäude
   aktion: null,              // {art: 'setzen'|'verschieben'|'verknuepfen'|'messen', …}
   vorschau: null,
   filter: { typen: new Set(), ausserBetrieb: true, raeume: speicher('zeige_raeume') !== '0', tueren: speicher('zeige_tueren') !== '0' },
@@ -110,6 +113,7 @@ const app = {
     panel.verstecke();
     z.gebaeude = { id };
     z.aktivGeschoss = null;
+    z.em = null;
     $('#suche').value = '';
     await app.ladeSzene({ einpassen: true });
     toast(`Gebäude: ${z.gebaeude.name}`);
@@ -404,6 +408,7 @@ const app = {
   // über mehrere Geschosse in 3D nur diese Geschosse, Kamera auf den ganzen Bereich
   zeigeNetzBereich(e, { fliegen = true } = {}) {
     z.netz = e;
+    z.zaehler = null;
     z.kette = null;
     const geo = new Map(Object.entries(e.geometrie).map(([gid, arten]) => [Number(gid),
       Object.fromEntries(Object.entries(arten).map(([art, b64]) => [art, f32(b64)]))]));
@@ -434,12 +439,66 @@ const app = {
   },
 
   netzAus() {
-    if (!z.netz) return;
+    if (!z.netz && !z.zaehler) return;
     z.netz = null;
+    z.zaehler = null;
     z.hervorgehoben = null;
     viewer.setzeNetz(null);
     zeichneLeitungen();
     overlay.aktualisiere();
+  },
+
+  // --- Zählerbereiche (je Zähler die Leitungen bis zum nächsten Zähler) -------------
+
+  ladeZaehler(medium = null, bauteilId = null) {
+    return api.get(`/api/netz/zaehler${api.qs({ gebaeude_id: z.gebaeude.id, medium, bauteil_id: bauteilId })}`);
+  },
+
+  // Aus der Zähler-Karte: Zählerbereiche seines Mediums, dieser Zähler hervorgehoben
+  async zeigeZaehlerVon(bauteilId) {
+    try {
+      const d = await app.ladeZaehler(null, bauteilId);
+      if (d.zustand) { toast('Das Leitungsnetz wird noch berechnet – bitte gleich noch einmal.'); return; }
+      app.zeigeZaehlerBereiche(d);
+      const x = d.zaehler.find((k) => k.bauteil_id === bauteilId);
+      panel.zeigeZaehler(d, x?.index ?? null);
+      if (x) viewer.hebeZaehlerHervor(x.index);
+    } catch (e) { fehler(e); }
+  },
+
+  zeigeZaehlerBereiche(d) {
+    z.zaehler = d;
+    z.netz = null;
+    z.kette = null;
+    const geo = new Map(Object.entries(d.geometrie || {}).map(([gid, g]) => [Number(gid), { seg: f32(g.seg), zaehler: u16(g.zaehler) }]));
+    viewer.setzeZaehlerNetz(geo, d.zaehler.map((x) => x.farbe));
+    viewer.setzeNetzAn(true);
+    z.hervorgehoben = new Set(d.zaehler.map((x) => x.bauteil_id));
+    zeichneLeitungen();
+    overlay.aktualisiere();
+  },
+
+  hebeZaehlerHervor(index) {
+    if (z.zaehler) viewer.hebeZaehlerHervor(index);
+  },
+
+  // Kennzahlen aus dem Energiemanager (alle Zähler des Gebäudes, 1 h zwischengespeichert im Add-on)
+  async ladeEmWerte({ neu = false } = {}) {
+    if (!z.info?.em_konfiguriert) return null;
+    const gid = z.gebaeude.id;
+    if (!neu && z.em?.gebaeude_id === gid) return z.em.laden || z.em.daten;
+    const laden = api.get(`/api/em/werte${api.qs({ gebaeude_id: gid })}`)
+      .then((daten) => { z.em = { gebaeude_id: gid, daten }; return daten; })
+      .catch((e) => { z.em = null; throw e; });
+    z.em = { gebaeude_id: gid, laden };
+    return laden;
+  },
+
+  // EM-Zählerliste für die Auswahl im Formular (einmal je Sitzung)
+  async emListe() {
+    if (!z.info?.em_konfiguriert) return [];
+    if (!app._emListe) app._emListe = api.get('/api/em/liste').catch(() => { app._emListe = null; return []; });
+    return app._emListe;
   },
 
   zeigeAlle3D() {
@@ -520,51 +579,82 @@ async function ladePlaene() {
 
 // --- Leitungen aus TGA-Plänen ---------------------------------------------------
 //
-// Geladen wird nur das gewählte Geschoss (und nur, wenn Leitungen an sind);
-// einmal geladene Geschosse bleiben im Viewer, bis sich ihr Plan ändert.
+// Geladen werden das gewählte Geschoss und – in 3D mit „alle sichtbaren Geschosse“ – jedes
+// sichtbare (nur, wenn Leitungen an sind; das gewählte zuerst). Einmal geladene Geschosse
+// bleiben im Viewer, bis sich ihr Plan ändert.
 
 function ladeLeitungsFilter() {
   let aus = [];
   try { aus = JSON.parse(speicher('leitungen_aus') || '[]'); } catch { /* kaputt → leer */ }
-  return { an: speicher('zeige_leitungen') !== '0', aus: new Set(Array.isArray(aus) ? aus.filter((m) => typeof m === 'string') : []) };
+  return {
+    an: speicher('zeige_leitungen') !== '0',
+    aus: new Set(Array.isArray(aus) ? aus.filter((m) => typeof m === 'string') : []),
+    alle: speicher('leitungen_alle') !== '0',
+  };
 }
 
 function setzeLeitungsFilter(aenderung) {
   Object.assign(z.leitungen, aenderung);
   speicher('zeige_leitungen', z.leitungen.an ? '1' : '0');
   speicher('leitungen_aus', JSON.stringify([...z.leitungen.aus]));
+  speicher('leitungen_alle', z.leitungen.alle ? '1' : '0');
   viewer.setzeLeitungsFilter(z.leitungen);
   $('#btn-leitungen').classList.toggle('angepasst', z.leitungen.an);
   if (z.leitungen.an) ladeLeitungen(); else zeichneLeitungen();
 }
 
-async function ladeLeitungen() {
-  // Pläne, die es nicht mehr gibt (gelöscht, neu umgewandelt), aus dem Viewer nehmen
-  for (const g of z.geschosse) viewer.entferneLeitungen(g.id, new Set((g.tga || []).map((p) => p.id)));
-  const g = z.geschossNachId(z.aktivGeschoss);
-  const offen = z.leitungen.an && g ? (g.tga || []).filter((p) => !viewer.hatLeitungen(g.id, p.id, p.ansicht_hash)) : [];
-  if (!offen.length) { zeichneLeitungen(); return; }
-  z.leitungenLaden++;
-  zeichneLeitungen();
-  try {
-    for (const p of offen) {
-      const daten = await ladeAnsicht(p.id, p.ansicht_hash);
-      viewer.setzeLeitungen(g.id, p.id, daten, p.ansicht_hash);
-    }
-  } catch (e) { fehler(e); } finally { z.leitungenLaden--; }
-  zeichneLeitungen();
+// Geschosse, deren Leitungen gerade zu sehen sind (gewähltes zuerst)
+function leitungsGeschosse() {
+  return [...z.geschosse].filter((g) => viewer.zeigtLeitungen(g.id))
+    .sort((a, b) => (a.id === z.aktivGeschoss ? -1 : b.id === z.aktivGeschoss ? 1 : 0));
 }
 
-// Base64 (little-endian float32) -> Float32Array
-function f32(b64) {
+let leitungenLauf = null, leitungenNochmal = false;
+function ladeLeitungen() {
+  // Pläne, die es nicht mehr gibt (gelöscht, neu umgewandelt), aus dem Viewer nehmen
+  for (const g of z.geschosse) viewer.entferneLeitungen(g.id, new Set((g.tga || []).map((p) => p.id)));
+  if (leitungenLauf) { leitungenNochmal = true; zeichneLeitungen(); return leitungenLauf; }
+  const lauf = (async () => {
+    await null;                                     // erst loslegen, wenn leitungenLauf gesetzt ist
+    do {
+      leitungenNochmal = false;
+      const offen = leitungsGeschosse().flatMap((g) => (g.tga || [])
+        .filter((p) => !viewer.hatLeitungen(g.id, p.id, p.ansicht_hash)).map((p) => ({ g, p })));
+      if (!offen.length) break;
+      z.leitungenLaden++;
+      zeichneLeitungen();
+      try {
+        for (const { g, p } of offen) {
+          if (leitungenNochmal) break;              // Auswahl hat sich geändert → neu planen
+          if (!viewer.zeigtLeitungen(g.id)) continue;
+          const daten = await ladeAnsicht(p.id, p.ansicht_hash);
+          viewer.setzeLeitungen(g.id, p.id, daten, p.ansicht_hash);
+          zeichneLeitungen();
+        }
+      } catch (e) { fehler(e); } finally { z.leitungenLaden--; }
+    } while (leitungenNochmal);
+  })();
+  leitungenLauf = lauf.finally(() => {
+    leitungenLauf = null;
+    zeichneLeitungen();
+    if (leitungenNochmal) ladeLeitungen();          // kam nach dem letzten Durchgang noch ein Wunsch
+  });
+  return leitungenLauf;
+}
+
+// Base64 (little-endian) -> Float32Array / Uint16Array
+function bytes(b64) {
   const s = atob(b64);
   const u = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
-  return new Float32Array(u.buffer);
+  return u.buffer;
 }
+const f32 = (b64) => new Float32Array(bytes(b64));
+const u16 = (b64) => new Uint16Array(bytes(b64));
 
 // Netzbereich im Fenster „Leitungen“: Schalter, Legende, ausblenden
 function netzAbschnitt() {
+  if (z.zaehler) return zaehlerAbschnitt();
   const e = z.netz;
   if (!e) return null;
   const an = el('input', { type: 'checkbox', checked: viewer.netz.an });
@@ -574,6 +664,22 @@ function netzAbschnitt() {
     el('label', { class: 'ebene' }, an, el('strong', { text: `${titel} ${e.bauteil.kennung}` })),
     netzLegende(e),
     el('button', { class: 'knopf', type: 'button', onclick: () => app.netzAus() }, 'Bereich ausblenden'));
+}
+
+// Zählerbereiche im Fenster „Leitungen“: Schalter, Zähler mit Farbe, Übersicht
+function zaehlerAbschnitt() {
+  const d = z.zaehler;
+  const an = el('input', { type: 'checkbox', checked: viewer.netz.an });
+  an.addEventListener('change', () => viewer.setzeNetzAn(an.checked));
+  const name = d.medien.find((m) => m.medium === d.medium)?.name || d.medium;
+  return el('div', { class: 'netz-abschnitt' },
+    el('label', { class: 'ebene' }, an, el('strong', { text: `Zählerbereiche ${name} (${d.zaehler.length})` })),
+    el('div', { class: 'ebenen-liste zaehler-legende' }, d.zaehler.filter((x) => x.teile > 1).slice(0, 12).map((x) =>
+      el('div', { class: 'ebene medium' }, el('i', { class: 'farbe', style: { '--farbe': x.farbe }, 'aria-hidden': 'true' }),
+        el('span', { text: `${x.kennung} ${x.em_feld ? `(${kurzEm(x.em_feld)})` : ''}`.trim() })))),
+    el('div', { class: 'knoepfe' },
+      el('button', { class: 'knopf', type: 'button', onclick: () => panel.zeigeZaehler(d) }, 'Übersicht'),
+      el('button', { class: 'knopf', type: 'button', onclick: () => app.netzAus() }, 'Ausblenden')));
 }
 
 function netzLegende(e) {
@@ -596,19 +702,23 @@ function zeichneLeitungen() {
   const pop = $('#leitungen');
   if (pop.hidden) return;
   const g = z.geschossNachId(z.aktivGeschoss);
-  const plaene = g?.tga || [];
+  const gs = leitungsGeschosse().filter((x) => x.tga?.length);
+  const plaene = gs.flatMap((x) => x.tga || []);
   const haupt = el('input', { type: 'checkbox', checked: z.leitungen.an });
   haupt.addEventListener('change', () => setzeLeitungsFilter({ an: haupt.checked }));
+  const alle = el('input', { type: 'checkbox', checked: z.leitungen.alle });
+  alle.addEventListener('change', () => setzeLeitungsFilter({ alle: alle.checked }));
+  const mehrere = viewer.modus === '3d' && z.leitungen.alle;
 
   let inhalt;
   if (!plaene.length) {
-    inhalt = el('p', { class: 'hinweistext', text: `Für ${g?.kurz || 'dieses Geschoss'} gibt es keinen TGA-Plan.` });
+    inhalt = z.leitungen.an ? el('p', { class: 'hinweistext', text: `Für ${g?.kurz || 'dieses Geschoss'} gibt es keinen TGA-Plan.` }) : null;
   } else if (!z.leitungen.an) {
     inhalt = null;
-  } else if (z.leitungenLaden) {
+  } else if (z.leitungenLaden && !Object.keys(viewer.leitungsMedien(gs.map((x) => x.id))).length) {
     inhalt = el('p', { class: 'hinweistext', text: 'Leitungen werden geladen …' });
   } else {
-    const medien = Object.entries(viewer.leitungsMedien(g.id)).sort((a, b) => b[1].segmente - a[1].segmente);
+    const medien = Object.entries(viewer.leitungsMedien(gs.map((x) => x.id))).sort((a, b) => b[1].segmente - a[1].segmente);
     inhalt = medien.length ? el('div', { class: 'ebenen-liste' }, medien.map(([k, m]) => {
       const cb = el('input', { type: 'checkbox', checked: !z.leitungen.aus.has(k) });
       cb.addEventListener('change', () => {
@@ -623,15 +733,40 @@ function zeichneLeitungen() {
       + '(vor Version 0.7 wurden Rohre nicht gelesen) oder die Layer-Rollen prüfen (Rolle „Leitung“).' });
   }
 
+  const gewerke = [...new Set(plaene.map((p) => GEWERK[p.art] || p.art))];
+  const titel = mehrere && gs.length > 1 ? `Leitungen (${gs.length} Geschosse)` : `Leitungen ${g?.kurz || ''}`.trim();
   setze(pop,
     el('div', { class: 'ebenen-kopf' },
-      el('strong', { text: `Leitungen ${g?.kurz || ''}`.trim() }),
+      el('strong', { text: titel }),
       el('button', { class: 'icon klein', type: 'button', 'aria-label': 'Schließen', onclick: () => zeigeLeitungsFenster(false) }, '✕')),
     el('label', { class: 'ebene' }, haupt, el('strong', { text: 'Leitungen zeigen' })),
-    plaene.length ? el('p', { class: 'hinweistext', text: `aus TGA-Plan: ${plaene.map((p) => GEWERK[p.art] || p.art).join(', ')}` }) : null,
+    el('label', { class: 'ebene', title: 'In 3D die Leitungen aller sichtbaren Geschosse zeigen (welche, steht unter „Ebenen“)' },
+      alle, el('span', { text: 'In 3D alle sichtbaren Geschosse' })),
+    plaene.length ? el('p', { class: 'hinweistext', text: `aus TGA-Plan: ${gewerke.join(', ')}`
+      + (z.leitungenLaden ? ' – weitere Geschosse werden geladen …' : '') }) : null,
     inhalt,
     netzAbschnitt(),
+    z.netz || z.zaehler ? null : zaehlerKnopf(),
   );
+}
+
+// Knopf „Zählerbereiche“ (nur, wenn es TGA-Pläne gibt)
+function zaehlerKnopf() {
+  if (!z.geschosse.some((g) => g.tga?.length)) return null;
+  const knopf = el('button', { class: 'knopf', type: 'button', title: 'Je Zähler die Leitungen bis zum nächsten Zähler einfärben, über alle Geschosse' },
+    'Zählerbereiche zeigen');
+  knopf.addEventListener('click', async () => {
+    knopf.disabled = true;
+    try {
+      const d = await app.ladeZaehler();
+      if (d.zustand) { toast('Das Leitungsnetz wird noch berechnet – bitte gleich noch einmal.'); return; }
+      if (!d.zaehler.length) { toast('Im Leitungsnetz hängen keine Zähler.'); return; }
+      app.zeigeZaehlerBereiche(d);
+      panel.zeigeZaehler(d);
+      zeigeLeitungsFenster(false);          // Farben/Zähler stehen jetzt im Panel
+    } catch (e) { fehler(e); } finally { knopf.disabled = false; }
+  });
+  return el('div', { class: 'netz-abschnitt' }, knopf);
 }
 
 // --- Oberfläche ---------------------------------------------------------------
@@ -670,6 +805,7 @@ function setzeModus(modus) {
   if (modus !== '3d') zeigeEbenenFenster(false);
   if (viewer.modus !== modus) viewer.setzeModus(modus);
   overlay.aktualisiere();
+  ladeLeitungen();
 }
 
 // --- Ebenen in 3D: ein-/ausblenden, auseinanderziehen ------------------------
@@ -694,6 +830,7 @@ function setzeEbenen(aenderung, { neuZeichnen = true } = {}) {
   $('#btn-ebenen').classList.toggle('angepasst', z.ebenen.stapel !== 'darunter' || z.ebenen.spreizung > 0);
   if (neuZeichnen) zeichneEbenen();
   overlay?.aktualisiere();
+  ladeLeitungen();
 }
 
 function zeigeEbenenFenster(an) {
