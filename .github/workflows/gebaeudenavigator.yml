@@ -25,7 +25,15 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -q
+      - name: pytest
+        # Bei Fehler die Zusammenfassung als Annotation ausgeben (ohne Anmeldung lesbar, wie beim Docker-Build)
+        run: |
+          set -o pipefail
+          if ! python -m pytest -q -rfE --tb=short 2>&1 | tee pytest.log; then
+            msg=$(grep -E '^(FAILED|ERROR)|^E  |Error|assert' pytest.log | tail -n 60 | sed -e 's/%/%25/g' -e 's/\r//g' | awk 'BEGIN{ORS="%0A"}{print}')
+            echo "::error title=pytest fehlgeschlagen::${msg}"
+            exit 1
+          fi
 
   docker:
     runs-on: ubuntu-latest
