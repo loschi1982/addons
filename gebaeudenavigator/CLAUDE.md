@@ -314,9 +314,11 @@ gebaeudenavigator/
     (`app.ladeEmWerte`) fragt alle 3 s nach und zeigt den Fortschritt. Die Karte eines Zählers
     (`/api/em/zaehler/{id}`) bleibt synchron (ein Zähler + Unterzähler). Auf HA erstes Laden
     61 s für 49 Reihen (22 Zähler-Bauteile + EM-Unterzähler).
-    **Dauerlauf** (0.10.2, Rico) nur bei Unterzählern (`routers/em.ist_unterzaehler`: EM-Eltern
-    nicht virtuell **oder** Zähler davor im Netz – bei EPH hängen die Unterzähler fast nur im
-    EM-Baum, im Netz nur KWZ049/076–078 hinter dem Plan-Zähler WSA011KWL001KWZ007).
+    **Dauerlauf** (Rico) nur bei Unterzählern. 0.10.2 („hat EM-Eltern oder Zähler davor im
+    Netz“) machte bei EPH **alle** Zähler zu Unterzählern – auch die 7 Bereichszähler am
+    Kaltwasserverteiler 7.OG hängen im EM unter einem (echten) Hauswasserzähler. Seit 0.10.3
+    `routers/em.ist_unterzaehler`: ≥ 2 echte (nicht virtuelle) EM-Zähler darüber
+    (`em_eltern`, zyklensicher); Netz zählt nicht. Karte zeigt „Im EM unter“ (`em_eltern`).
     Tests mit Fake-EM (`tests/test_em.py`), nie echte EM-Daten im Repo.
 
 ## Entwicklung (lokal, Windows)

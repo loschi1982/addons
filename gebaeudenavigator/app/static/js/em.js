@@ -82,6 +82,11 @@ function emInhalt(app, d) {
   const hw = hinweise({ ...d, unterzaehler_em: d.unterzaehler.length });
   if (hw.length) teile.push(el('div', { class: 'badges' }, hw));
   teile.push(el('dl', { class: 'eigenschaften' },
+    d.em_eltern?.length ? [
+      el('dt', { text: 'Im EM unter' }),
+      el('dd', { title: d.em_eltern.map((x) => x.name).join(' ← '),
+        text: `${[...d.em_eltern].reverse().map((x) => kurzEm(x.name)).join(' → ')} (${d.em_eltern.length >= 2 ? 'Unterzähler' : 'Hauptzähler'})` }),
+    ] : null,
     el('dt', { text: 'Letzte 12 Monate' }),
     el('dd', { text: `${menge(d.j12, e)}${d.zeitraum ? ` (${monatText(d.zeitraum[0])} – ${monatText(d.zeitraum[1])})` : ''}` }),
     el('dt', { text: 'Vorjahreszeitraum' }),

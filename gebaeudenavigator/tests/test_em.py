@@ -13,9 +13,15 @@ import pytest
 
 PASSWORT = "geheim-123456"
 M1, M2, M3 = "11111111-0000-0000-0000-000000000001", "11111111-0000-0000-0000-000000000002", "11111111-0000-0000-0000-000000000003"
+M0, MV = "11111111-0000-0000-0000-000000000000", "11111111-0000-0000-0000-00000000000f"
+# Baum wie EPH: (virtuelle Summe) → Hauswasserzähler M0 → Bereichszähler M1 → Unterzähler M2
 ZAEHLER = [
+    {"id": MV, "name": "Summe Wasser", "meter_number": "", "energy_type": "water",
+     "unit": "m³", "parent_meter_id": None, "location": "", "is_virtual": True},
+    {"id": M0, "name": "Hauswasserzähler", "meter_number": "", "energy_type": "water",
+     "unit": "m³", "parent_meter_id": MV, "location": "", "is_virtual": False},
     {"id": M1, "name": "X01001-ANL001TEI001ZZZ101 - Trinkwasser Hauptzähler", "meter_number": "4711", "energy_type": "water",
-     "unit": "m³", "parent_meter_id": None, "location": "", "is_virtual": False},
+     "unit": "m³", "parent_meter_id": M0, "location": "", "is_virtual": False},
     {"id": M2, "name": "X01001-ANL001TEI001ZZZ102 - Unterzähler", "meter_number": "", "energy_type": "water",
      "unit": "m³", "parent_meter_id": M1, "location": "", "is_virtual": False},
     {"id": M3, "name": "Strom Haus", "meter_number": "S1", "energy_type": "electricity",
@@ -148,10 +154,10 @@ def test_nicht_eingerichtet(client):
 def test_werte_einheit_rest_grundlast(client, em_server):
     from app import em
     assert client.get("/api/info").json()["em_konfiguriert"] is True
-    assert client.get("/api/em/status").json() == {"konfiguriert": True, "erreichbar": True, "zaehler": 3}
+    assert client.get("/api/em/status").json() == {"konfiguriert": True, "erreichbar": True, "zaehler": 5}
     liste = client.get("/api/em/liste").json()
     namen = [m["name"] for m in liste]
-    assert namen == sorted(namen) and namen[0] == "Strom Haus" and "schluessel" not in liste[0]
+    assert namen == sorted(namen) and namen[0] == "Hauswasserzähler" and "schluessel" not in liste[0]
 
     gid, (haupt, unter, fehlt) = _zaehler_anlegen(client, [
         ("Hauptzähler", "X01001-ANL001TEI001ZZZ101 (vermutlich)"), ("Unterzähler", "X01001-ANL001TEI001ZZZ102"),
@@ -177,7 +183,9 @@ def test_werte_einheit_rest_grundlast(client, em_server):
     assert m0["wert"] in (pytest.approx(10.0), pytest.approx(20.0)) and m0["unterzaehler"] == pytest.approx(m0["wert"] * 0.4)
     assert d["unterzaehler"][0]["bauteil_id"] == unter and len(d["grundlast"]["tage"]) >= 20
     assert d["grundlast"]["unterzaehler"] is False and not d["grundlast"]["dauerlauf"]
-    assert client.get(f"/api/em/zaehler/{unter}").json()["grundlast"]["dauerlauf"] is True
+    assert [x["id"] for x in d["em_eltern"]] == [M0]                    # virtuelle Summe zählt nicht
+    du = client.get(f"/api/em/zaehler/{unter}").json()
+    assert du["grundlast"]["dauerlauf"] is True and [x["id"] for x in du["em_eltern"]] == [M1, M0]
     assert client.get(f"/api/em/zaehler/{fehlt}").status_code == 404
 
     # Zwischenspeicher je Zähler: Karte und zweiter Abruf fragen den EM nicht erneut
@@ -222,7 +230,7 @@ def test_token_abgelaufen_und_falsches_passwort(client, em_server, monkeypatch):
     em.zaehler_liste()
     em.leere_zwischenspeicher()
     FakeEm.abgelaufen = True
-    assert len(em.zaehler_liste()) == 3 and FakeEm.logins == 2      # einmal neu angemeldet
+    assert len(em.zaehler_liste()) == 5 and FakeEm.logins == 2      # einmal neu angemeldet
     em.leere_zwischenspeicher()
     em._token.clear()
     monkeypatch.setenv("GN_EM_PASSWORT", "falsch-falsch")
