@@ -40,6 +40,7 @@ import numpy as np
 from . import db, gewerke, kennung
 from .cad.aks import aus_kennzeichnung, aus_stlb, etage_von_geschoss, normgerecht, ort_schluessel, stufen
 from .cad.geometrie_format import Transformation, lade_meta, lade_netz
+from .hoehen import an_decke_vorschlag
 from .jobs import plan_ordner
 
 ZUGANG = "noch nicht erfasst (aus TGA-Plan übernommen)"
@@ -275,8 +276,10 @@ class Import:
             return self.typen[schluessel]
         sort = self.conn.execute("SELECT COALESCE(MAX(sortierung), 0) + 10 FROM bauteiltypen").fetchone()[0]
         cur = self.conn.execute(
-            "INSERT INTO bauteiltypen (schluessel, name, gewerk, symbol, farbe, felder, sortierung) VALUES (?,?,?,?,?,?,?)",
-            (schluessel, name[:60], gewerk, symbol[:4] or "?", farbe, json.dumps(felder or _TYP_FELDER, ensure_ascii=False), sort),
+            "INSERT INTO bauteiltypen (schluessel, name, gewerk, symbol, farbe, felder, sortierung, an_decke) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (schluessel, name[:60], gewerk, symbol[:4] or "?", farbe, json.dumps(felder or _TYP_FELDER, ensure_ascii=False), sort,
+             int(an_decke_vorschlag(name))),
         )
         self.typen[schluessel] = cur.lastrowid
         self.typen_neu.append(name)
@@ -334,7 +337,7 @@ class Import:
         for p in conn.execute(
             "SELECT p.*, g.kurz AS geschoss_kurz, g.sortierung AS geschoss_sort FROM plaene p "
             "JOIN geschosse g ON g.id = p.geschoss_id WHERE g.gebaeude_id=? AND p.aktiv=1 AND p.status='fertig' "
-            "AND p.art<>'architektur' ORDER BY g.sortierung, p.id", (self.gid,),
+            "AND p.art NOT IN ('architektur', 'deckenspiegel') ORDER BY g.sortierung, p.id", (self.gid,),
         ):
             plan = dict(p)
             info = {"id": plan["id"], "dateiname": plan["dateiname"], "geschoss": plan["geschoss_kurz"],

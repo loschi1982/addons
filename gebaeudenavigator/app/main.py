@@ -25,7 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__, db, fluss, jobs
 from .auth import SCHREIBEND, absender_erlaubt, ermittle_benutzer
 from .config import get_settings
-from .routers import aks, bauteile, em, etiketten, legenden, netz, plaene, stamm, system, szene
+from .routers import aks, bauteile, em, etiketten, hoehen, legenden, netz, plaene, stamm, system, szene
 
 STATIC_DIR = Path(__file__).parent / "static"
 log = logging.getLogger("gebaeudenavigator")
@@ -79,7 +79,7 @@ async def schutz(request: Request, call_next):
 
 
 for r in (system.router, stamm.router, plaene.router, legenden.router, bauteile.router, szene.router,
-          etiketten.router, aks.router, netz.router, em.router):
+          etiketten.router, aks.router, netz.router, em.router, hoehen.router):
     app.include_router(r)
 
 

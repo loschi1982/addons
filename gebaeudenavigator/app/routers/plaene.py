@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import shutil
+import threading
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -19,7 +20,7 @@ router = APIRouter(prefix="/api")
 
 MAX_PLAN_BYTES = 150 * 1024 * 1024
 _ARTEN = {"architektur", "tga-san", "tga-hzg", "tga-klt", "tga-hls", "tga-elt", "tga-fm", "tga-msr", "tga-rlt",
-          "sonstiges"}
+          "deckenspiegel", "sonstiges"}
 
 
 def _plan_dict(row, mit_meta: bool = False) -> dict:
@@ -45,6 +46,7 @@ def _plan_dict(row, mit_meta: bool = False) -> dict:
     elif meta:
         d["warnungen"] = meta.get("warnungen", [])
     d["aks"] = (meta or {}).get("aks")     # Anzahl Kennzeichnungen/Datenblöcke (TGA-Pläne)
+    d["koten"] = (meta or {}).get("koten")  # Höhenkoten (Deckenspiegel)
     return d
 
 
@@ -185,6 +187,10 @@ def plan_loeschen(pid: int, _: Benutzer = Depends(bearbeiter)):
             conn.execute("DELETE FROM raeume WHERE geschoss_id=?", (row["geschoss_id"],))
             conn.execute("DELETE FROM tueren WHERE geschoss_id=?", (row["geschoss_id"],))
     shutil.rmtree(jobs.plan_ordner(pid), ignore_errors=True)
+    if row["art"] == "deckenspiegel" and row["status"] == "fertig":
+        # Plan-Ebenen an der Decke verlieren ihre Höhe (bzw. bekommen die des übrigen Deckenspiegels)
+        from .. import hoehen
+        threading.Thread(target=hoehen.ansichten_neu, args=(row["geschoss_id"],), daemon=True).start()
     return {"ok": True}
 
 

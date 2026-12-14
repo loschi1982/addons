@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import threading
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -145,7 +146,14 @@ def geschoss_aendern(gid: int, daten: models.GeschossAenderung, _: Benutzer = De
         ).fetchone():
             raise HTTPException(409, f"Geschoss „{felder['kurz']}“ gibt es schon.")
         _update(conn, "geschosse", gid, felder)
-        return dict(conn.execute("SELECT * FROM geschosse WHERE id=?", (gid,)).fetchone())
+        neu = dict(conn.execute("SELECT * FROM geschosse WHERE id=?", (gid,)).fetchone())
+        # ohne eigene OKFF-Kote rechnet die Deckenhöhe mit der Geschosshöhe → Decken-Ebenen neu bauen
+        ds = abs(neu["hoehe_m"] - row["hoehe_m"]) > 1e-6 and conn.execute(
+            "SELECT 1 FROM plaene WHERE geschoss_id=? AND art='deckenspiegel' AND status='fertig'", (gid,)).fetchone()
+    if ds:
+        from .. import hoehen
+        threading.Thread(target=hoehen.ansichten_neu, args=(gid,), daemon=True).start()
+    return neu
 
 
 @router.delete("/geschosse/{gid}")
@@ -170,6 +178,7 @@ def geschoss_loeschen(gid: int, _: Benutzer = Depends(bearbeiter)):
 def _typ(row) -> dict:
     d = dict(row)
     d["felder"] = json.loads(d["felder"] or "[]")
+    d["an_decke"] = bool(d.get("an_decke"))
     return d
 
 
@@ -189,8 +198,10 @@ def typ_neu(daten: models.TypNeu, _: Benutzer = Depends(bearbeiter)):
             schluessel = f"{basis}_{n}"
         sort = conn.execute("SELECT COALESCE(MAX(sortierung), 0) + 10 FROM bauteiltypen").fetchone()[0]
         cur = conn.execute(
-            "INSERT INTO bauteiltypen (schluessel, name, gewerk, symbol, farbe, felder, sortierung) VALUES (?,?,?,?,?,?,?)",
-            (schluessel, daten.name, daten.gewerk, daten.symbol, daten.farbe, json.dumps(daten.felder, ensure_ascii=False), sort),
+            "INSERT INTO bauteiltypen (schluessel, name, gewerk, symbol, farbe, felder, sortierung, an_decke) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (schluessel, daten.name, daten.gewerk, daten.symbol, daten.farbe, json.dumps(daten.felder, ensure_ascii=False), sort,
+             int(daten.an_decke)),
         )
         return _typ(conn.execute("SELECT * FROM bauteiltypen WHERE id=?", (cur.lastrowid,)).fetchone())
 

@@ -127,7 +127,7 @@ def _konvertiere(plan_id: int) -> None:
         if quelle is None:
             raise RuntimeError("Quelldatei fehlt.")
         ausgabe = plan_ordner(plan_id)
-        for alt in ("roh.npz", "meta.json", "texte.json", "aks.json", "netz.npz"):
+        for alt in ("roh.npz", "meta.json", "texte.json", "aks.json", "netz.npz", "koten.json"):
             (ausgabe / alt).unlink(missing_ok=True)
         lauf = subprocess.run(
             [sys.executable, "-m", "app.cad.worker", str(quelle), str(ausgabe), s.dwg2dxf or ""],
@@ -158,6 +158,11 @@ def _konvertiere(plan_id: int) -> None:
         # "fertig" erst zusammen mit Ansicht + Aktivierung (sonst sieht die Oberfläche
         # kurz einen fertigen Plan ohne Ansichtsdatei)
         aktualisiere_ansicht(plan_id, abschluss=True)
+        if art == "deckenspiegel":
+            from . import hoehen
+            with db.verbindung() as conn:
+                gid = conn.execute("SELECT geschoss_id FROM plaene WHERE id=?", (plan_id,)).fetchone()["geschoss_id"]
+            hoehen.ansichten_neu(gid)
         if art.startswith("tga-"):
             # Leitungsnetz des Gebäudes neu berechnen – verzögert, weil oft mehrere Pläne kommen
             from . import netz
@@ -216,7 +221,12 @@ def aktualisiere_ansicht(plan_id: int, abschluss: bool = False) -> str:
             ox, oy = row["origin_x"], row["origin_y"]
     t = Transformation(t.faktor, t.drehung_grad, t.versatz_x, t.versatz_y, ox, oy)
     config = json.loads(plan["layer_config"] or "{}")
-    daten, header = baue_ansicht(ordner, meta, config, t)
+    decke = None
+    if plan["art"].startswith("tga-"):
+        from . import hoehen        # Plan-Ebenen an der Decke: Höhe aus den Deckenspiegeln des Geschosses
+        with db.verbindung() as conn:
+            decke = hoehen.decken_feld(conn, plan["gebaeude_id"], plan["geschoss_id"])
+    daten, header = baue_ansicht(ordner, meta, config, t, decke)
     h = schreibe_ansicht(ordner, daten)
     with db.verbindung() as conn:
         conn.execute("UPDATE plaene SET ansicht_hash=? WHERE id=?", (h, plan_id))
@@ -226,7 +236,8 @@ def aktualisiere_ansicht(plan_id: int, abschluss: bool = False) -> str:
             "SELECT 1 FROM plaene WHERE geschoss_id=? AND art=? AND aktiv=1 AND id<>?",
             (plan["geschoss_id"], plan["art"], plan_id),
         ).fetchone()
-        if not plan["aktiv"] and not hat_aktiven:
+        # Deckenspiegel: alle zählen (EPH-OG08 hat zwei), daher immer aktiv
+        if not plan["aktiv"] and (not hat_aktiven or plan["art"] == "deckenspiegel"):
             conn.execute("UPDATE plaene SET aktiv=1 WHERE id=?", (plan_id,))
             aktiv = True
         else:

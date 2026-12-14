@@ -33,7 +33,7 @@ import numpy as np
 
 from .dxf_lesen import MIN_WANDSEGMENTE, Ergebnis, robuste_ausdehnung
 from .layer_vorschlag import schlage_vor
-from .medien import SONSTIGE, beschreibung, medium
+from .medien import DECKEN_MEDIEN, SONSTIGE, UNTER_DECKE, beschreibung, medium
 
 MAGIC = b"GNV1"
 ROLLEN_REIHENFOLGE = {"wand": 0, "linie": 1, "detail": 2, "leitung": 3}
@@ -94,6 +94,9 @@ def speichere_roh(erg: Ergebnis, ordner: Path) -> dict:
                    "datenbloecke": len(aks.get("datenbloecke", []))}
     if meta["aks"]["kennzeichnungen"] or meta["aks"]["datenbloecke"]:
         (ordner / "aks.json").write_text(json.dumps(aks, ensure_ascii=False), encoding="utf-8")
+    meta["koten"] = len(erg.koten)
+    if erg.koten:
+        (ordner / "koten.json").write_text(json.dumps(erg.koten, ensure_ascii=False), encoding="utf-8")
     meta["netz"] = {"teile": len(erg.netz)}
     if erg.netz:
         schreibe_netz(ordner, erg.netz)
@@ -237,8 +240,12 @@ def bereinige_dreiecke(tri: np.ndarray) -> np.ndarray:
     return tri[flaeche > 1e-6]
 
 
-def baue_ansicht(ordner: Path, meta: dict, layer_config: dict, t: Transformation) -> tuple[bytes, dict]:
-    """Baut die (unkomprimierte) Ansichtsdatei. Gibt (Bytes, Header) zurück."""
+def baue_ansicht(ordner: Path, meta: dict, layer_config: dict, t: Transformation,
+                 decke=None) -> tuple[bytes, dict]:
+    """Baut die (unkomprimierte) Ansichtsdatei. Gibt (Bytes, Header) zurück.
+
+    ``decke``: Deckenhöhe über OKFF je Punkt (Gebäudekoordinaten → m, NaN = unbekannt), aus den
+    Deckenspiegeln – Plan-Ebenen an der Decke (``DECKEN_MEDIEN``) ohne eigene Höhe hängen dann darunter."""
     roh = np.load(ordner / "roh.npz")
     gruppen = []
     seg_teile, tri_teile, hz_teile = [], [], []
@@ -263,6 +270,12 @@ def baue_ansicht(ordner: Path, meta: dict, layer_config: dict, t: Transformation
             tri = t.punkte(tri.reshape(-1, 2)).reshape(-1, 6)
         if hz is not None:
             seg, hz = bereinige_segmente(seg, hz * t.faktor)
+        elif decke is not None and rolle == "leitung" and len(seg) and medium(l["name"]) in DECKEN_MEDIEN:
+            hz = decke(seg.reshape(-1, 2)).reshape(-1, 2) - UNTER_DECKE
+            if np.isfinite(hz).any():
+                seg, hz = bereinige_segmente(seg, hz)
+            else:
+                hz, seg = None, bereinige_segmente(seg)
         else:
             seg = bereinige_segmente(seg)
         tri = bereinige_dreiecke(tri)

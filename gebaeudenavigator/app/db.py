@@ -343,9 +343,19 @@ CREATE INDEX ix_legenden_gebaeude ON legenden(gebaeude_id);
 """
 
 
+#: v10: Bauteiltypen „an der Decke“ (Leuchten, Melder, Lautsprecher) – sie bekommen die Deckenhöhe aus den
+#: Deckenspiegeln (``hoehen.py``). Vorschlag nach dem Namen; Hand- und Druckknopfmelder hängen an der Wand.
+_V10 = """
+ALTER TABLE bauteiltypen ADD COLUMN an_decke INTEGER NOT NULL DEFAULT 0;
+UPDATE bauteiltypen SET an_decke = 1
+ WHERE (name LIKE '%melder%' OR name LIKE '%leuchte%' OR name LIKE '%lautsprecher%' OR name LIKE '%bewegungs%')
+   AND name NOT LIKE '%hand%' AND name NOT LIKE '%druckknopf%';
+"""
+
+
 def migrationen() -> list[str]:
     """Liste der Migrationsskripte; Index i hebt von Version i auf i+1."""
-    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5, _v6(), _v7(), _v8(), _V9]
+    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5, _v6(), _v7(), _v8(), _V9, _V10]
 
 
 def jetzt() -> str:

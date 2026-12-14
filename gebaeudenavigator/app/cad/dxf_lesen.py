@@ -36,6 +36,7 @@ from ezdxf.path import nesting
 from ezdxf.proxygraphic import ProxyGraphic
 
 from .aks import lese_aks
+from .koten import lese_koten
 from .layer_vorschlag import schlage_vor
 from .medien import KANAL_KLASSE
 
@@ -139,6 +140,8 @@ class Ergebnis:
     #: Rohrnetz-Teile: je Proxy mit 3D-Netz (Layer, Klasse, Punkte (k, 3) in Planeinheiten),
     #: Grundlage für das Leitungsnetz über alle Geschosse (``rohrnetz.py``)
     netz: list = field(default_factory=list)
+    #: Höhenkoten (Deckenspiegel), siehe ``koten.lese_koten``
+    koten: list = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -869,6 +872,11 @@ def lese_dxf(pfad: str) -> Ergebnis:
     except Exception as ex:  # AKS ist Zugabe – der Plan selbst soll trotzdem durchgehen
         aks = {}
         warnungen.append(f"AKS-Kennzeichnungen konnten nicht gelesen werden ({type(ex).__name__}).")
+    try:
+        koten = lese_koten(msp)
+    except Exception as ex:  # Zugabe wie AKS
+        koten = []
+        warnungen.append(f"Höhenkoten konnten nicht gelesen werden ({type(ex).__name__}).")
 
     return Ergebnis(
         layer=leser.layer,
@@ -886,4 +894,5 @@ def lese_dxf(pfad: str) -> Ergebnis:
         fehler_gelesen=len(auditor.errors),
         aks=aks,
         netz=leser.netz_teile,
+        koten=koten,
     )

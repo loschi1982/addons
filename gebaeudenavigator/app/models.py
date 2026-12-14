@@ -85,6 +85,8 @@ class TypNeu(_MitGewerk):
     symbol: str = Field(default="?", min_length=1, max_length=4)
     farbe: str = Field(default="#5f6368", pattern=r"^#[0-9a-fA-F]{6}$")
     felder: list[str] = Field(default_factory=list, max_length=20)
+    #: Leuchten, Melder …: bekommen die Deckenhöhe aus den Deckenspiegeln
+    an_decke: bool = False
 
     @field_validator("felder")
     @classmethod
@@ -98,6 +100,7 @@ class TypAenderung(_MitGewerk):
     symbol: Optional[str] = Field(default=None, min_length=1, max_length=4)
     farbe: Optional[str] = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     felder: Optional[list[str]] = Field(default=None, max_length=20)
+    an_decke: Optional[bool] = None
 
     @field_validator("felder")
     @classmethod
@@ -188,6 +191,16 @@ class VerknuepfungNeu(BaseModel):
 class VorratAnfrage(BaseModel):
     gebaeude_id: int
     anzahl: int = Field(ge=1, le=500)
+
+
+class HoehenUebernahme(BaseModel):
+    gebaeude_id: int
+    #: None = alle Geschosse mit Vorschlag
+    geschoss_ids: Optional[list[int]] = Field(default=None, max_length=500)
+
+
+class GebaeudeAuswahl(BaseModel):
+    gebaeude_id: int
 
 
 class AksImport(BaseModel):

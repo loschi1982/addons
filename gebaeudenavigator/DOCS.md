@@ -182,6 +182,35 @@ echten Höhe; die Brandschutzbekleidung (`…PROMAT`) ist ausgeblendet.
   vorher wurden die Rohre nicht gelesen. Ab **Version 0.8** kommt die Höhe dazu: Pläne
   von vorher zeigen die Rohre in 3D flach am Boden, bis sie neu umgewandelt sind.
 
+## Höhen aus Deckenspiegeln
+Deckenspiegel (Deckenpläne) tragen **Höhenkoten** – Oberkante Fertigfußboden (OKFF),
+Unterkante Rohdecke (UKRD), Unterkante abgehängte Decke (UKAD), meist als absolute Höhen
+(z. B. „OKFF +12.40“, „UKAD ~15.20“). Daraus holt der Gebäudenavigator:
+
+- **Geschosshöhen**: Deckenspiegel je Geschoss unter **Verwaltung → Geschosse & Pläne** mit
+  der Art **Deckenspiegel (Höhen)** hochladen (mehrere je Geschoss sind möglich; sie
+  erscheinen nicht im Modell). Am Plan steht danach, wie viele Koten gefunden wurden. Im
+  Abschnitt **Höhen aus Deckenspiegeln** steht je Geschoss die häufigste Fußbodenkote und
+  der **Vorschlag** für Höhe (relativ zum Geschoss mit Höhe 0, meist EG) und Geschosshöhe (bis
+  zum Fußboden darüber). Übernommen wird erst mit **Übernehmen** (je Geschoss) bzw. **Alle
+  Vorschläge übernehmen** – vorher ändert sich nichts. Steht in einem Geschoss keine
+  Fußbodenkote, aber die Rohdecke darunter (OKRD), wird der Fußbodenaufbau aus den anderen
+  Geschossen dazugerechnet (Hinweis in der Tabelle). Steht im Deckenspiegel gar keine
+  Fußbodenhöhe, gibt es keinen Vorschlag – dann die Höhe von Hand eintragen (z. B. aus einem
+  Schnitt). Die Deckenhöhen dieses Geschosses richten sich danach und zählen nur, solange sie
+  in die Geschosshöhe passen.
+- **Leuchten und Melder in 3D**: die Ebenen **445 Beleuchtung**, **Sicherheitsbeleuchtung**,
+  **454 Elektroakustik** (Lautsprecher) und **456 Gefahrenmelde/Alarm** der Elektro- und
+  Fernmeldepläne hängen in 3D unter der Decke – an jeder Stelle die Höhe der nächsten Kote
+  (abgehängte Decke vor Rohdecke, bis 12 m entfernt, sonst die typische Deckenhöhe des
+  Geschosses). Das geschieht von selbst, sobald
+  der Deckenspiegel umgewandelt ist; ohne Deckenspiegel bleiben die Ebenen am Boden.
+- **Bauteile an der Decke**: Bauteiltypen mit Haken **Decke** (Reiter *Bauteiltypen*;
+  vorbelegt für Leuchten, Melder, Lautsprecher, nicht Hand-/Druckknopfmelder) können mit
+  **Bauteile an der Decke auf Deckenhöhe setzen** auf die Deckenhöhe ihres Standorts gesetzt
+  werden. Das betrifft nur Bauteile, die noch auf der Vorgabehöhe 1,0 m stehen und nie von
+  Hand in der Höhe geändert wurden; die Änderung steht in der Historie des Bauteils.
+
 ## Bereich hinter einem Bauteil (Zählerbereich, Strang)
 Aus den Rohren aller TGA-Pläne setzt der Gebäudenavigator ein zusammenhängendes
 **Leitungsnetz über alle Geschosse** zusammen (je Medium). Damit lässt sich zu einem

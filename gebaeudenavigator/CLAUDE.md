@@ -33,9 +33,10 @@ gebaeudenavigator/
 │   ├── fluss.py       # Fließrichtung, automatische „versorgt“-Verknüpfungen, Zählerbereiche
 │   ├── em.py          # Energiemanager-Client (Login, Zählerbaum, Zeitreihen, Cache)
 │   ├── gewerke.py     # Gewerke nach DIN 276: Liste, Medium/Planart/KG → Gewerk, Rangfolge je Bauteil
+│   ├── hoehen.py      # Deckenspiegel: OKFF-Vorschläge je Geschoss, Deckenhöhe (Plan-Ebenen, Bauteile an der Decke)
 │   ├── cad/           # dxf_lesen (Rekursion, Einheiten, Räume), layer_vorschlag, aks, medien,
-│   │                  # geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz, legende (Unterprozesse)
-│   ├── routers/       # system stamm plaene legenden bauteile szene etiketten aks netz em
+│   │                  # koten (Höhenkoten), geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz, legende (Unterprozesse)
+│   ├── routers/       # system stamm plaene legenden hoehen bauteile szene etiketten aks netz em
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
 │                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck,em,zaehlerschema,legende}.js vendor/
 └── tests/             # conftest baut synthetische DXF (UTM-Versatz, Bulges, Blöcke, Raumstempel, XREF)
@@ -509,6 +510,36 @@ gebaeudenavigator/
     Gewerk-Kopf des Ebenen-Fensters; Fenster über allem (auch der Verwaltung), Zoom Knöpfe/Strg+Rad/zwei
     Finger (`touch-action: none`, Ziehen selbst), PC verschieb- und größenveränderbar, Handy Vollbild.
 
+31. **Höhen aus Deckenspiegeln** (0.18.0, Migration v10, Rico: „sind da die Höhen drin? dann können auch Leuchten …
+    in der Höhe positioniert werden“). Planart `deckenspiegel` (nicht im Modell, nicht im AKS-Import, **immer aktiv** –
+    EPH-OG08 hat zwei). `cad/koten.py` (im Worker → `koten.json`, `meta.koten`): **Kotenblöcke** (EPH
+    `l-text-mst-höhenkote`) = kleine Tabelle aus Attributen, Zeilen über die lokale y-Lage (Toleranz halbe
+    Texthöhe, Drehung beachtet), Bezeichnung DS/UKRD/UKAD/LH/OKFF/OKRD + Wert in derselben Zeile – die
+    Attribut-**Namen** passen nicht zum Inhalt, nur der Text zählt. OKRD im Block = Rohdecke **unter** dem
+    Fußboden (OKFF − Aufbau). **Texte** („UKAD +21.512“, „VK STB-Decke 30cm / UKRD +24.125“, „STB … UK +x“): OKRD
+    dort = Decke darüber → ignoriert. Werte absolut (m ü. NN), plausibel −50…300.
+    `hoehen.py`: OKFF je Geschoss (`okff_wahl`) = Wert mit den meisten Stimmen ± 5 cm über Blöcke **und**
+    Texte, Gleichstand → mehr Blöcke (Kopien aus dem Nachbargeschoss sind Einzelstücke; der reine Modus entschied bei
+    Gleichstand nach der Reihenfolge); ohne OKFF: häufigste OKRD + Median-Aufbau (Blöcke mit beidem, sonst 0,15). Bezug = Geschoss
+    mit `hoehe_m` 0 und OKFF; Vorschlag Höhe = OKFF − Bezug-OKFF, Geschosshöhe = Abstand zum **unmittelbar**
+    nächsten Geschoss (1,5–12 m; sonst übersprang sie fehlende Geschosse). **Übernahme nur auf Knopfdruck**
+    (`POST /api/hoehen/uebernehmen`). Deckenhöhe = UKAD, sonst UKRD der nächsten Kote ≤ 12 m, relativ zur OKFF,
+    plausibel 1,8–40 m (Säle); **ohne eigene OKFF** (Bezug + `hoehe_m`-Differenz, also Platzhalter-Höhe!) nur bis
+    Geschosshöhe + 0,5 m – sonst hingen Leuchten bei Platzhalter-Höhe rund 30 m über dem Boden. Geschoss-PATCH
+    von `hoehe_m` baut dann die Decken-Ebenen neu. Ohne Kote in Reichweite: Median des Geschosses
+    (`DeckenFeld`). **Plan-Ebenen an der Decke** (`medien.DECKEN_MEDIEN` = kg445, kg445s, kg454, kg456): in
+    `baue_ansicht` bekommen Leitungs-Layer **ohne** eigene Höhe z = Decke − 5 cm (GNV1 `z0` wie Rohre); neuer
+    oder gelöschter Deckenspiegel baut die TGA-Ansichten des Geschosses neu (`ansichten_neu`). **Bauteile**:
+    `bauteiltypen.an_decke` (v10 vorbelegt per Name: Melder/Leuchte/Lautsprecher/Bewegung, nicht Hand-/
+    Druckknopf; AKS-Import legt neue Typen mit `an_decke_vorschlag` an); `POST /api/hoehen/bauteile` setzt
+    Bauteile solcher Typen auf z = Decke − 5 cm, nur wenn z = 1,0 und die Historie keine Hand-Änderung von `z`
+    hat (wie 17), mit `version`+1 und Historie „Höhe aus Deckenspiegel“. Verwaltung: Abschnitt „Höhen aus
+    Deckenspiegeln“ (Tabelle je Geschoss, Vorschläge farbig), Badge „Koten n“ am Plan, Haken „Decke“ bei Typen.
+    EPH-Deckenspiegel: untere Geschosse mit Kotenblöcken samt OKFF, die oberen **ohne OKFF** (nur UKAD/UKRD-Texte)
+    → Höhen dort von Hand (Schnitt). INSUNITS mm, aber in m gezeichnet (Einheit aus der Ausdehnung, s. 3); gleiches
+    Koordinatensystem wie die TGA-Pläne. Lokal mit Starkstrom geprüft: Leuchten-Ebenen meist 2,4–3,7 m über dem
+    Boden, hohe Hallen mehr; Umwandlung 23–37 s je Deckenspiegel.
+
 ## Entwicklung (lokal, Windows)
 ```bash
 PY=/c/Users/rico.loschwitz/tools/gn-venv/Scripts/python.exe
@@ -611,5 +642,6 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       → Höhe der Dach-Bauteile in 3D nur Platzhalter (Fassadenansichten/Schnitte von Rico möglich)
 - [ ] EPH-Starkstrom: AKS-Import (Vorschau: 647 Bauteile, 40 Verteiler ohne AKS neu), EM-Stromzähler an die UV
 - [x] 0.17.0 Legenden als Bild je Gewerk (Migration v9); lokal mit der EPH-Starkstrom-Legende geprüft (PC + Handy)
+- [x] 0.18.0 Höhen aus Deckenspiegeln (Planart, OKFF-Vorschläge, Plan-Ebenen und Bauteile an der Decke, Migration v10)
 - [ ] Gebäudeautomation (480): Themen-Ebenen, Zähler
 - [ ] Danach: HA-Live-Werte, Offline

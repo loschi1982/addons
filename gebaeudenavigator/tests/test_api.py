@@ -306,7 +306,7 @@ def test_migration_v1_auf_aktuell_mit_sicherung(daten):
     conn.commit()
     conn.close()
 
-    assert db.init_db() == len(db.migrationen()) == 9
+    assert db.init_db() == len(db.migrationen()) == 10
     with db.verbindung() as c:
         # v3: Anlagen behalten ihre alphabetische Reihenfolge, alle auf oberster Ebene
         assert [tuple(r) for r in c.execute("SELECT name, eltern_id FROM anlagen ORDER BY sortierung")] == [

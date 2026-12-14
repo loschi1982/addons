@@ -89,6 +89,11 @@ KG_EBENEN: dict[str, tuple[str, str]] = {
 }
 for _kg, (_name, _farbe) in KG_EBENEN.items():
     MEDIEN[f"kg{_kg}"] = (_name, _farbe, frozenset())
+#: Plan-Ebenen an der Decke (Leuchten, Lautsprecher, Melder): ohne eigene Höhe im Plan bekommen sie in 3D
+#: die Deckenhöhe aus den Deckenspiegeln (``hoehen.py``, ``geometrie_format.baue_ansicht``)
+DECKEN_MEDIEN = frozenset({"kg445", "kg445s", "kg454", "kg456"})
+#: … so weit unter der Deckenkote (m)
+UNTER_DECKE = 0.05
 #: Kostengruppen mit Ebene statt Medium (Starkstrom, Fernmelde, Gebäudeautomation)
 _EBENEN_KG = re.compile(r"^4[458]\d$")
 _SICHERHEITSBEL = ("SICHERHEITSBEL", "NOTBEL", "NOTLICHT")

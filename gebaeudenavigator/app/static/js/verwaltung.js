@@ -12,7 +12,8 @@ const ROLLEN = [['wand', 'Wand (3D hochziehen)'], ['linie', 'Linie'], ['detail',
 const ROLLEN_TGA = [['leitung', 'Leitung/Ebene (farbig)'], ['linie', 'Linie (grau)'], ['detail', 'Detail (blass)'], ['aus', 'ausblenden']];
 const ARTEN = [['architektur', 'Architektur'], ['tga-san', 'TGA Sanitär (Wasser/Gas)'], ['tga-hzg', 'TGA Heizung'],
   ['tga-klt', 'TGA Kälte'], ['tga-rlt', 'TGA Lüftung'], ['tga-elt', 'TGA Elektro (Starkstrom)'], ['tga-fm', 'TGA Fernmelde/IT'],
-  ['tga-msr', 'TGA Gebäudeautomation'], ['tga-hls', 'TGA Heizung/Lüftung/Sanitär'], ['sonstiges', 'Sonstiges']];
+  ['tga-msr', 'TGA Gebäudeautomation'], ['tga-hls', 'TGA Heizung/Lüftung/Sanitär'], ['deckenspiegel', 'Deckenspiegel (Höhen)'],
+  ['sonstiges', 'Sonstiges']];
 const STATUS = { neu: ['wartet', 'laeuft'], laeuft: ['wird umgewandelt …', 'laeuft'], fertig: ['fertig', 'ok'], fehler: ['Fehler', 'fehler'] };
 // Plansatz Laeiszhalle (Übersichtsgrundrisse UG 3 … DG); Höhen nur geschätzt
 const VORLAGE = [
@@ -154,12 +155,13 @@ async function zeigeGebaeude(ziel) {
 
 async function zeigePlaene(ziel) {
   const z = app.z;
-  const [geschosse, plaene, netz, em, legenden] = await Promise.all([
+  const [geschosse, plaene, netz, em, legenden, hoehen] = await Promise.all([
     api.get(`/api/szene${api.qs({ gebaeude_id: z.gebaeude.id })}`).then((s) => s.geschosse),
     api.get(`/api/plaene${api.qs({ gebaeude_id: z.gebaeude.id })}`),
     api.get(`/api/netz${api.qs({ gebaeude_id: z.gebaeude.id })}`).catch(() => null),
     z.info?.em_konfiguriert ? api.get('/api/em/status').catch(() => null) : Promise.resolve({ konfiguriert: false }),
     api.get(`/api/legenden${api.qs({ gebaeude_id: z.gebaeude.id })}`).catch(() => []),
+    api.get(`/api/hoehen${api.qs({ gebaeude_id: z.gebaeude.id })}`).catch(() => null),
   ]);
   if (reiter !== 'plaene') return;
 
@@ -274,12 +276,73 @@ async function zeigePlaene(ziel) {
   setze(ziel, geschossTabelle, abschnitt('Pläne', el('p', {
     class: 'hinweistext',
     text: 'Je Geschoss den Architektur-Grundriss hochladen (DWG bis 150 MB oder DXF). Danach unter „Layer“ festlegen, was Wand ist und was ausgeblendet wird. Alle Geschosse müssen im selben Koordinatensystem liegen. TGA-Pläne (Art „TGA …“) erscheinen nicht im Modell – aus ihnen übernimmt der Reiter „AKS-Import“ Anlagen und Bauteile.',
-  }), planListe), legendenAbschnitt(legenden, ziel), netzAbschnitt(netz, ziel), verknuepfungsAbschnitt(netz, em, ziel));
+  }), planListe), hoehenAbschnitt(hoehen, ziel), legendenAbschnitt(legenden, ziel), netzAbschnitt(netz, ziel),
+  verknuepfungsAbschnitt(netz, em, ziel));
 
   const laeuft = (x) => x.status === 'laeuft' || x.status === 'neu';
   if (plaene.some(laeuft) || legenden.some(laeuft) || netz?.zustand === 'laeuft') {
     abfrage = setTimeout(() => { if (reiter === 'plaene' && !$('#vollbild').hidden) zeigePlaene(ziel); }, 2500);
   }
+}
+
+// Höhen aus Deckenspiegeln: OKFF-Vorschläge je Geschoss (erst auf Knopfdruck übernommen) und
+// Bauteile „an der Decke“ (Typ-Merkmal) auf die Deckenhöhe ihres Standorts
+const m2 = (v) => (v == null ? '–' : zahl(v, 2));
+const anders = (a, b) => b != null && Math.abs(a - b) > 0.005;
+
+function hoehenAbschnitt(st, ziel) {
+  if (!st || !st.deckenspiegel) {
+    return abschnitt('Höhen aus Deckenspiegeln', el('p', { class: 'hinweistext',
+      text: 'Deckenspiegel mit Höhenkoten (OKFF, UKRD, UKAD) als Art „Deckenspiegel (Höhen)“ hochladen. Daraus kommen Vorschläge für die Geschosshöhen; Leuchten- und Melder-Ebenen der Elektropläne und Bauteile „an der Decke“ bekommen die Deckenhöhe.' }));
+  }
+  const uebernimm = async (knopfEl, ids, text) => mitSperre(knopfEl, async () => {
+    try {
+      const r = await api.post('/api/hoehen/uebernehmen', { gebaeude_id: app.z.gebaeude.id, geschoss_ids: ids });
+      geaendert = true;
+      toast(text || `${r.geschosse} Geschoss(e) übernommen.`);
+      zeigePlaene(ziel);
+    } catch (e) { fehler(e); }
+  });
+  const offen = st.geschosse.filter((g) => anders(g.hoehe_m, g.vorschlag_hoehe_m) || anders(g.geschosshoehe_m, g.vorschlag_geschosshoehe_m));
+  const zeilen = [...st.geschosse].reverse().map((g) => {
+    const neuH = anders(g.hoehe_m, g.vorschlag_hoehe_m);
+    const neuGh = anders(g.geschosshoehe_m, g.vorschlag_geschosshoehe_m);
+    const k = neuH || neuGh ? knopf('Übernehmen', (ev) => uebernimm(ev.currentTarget, [g.id], `${g.kurz} übernommen.`)) : null;
+    const wert = (jetzt, vorschlag, neu) => el('td', { class: 'zahl' }, m2(jetzt),
+      neu ? el('div', { class: 'vorschlag', text: `→ ${m2(vorschlag)}` }) : null);
+    return el('tr', {},
+      el('td', { text: g.kurz }),
+      el('td', { class: 'zahl', text: g.koten ? `${g.koten}` : g.plaene ? '0' : '–' }),
+      el('td', { class: 'zahl', title: g.quelle ? `${g.quelle} (${g.anzahl}×)` : '' }, m2(g.okff),
+        g.quelle && g.quelle !== 'OKFF-Koten' ? el('div', { class: 'hinweistext', text: g.quelle }) : null,
+        g.koten && g.okff == null ? el('div', { class: 'hinweistext', text: 'keine Fußbodenkote – Höhe von Hand' }) : null),
+      wert(g.hoehe_m, g.vorschlag_hoehe_m, neuH),
+      wert(g.geschosshoehe_m, g.vorschlag_geschosshoehe_m, neuGh),
+      el('td', { class: 'zahl', title: g.decken_koten ? `${g.decken_koten} Koten mit UKAD/UKRD` : '' }, m2(g.decke_median)),
+      el('td', {}, k));
+  });
+  const alle = offen.length ? knopf(`Alle Vorschläge übernehmen (${offen.length})`, (ev) => uebernimm(ev.currentTarget, null), 'primaer') : null;
+  const b = st.bauteile;
+  const decke = knopf(`Bauteile an der Decke auf Deckenhöhe setzen (${b.gesetzt})`, (ev) => mitSperre(ev.currentTarget, async () => {
+    if (!confirm(`${b.gesetzt} Bauteile („an der Decke“, noch auf 1,0 m) auf die Deckenhöhe aus den Deckenspiegeln setzen?`)) return;
+    try {
+      const r = await api.post('/api/hoehen/bauteile', { gebaeude_id: app.z.gebaeude.id });
+      geaendert = true;
+      toast(`${r.gesetzt} Bauteile auf Deckenhöhe gesetzt.`);
+      zeigePlaene(ziel);
+    } catch (e) { fehler(e); }
+  }));
+  decke.disabled = !b.gesetzt;
+  const rest = [b.ohne_koten ? `${b.ohne_koten} ohne Deckenspiegel im Geschoss` : '', b.von_hand ? `${b.von_hand} von Hand in der Höhe geändert (bleiben)` : '']
+    .filter(Boolean).join(' · ');
+  return abschnitt('Höhen aus Deckenspiegeln',
+    el('p', { class: 'hinweistext', text: `${st.deckenspiegel} Deckenspiegel. OKFF = häufigste Fußbodenkote (absolut). Vorschlag Höhe = OKFF relativ zum Bezugsgeschoss (Höhe 0), Geschosshöhe = bis zur OKFF darüber. Decke = typische Höhe UKAD/UKRD über OKFF. Geändert wird erst mit „Übernehmen“.` }),
+    el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle' },
+      el('thead', {}, el('tr', {}, ['Geschoss', 'Koten', 'OKFF (abs.)', 'Höhe (m)', 'Geschosshöhe (m)', 'Decke (m)', '']
+        .map((t) => el('th', { text: t })))),
+      el('tbody', {}, zeilen))),
+    el('div', { class: 'knoepfe' }, alle, decke),
+    el('p', { class: 'hinweistext', text: `Leuchten- und Melder-Ebenen (KG 445/454/456) der Elektropläne hängen automatisch unter der Decke. Bauteile: nur Typen mit „an der Decke“ (Reiter Bauteiltypen), die noch auf 1,0 m stehen.${rest ? ` ${rest}.` : ''}` }));
 }
 
 // Legenden: Symbolerklärung eines Plansatzes als Bild, im Ebenen-Fenster je Gewerk („Legende“)
@@ -472,7 +535,9 @@ function planZeile(p, ziel) {
       el('div', {}, p.dateiname, ' ', el('span', { class: `badge ${stKlasse}`, text: stText }), p.aktiv ? el('span', { class: 'badge ok', text: 'aktiv' }) : null,
         ' ', el('span', { class: 'badge', text: (ARTEN.find(([k]) => k === p.art) || [, p.art])[1] }),
         p.aks?.kennzeichnungen || p.aks?.datenbloecke ? el('span', { class: 'badge', title: 'AKS-Kennzeichnungen / Bauteil-Datenblöcke – Übernahme unter „AKS-Import“',
-          text: `AKS ${p.aks.kennzeichnungen} · Daten ${p.aks.datenbloecke}` }) : null),
+          text: `AKS ${p.aks.kennzeichnungen} · Daten ${p.aks.datenbloecke}` }) : null,
+        p.art === 'deckenspiegel' && p.status === 'fertig' ? el('span', { class: p.koten ? 'badge' : 'badge fehler',
+          title: 'Höhenkoten im Plan – Auswertung unter „Höhen aus Deckenspiegeln“', text: `Koten ${p.koten || 0}` }) : null),
       el('div', { class: 'neben', text: `${p.hochgeladen_von || ''} · ${datum(p.hochgeladen_am)}` }),
       p.fehlertext ? el('div', { class: 'warnung', text: p.fehlertext }) : null,
       warnungen.length ? el('div', { class: 'warnung' }, warnungen.slice(0, 3).map((w) => el('div', { text: w })),
@@ -589,10 +654,11 @@ async function zeigeTypen(ziel) {
       symbol: el('input', { type: 'text', value: t?.symbol || '', maxlength: 4, placeholder: 'RK', style: { maxWidth: '70px' } }),
       farbe: el('input', { type: 'color', value: t?.farbe || '#5f6368', style: { width: '52px', padding: '2px' } }),
       felder: el('input', { type: 'text', value: (t?.felder || []).join(', '), placeholder: 'DN, Medium, …' }),
+      an_decke: el('input', { type: 'checkbox', checked: !!t?.an_decke, title: 'Hängt an der Decke (Leuchte, Melder …): Höhe aus den Deckenspiegeln' }),
     };
     const daten = () => ({
       name: f.name.value.trim(), gewerk: f.gewerk.value, symbol: f.symbol.value.trim() || '?', farbe: f.farbe.value,
-      felder: f.felder.value.split(',').map((s) => s.trim()).filter(Boolean),
+      felder: f.felder.value.split(',').map((s) => s.trim()).filter(Boolean), an_decke: f.an_decke.checked,
     });
     const k = t
       ? knopf('Speichern', () => mitSperre(k, async () => {
@@ -602,13 +668,15 @@ async function zeigeTypen(ziel) {
         if (!f.name.value.trim()) { toast('Namen angeben.', 'fehler'); return; }
         try { await api.post('/api/typen', daten()); geaendert = true; zeigeTypen(ziel); } catch (e) { fehler(e); }
       }), 'primaer');
-    return el('tr', {}, el('td', {}, f.symbol), el('td', {}, f.farbe), el('td', {}, f.name), el('td', {}, f.gewerk), el('td', {}, f.felder), el('td', {}, k));
+    return el('tr', {}, el('td', {}, f.symbol), el('td', {}, f.farbe), el('td', {}, f.name), el('td', {}, f.gewerk), el('td', {}, f.felder),
+      el('td', { class: 'mitte' }, f.an_decke), el('td', {}, k));
   };
   setze(ziel, abschnitt('Bauteiltypen',
     el('p', { class: 'hinweistext', text: 'Symbol (1–4 Zeichen) und Farbe erscheinen als Pin im Plan. „Felder“ sind zusätzliche Angaben je Typ, durch Komma getrennt. '
-      + 'Das Gewerk des Typs gilt nur, wenn ein Bauteil weder an einem Leitungsnetz hängt noch einer Anlage mit Gewerk angehört.' }),
+      + 'Das Gewerk des Typs gilt nur, wenn ein Bauteil weder an einem Leitungsnetz hängt noch einer Anlage mit Gewerk angehört. '
+      + '„Decke“: Bauteile dieses Typs bekommen die Deckenhöhe aus den Deckenspiegeln (Geschosse & Pläne → Höhen).' }),
     el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle' },
-      el('thead', {}, el('tr', {}, ['Symbol', 'Farbe', 'Name', 'Gewerk', 'Felder', ''].map((t) => el('th', { text: t })))),
+      el('thead', {}, el('tr', {}, ['Symbol', 'Farbe', 'Name', 'Gewerk', 'Felder', 'Decke', ''].map((t) => el('th', { text: t })))),
       el('tbody', {}, typen.map((t) => zeile(t)), zeile(null))))));
 }
 
