@@ -10,7 +10,9 @@ import { el, setze, toast, zahl, datum, speicher } from './dom.js';
 import { kurzEm, menge } from './em.js';
 
 const BREITE = 200, HOEHE = 84, GRUPPE_H = 40, DX = 40, DY = 12, RAND = 8;
-const PLAN_GRUPPE_AB = 6;      // so viele Plan-Zähler ohne EM unter einem Eltern → eingeklappt
+const PLAN_GRUPPE_AB = 6;      // so viele Plan-Zähler ohne EM unter einem Eltern mit EM → alle eingeklappt
+const PLAN_ZEIGEN = 5;         // ohne EM ringsum: die größten Bereiche bleiben stehen …
+const PLAN_REST_AB = 3;        // … der Rest wird eingeklappt, wenn es mindestens so viele sind
 const SVG = 'http://www.w3.org/2000/svg';
 
 function s(tag, attrs = {}) {
@@ -68,20 +70,27 @@ export function zeigeZaehlerschema(panel, d, sch, { hervor = null } = {}) {
 
   // Kinder für die Anzeige, außer aufgeklappt zusammengefasst:
   // - stille (ohne Werte, ohne eigenen Bereich) ab zwei → „+ n weitere“
-  // - Plan-Zähler ohne EM (auch darunter keiner) ab PLAN_GRUPPE_AB, wenn Eltern oder Geschwister
-  //   im EM stehen (EPH: ~50 Wohnungs-/Hotelzähler unter einem Bereichszähler) → „+ n Plan-Zähler ohne EM-Werte“
+  // - Plan-Zähler ohne EM (auch darunter keiner):
+  //   · stehen Eltern oder Geschwister im EM, ab PLAN_GRUPPE_AB alle → „+ n Plan-Zähler ohne EM-Werte“
+  //     (EPH: ~50 Wohnungs-/Hotelzähler unter einem Bereichszähler)
+  //   · sonst (kein EM ringsum, z. B. Warmwasser) bleiben die PLAN_ZEIGEN größten Bereiche stehen,
+  //     der Rest → „+ n weitere Plan-Zähler“ (sortiert ist schon nach Teilen absteigend)
   const sichtbar = (schluessel) => {
     const alle = [...(kinder.get(schluessel) || [])].sort(reihe);
     const still = alle.filter((n) => n.still);
     const rest = alle.filter((n) => !n.still);
     const plan = rest.filter((n) => !hatEm(n));
     const elternEm = schluessel !== null && !!nach.get(schluessel)?.em;
-    const planGruppe = plan.length >= PLAN_GRUPPE_AB && (elternEm || plan.length < rest.length);
-    const out = (planGruppe ? rest.filter((n) => hatEm(n)) : rest).map((n) => ({ n }));
-    if (planGruppe) {
+    const mitEm = elternEm || plan.length < rest.length;
+    let versteckt = [];
+    if (mitEm && plan.length >= PLAN_GRUPPE_AB) versteckt = plan;
+    else if (!mitEm && plan.length - PLAN_ZEIGEN >= PLAN_REST_AB) versteckt = plan.slice(PLAN_ZEIGEN);
+    const weg = new Set(versteckt);
+    const out = rest.filter((n) => !weg.has(n)).map((n) => ({ n }));
+    if (versteckt.length) {
       const offen = zustand.offen.has(`plan:${schluessel}`);
-      if (offen) out.push(...plan.map((n) => ({ n })));
-      out.push({ gruppe: `plan:${schluessel}`, anzahl: plan.length, offen, art: 'plan' });
+      if (offen) out.push(...versteckt.map((n) => ({ n })));
+      out.push({ gruppe: `plan:${schluessel}`, anzahl: versteckt.length, offen, art: mitEm ? 'plan' : 'plan-rest' });
     }
     if (still.length < 2) out.push(...still.map((n) => ({ n })));
     else {
@@ -195,9 +204,12 @@ export function zeigeZaehlerschema(panel, d, sch, { hervor = null } = {}) {
     return el('button', {
       class: 'zs-gruppe', type: 'button', style: { left: `${x}px`, top: `${y}px`, width: `${BREITE}px`, height: `${GRUPPE_H}px` },
       title: g.art === 'plan' ? 'Zähler aus den TGA-Plänen ohne Gegenstück im Energiemanager – ihre Bereiche sind in 3D trotzdem farbig'
-        : 'Zähler ohne EM-Werte und ohne eigenen Bereich im Plan',
+        : g.art === 'plan-rest' ? `Weitere Zähler aus den TGA-Plänen mit kleineren Bereichen – oben stehen die ${PLAN_ZEIGEN} größten`
+          : 'Zähler ohne EM-Werte und ohne eigenen Bereich im Plan',
       onclick: schalte,
-    }, g.offen ? `▴ ${g.anzahl} einklappen` : g.art === 'plan' ? `+ ${g.anzahl} Plan-Zähler ohne EM-Werte` : `+ ${g.anzahl} weitere`);
+    }, g.offen ? `▴ ${g.anzahl} einklappen`
+      : g.art === 'plan' ? `+ ${g.anzahl} Plan-Zähler ohne EM-Werte`
+        : g.art === 'plan-rest' ? `+ ${g.anzahl} weitere Plan-Zähler` : `+ ${g.anzahl} weitere`);
   }
 
   function zeichne() {

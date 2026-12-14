@@ -204,6 +204,9 @@ nächsten Zähler – in einer eigenen Farbe, über alle Geschosse.
   Energiemanager nicht gibt (z. B. Wohnungs- oder Hotelzähler), stehen sie zusammen in
   **„+ n Plan-Zähler ohne EM-Werte“**. Ihre Bereiche sind in 3D trotzdem farbig, und wer den
   Zähler darüber antippt, sieht sie mit.
+- Gibt es ringsum gar keinen Zähler im Energiemanager (z. B. bei Trinkwasser warm), bleiben
+  die fünf Zähler mit den größten Bereichen stehen, der Rest steht unter **„+ n weitere
+  Plan-Zähler“**.
 - Bei mehreren Medien (Trinkwasser kalt, warm …) oben umschalten; **− / +** zoomt.
 - Netzteile vor dem ersten Zähler (oder in Netzen ohne Zähler) bleiben ungefärbt.
 
