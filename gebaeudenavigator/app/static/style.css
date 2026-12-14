@@ -79,12 +79,19 @@ svg { fill: currentColor; }
 }
 .chip.aktiv { background: var(--primaer); border-color: var(--primaer); color: #fff; }
 .chip .zahl { font-size: 12px; opacity: .75; margin-left: 4px; }
-/* 2D/3D + Ebenen bleiben rechts stehen, die Geschoss-Chips scrollen darunter durch */
+/* Geschossknopf links (klappt die Geschossleiste ein/aus), 2D/3D + Ebenen rechts */
+.geschoss-knopf {
+  display: inline-flex; align-items: center; gap: 2px; flex: none; white-space: nowrap; font-weight: 600;
+  border: 1px solid var(--rand); background: #fff; border-radius: 8px; padding: 5px 4px 5px 10px;
+}
+.geschoss-knopf svg { width: 18px; height: 18px; color: var(--grau); transition: transform .15s; }
+.geschoss-knopf[aria-expanded="true"] svg { transform: rotate(180deg); }
+.geschoss-name { flex: 1; min-width: 0; color: var(--grau); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ansicht-wahl {
-  display: flex; gap: 6px; position: sticky; right: 0; z-index: 1; flex: none;
+  display: flex; gap: 6px; flex: none; margin-left: auto;
   background: var(--karte); padding: 0 10px 0 6px;   /* rechter Rand der Leiste liegt hier */
 }
-@media (max-width: 700px) { .ansicht-wahl { box-shadow: -10px 0 8px -8px rgba(16, 24, 40, .25); } }
+@media (max-width: 700px) { .geschoss-name { display: none; } }
 .segment { display: inline-flex; border: 1px solid var(--rand); border-radius: 8px; overflow: hidden; }
 .segment button { border: 0; background: #fff; padding: 5px 10px; font-weight: 500; }
 .segment button + button { border-left: 1px solid var(--rand); }
@@ -102,7 +109,7 @@ svg { fill: currentColor; }
 .ebenen-knopf.offen { background: var(--primaer); border-color: var(--primaer); color: #fff; }
 .ebenen-knopf.offen svg { color: #fff; }
 .ebenen-pop {
-  position: absolute; top: 8px; right: 8px; z-index: 35; width: 280px; max-width: calc(100% - 16px);
+  position: absolute; top: 8px; right: 8px; z-index: 35; width: 330px; max-width: calc(100% - 16px);
   max-height: calc(100% - 16px); overflow-y: auto;
   background: var(--karte); border-radius: 12px; box-shadow: var(--schatten); padding: 6px 12px 12px;
   display: flex; flex-direction: column; gap: 10px;
@@ -115,10 +122,25 @@ svg { fill: currentColor; }
 }
 .ebene + .ebene { border-top: 1px solid var(--hinter); }
 .ebene input { width: 18px; height: 18px; margin: 0; accent-color: var(--primaer); }
-.ebene strong { min-width: 42px; }
 .ebene span { color: var(--grau); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ebene.gewaehlt { background: var(--primaer-hell); cursor: default; }
-.ebene.gewaehlt span { color: var(--primaer); font-weight: 600; }
+.ebene .ebene-text { flex: 1; min-width: 0; color: var(--text); font-size: 14px; }
+.ebene .ebene-zahl { color: var(--grau); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ebene input:disabled + * { opacity: .5; }
+.ebenen-gruppe h4 { margin: 0 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--grau); }
+.ebenen-liste.zweispaltig { display: grid; grid-template-columns: 1fr 1fr; column-gap: 6px; }
+.ebenen-liste.zweispaltig .ebene + .ebene { border-top: 0; }
+/* Gewerke: Hauptschalter (drei Zustände) + Aufklappen zu Leitungen/Bauteilen */
+.gewerk { border-top: 1px solid var(--hinter); }
+.gewerk-kopf { display: flex; align-items: center; gap: 2px; }
+.gewerk-kopf .ebene { flex: 1; min-width: 0; }
+.gewerk-kopf .ebene .ebene-text { color: var(--grau); font-size: 12px; text-align: right; }
+.gewerk-punkt { width: 12px; height: 12px; border-radius: 3px; background: var(--farbe); flex-shrink: 0; }
+.gewerk.aus .gewerk-kopf strong { color: var(--grau); font-weight: 500; }
+.gewerk-auf { border: 0; background: transparent; width: 32px; height: 32px; border-radius: 6px; color: var(--grau); flex: none; }
+.gewerk-auf:hover { background: var(--primaer-hell); }
+.gewerk-inhalt { padding: 0 0 6px 28px; }
+.gewerk-inhalt h5 { margin: 6px 0 0; font-size: 12px; color: var(--grau); font-weight: 600; }
+.gewerk-inhalt .hinweistext { font-size: 13px; margin: 2px 0; }
 /* Leitungen (TGA): Legende mit Farbstrich je Medium */
 .ebene.medium .farbe { width: 22px; height: 4px; border-radius: 2px; background: var(--farbe); flex-shrink: 0; }
 .ebene.medium span { color: inherit; }
@@ -126,19 +148,51 @@ svg { fill: currentColor; }
 .ebenen-regler input { grid-column: 1 / -1; grid-row: 2; width: 100%; accent-color: var(--primaer); }
 .ebenen-regler output { color: var(--grau); font-variant-numeric: tabular-nums; }
 @media (max-width: 700px) {
-  /* Handy: kompakt, damit das Modell sichtbar bleibt – Geschosse als Chips */
-  .ebenen-pop { left: 8px; right: 8px; width: auto; max-height: 60%; gap: 8px; padding-bottom: 10px; }
-  .ebenen-liste { flex-direction: row; flex-wrap: wrap; gap: 6px; }
-  .ebene, .ebene + .ebene { border: 1px solid var(--rand); border-radius: 16px; padding: 4px 10px 4px 8px; gap: 6px; }
-  .ebene strong { min-width: 0; font-weight: 500; }
-  .ebene span { display: none; }
-  .ebene.medium span { display: inline; font-size: 13px; }
-  .ebene.gewaehlt { border-color: var(--primaer); }
-  #btn-leitungen .knopf-text { display: none; }
+  /* Handy: unter der Leiste über die ganze Breite, das Modell bleibt unten sichtbar */
+  .ebenen-pop { left: 8px; right: 8px; width: auto; max-height: calc(100% - 16px); gap: 8px; padding-bottom: 10px; }
+  .ebene { padding: 8px 4px; }
+}
+
+/* Geschossleiste + Bühne -------------------------------------------------- */
+#haupt { display: flex; min-height: 0; position: relative; }
+#geschoss-leiste {
+  width: 116px; flex: none; display: flex; flex-direction: column; min-height: 0;
+  background: var(--karte); border-right: 1px solid var(--rand);
+}
+#haupt.liste-zu #geschoss-leiste { display: none; }
+.gl-liste { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; }
+.gl-zeile { display: flex; align-items: stretch; border-radius: 8px; }
+.gl-zeile.aktiv { background: var(--primaer); color: #fff; }
+.gl-zeile.verborgen .gl-kurz { opacity: .45; }
+.gl-name {
+  flex: 1; min-width: 0; display: flex; align-items: baseline; justify-content: space-between; gap: 4px;
+  border: 0; background: transparent; color: inherit; padding: 6px 4px 6px 8px; border-radius: 8px; font-weight: 600; text-align: left;
+}
+.gl-zeile:not(.aktiv) .gl-name:hover { background: var(--primaer-hell); }
+.gl-name .zahl { font-size: 11px; font-weight: 500; opacity: .7; font-variant-numeric: tabular-nums; }
+.gl-auge {
+  flex: none; width: 28px; border: 0; background: transparent; padding: 0; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center; color: var(--grau);
+}
+.gl-auge svg { width: 17px; height: 17px; }
+.gl-auge:not(:disabled):hover { background: var(--primaer-hell); }
+.gl-auge[aria-pressed="false"] { color: #b3bac3; }
+.gl-auge:disabled { cursor: default; color: rgba(255, 255, 255, .75); }
+.gl-fuss { border-top: 1px solid var(--rand); padding: 8px 6px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.gl-titel { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--grau); }
+.gl-fuss select { width: 100%; border: 1px solid var(--rand); border-radius: 6px; padding: 4px 0; background: #fff; font-size: 12px; }
+.gl-spreizung { display: flex; flex-direction: column; gap: 2px; color: var(--grau); }
+.gl-spreizung input { width: 100%; margin: 0; accent-color: var(--primaer); }
+@media (max-width: 700px) {
+  /* Handy: Liste nur über den Knopf „OG07 ▾“, als Fenster über der Bühne */
+  #geschoss-leiste { display: none; position: absolute; z-index: 40; left: 0; top: 0; bottom: 0; width: 160px; box-shadow: var(--schatten); }
+  #haupt.liste-offen #geschoss-leiste { display: flex; }
+  .gl-name { padding: 9px 6px 9px 10px; }
+  .gl-auge { width: 36px; }
 }
 
 /* Bühne ------------------------------------------------------------------- */
-#buehne { position: relative; overflow: hidden; min-height: 0; }
+#buehne { position: relative; overflow: hidden; min-height: 0; flex: 1; min-width: 0; }
 #leinwand { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 #overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 #overlay.durchlaessig .marker, #overlay.durchlaessig .raum-label, #overlay.durchlaessig .tuer-label { pointer-events: none; }
@@ -424,12 +478,53 @@ nav.pfad { color: var(--grau); font-size: 13px; margin: -4px 0 6px; }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .knopf.klein { padding: 3px 10px; font-size: 13px; min-height: 0; }
 .zaehler-legende .ebene span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.zaehler-baum li { padding-left: calc(8px + var(--tiefe, 0) * 18px); align-items: flex-start; }
-.zaehler-baum .farbe { width: 14px; height: 14px; border-radius: 3px; background: var(--farbe); flex-shrink: 0; margin-top: 3px; }
-.zaehler-baum li.still { opacity: .7; }
-.zaehler-baum li.still .farbe { opacity: .5; }
-.zaehler-baum .em-zeile { white-space: normal; }
-.zaehler-baum .em-zeile .badge { margin-left: 4px; }
+/* Zählerschema (0.11): liegender Baum im breiten Panel */
+@media (min-width: 701px) {
+  #panel.breit { width: min(820px, 60vw); }
+  .fab.panel-offen.panel-breit { right: calc(min(820px, 60vw) + 16px); }
+}
+@media (max-width: 700px) { #panel.breit { max-height: 62%; } }
+.zs-titel { display: flex; align-items: center; gap: 2px; }
+.zs-titel h2 { flex: 1; }
+.zs-flaeche { overflow-x: auto; background: #f4f6f8; border: 1px solid var(--hinter); border-radius: 8px; margin: 6px 0; overscroll-behavior-x: contain; }
+.zs-inhalt { position: relative; }
+.zs-ebene { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.zs-linien { position: absolute; left: 0; top: 0; pointer-events: none; }
+.zs-linien path { fill: none; stroke: #8796a8; stroke-width: 1.5; }
+.zs-kasten {
+  position: absolute; background: #fff; border: 1px solid #c9d1db; border-left: 6px solid var(--farbe); border-radius: 6px;
+  padding: 4px 6px 4px 8px; font-size: 12px; line-height: 1.3; cursor: pointer; overflow: hidden;
+  display: flex; flex-direction: column; gap: 1px; outline: none;
+}
+.zs-kasten:hover, .zs-kasten:focus-visible { border-color: var(--primaer); border-left-color: var(--farbe); }
+.zs-kasten.aktiv { box-shadow: 0 0 0 3px var(--primaer); }
+.zs-kasten.zweig { box-shadow: 0 0 0 2px var(--primaer-hell); }
+.zs-kasten.blass { opacity: .55; }
+.zs-kasten.nur-em { border-style: dashed; border-left-style: solid; border-left-color: #8796a8; background: #fafbfc; }
+.zs-kasten.ohne-bereich:not(.nur-em) { border-left-color: #c9d1db; }
+.zs-kasten.still { color: var(--grau); }
+.zs-kopf { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.zs-kopf strong { font-size: 13px; white-space: nowrap; }
+.zs-kopf small { flex: 1; min-width: 0; color: var(--grau); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zs-karte {
+  margin-left: auto; flex: none; border: 1px solid var(--rand); background: #fff; border-radius: 6px;
+  width: 24px; height: 22px; padding: 0; font-size: 15px; line-height: 1; color: var(--primaer); cursor: pointer;
+}
+.zs-karte:hover { border-color: var(--primaer); background: var(--primaer-hell); }
+.zs-name, .zs-wert, .zs-neben { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zs-name { color: var(--grau); }
+.zs-wert { font-weight: 600; font-variant-numeric: tabular-nums; }
+.zs-trend { margin-left: 6px; font-weight: 500; }
+.zs-trend.auf { color: var(--fehler); }
+.zs-trend.ab { color: var(--ok); }
+.zs-neben { display: flex; gap: 4px; align-items: center; color: var(--grau); font-size: 11px; }
+.zs-neben .badge { font-size: 11px; padding: 0 6px; }
+.zs-gruppe {
+  position: absolute; border: 1px dashed #aab4c0; border-radius: 6px; background: #fff; color: var(--grau);
+  font-size: 13px; cursor: pointer;
+}
+.zs-gruppe:hover { border-color: var(--primaer); color: var(--primaer); }
+.zs-em { margin: 2px 0; }
 .liste.kompakt li { padding-top: 4px; padding-bottom: 4px; }
 .liste li.still { cursor: default; }
 .liste li .zahl { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--grau); font-size: 13px; }

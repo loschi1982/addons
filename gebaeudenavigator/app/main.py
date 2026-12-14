@@ -22,7 +22,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, db, jobs
+from . import __version__, db, fluss, jobs
 from .auth import SCHREIBEND, absender_erlaubt, ermittle_benutzer
 from .config import get_settings
 from .routers import aks, bauteile, em, etiketten, netz, plaene, stamm, system, szene
@@ -39,6 +39,8 @@ async def lifespan(app: FastAPI):
     s = get_settings()
     log.info("Gebäudenavigator %s, Schema v%s, DWG-Konverter: %s, unterbrochene Jobs: %s",
              __version__, version, s.dwg2dxf or "nicht vorhanden", zurueck)
+    if db.vorher and db.vorher < 6 <= version:
+        fluss.plane_gewerke()       # bestehende DB: Gewerke aus dem Netz einmal nachtragen
     yield
 
 

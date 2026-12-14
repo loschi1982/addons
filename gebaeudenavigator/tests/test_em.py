@@ -176,6 +176,8 @@ def test_werte_einheit_rest_grundlast(client, em_server):
     u = w["zaehler"][str(unter)]["grundlast"]
     assert u["unterzaehler"] is True and u["dauerlauf"]
     assert w["ohne_treffer"] == {str(fehlt): "GIBT-ES-NICHT"}
+    # Vorfahr ohne Bauteil (Hauswasserzähler) mit eigenen Kennzahlen; virtuelle Summe nicht
+    assert set(w["vorfahren"]) == {M0} and w["vorfahren"][M0]["unterzaehler_em"] == 1
 
     d = client.get(f"/api/em/zaehler/{haupt}").json()
     assert len(d["monate"]) == 13 and d["monate"][-1]["laufend"]
@@ -205,10 +207,11 @@ def test_werte_in_paketen_und_fehler_im_hintergrund(client, em_server, monkeypat
     monkeypatch.setattr(em, "PAKET", 1)
     gid, (haupt, unter) = _zaehler_anlegen(client, [("Haupt", "X01001-ANL001TEI001ZZZ101"), ("Unter", "X01001-ANL001TEI001ZZZ102")])
     r = client.get("/api/em/werte", params={"gebaeude_id": gid})
-    assert r.status_code == 202 and r.json()["gesamt"] == 4          # Monate: M1, M2 (je 2 Bauteile); Grundlast: M1, M2
+    # Monate: M1, M2 + Vorfahr M0 (Hauswasserzähler ohne Bauteil); Grundlast: M1, M2
+    assert r.status_code == 202 and r.json()["gesamt"] == 5
     assert _werte(client, gid).status_code == 200
     # Monate je Zähler eine Anfrage, Grundlast je Zähler zwei (jetzt + Vorjahr)
-    assert FakeEm.pakete == [1] * 6
+    assert FakeEm.pakete == [1] * 7
 
     # Fehler im Hintergrund → nächste Abfrage 502 (ohne Geheimnisse), danach Pause statt neuer Anfragen
     em.leere_zwischenspeicher()
@@ -251,3 +254,47 @@ def test_nicht_erreichbar(client, monkeypatch):
     st = client.get("/api/em/status").json()
     assert st == {"konfiguriert": True, "erreichbar": False, "fehler": st["fehler"]} and "nicht erreichbar" in st["fehler"]
     em.leere_zwischenspeicher()
+
+
+def _knoten(client, gid, **params):
+    d = client.get("/api/em/schema", params={"gebaeude_id": gid, **params}).json()
+    return d, {n["id"]: n for n in d["knoten"]}
+
+
+def test_zaehlerschema_ohne_netz(client, em_server):
+    gid, (haupt, unter, fehlt) = _zaehler_anlegen(client, [
+        ("Hauptzähler", "X01001-ANL001TEI001ZZZ101"), ("Unterzähler", "X01001-ANL001TEI001ZZZ102"), ("Unbekannt", "NIX")])
+    d, k = _knoten(client, gid)
+    # kein Netz → alle zugeordneten Zähler; Hauswasserzähler M0 als eigener Kasten, Summe (virtuell) nicht
+    assert d["medium"] is None and d["em"] == {"konfiguriert": True, "fehler": None}
+    assert set(k) == {f"b{haupt}", f"b{unter}", f"em:{M0}"}
+    assert k[f"em:{M0}"]["eltern"] is None and k[f"em:{M0}"]["bauteil_id"] is None
+    assert k[f"b{haupt}"]["eltern"] == f"em:{M0}" and k[f"b{unter}"]["eltern"] == f"b{haupt}"
+    assert k[f"b{unter}"]["em"]["id"] == M2 and not any(n["still"] for n in k.values())
+    assert all(n["index"] is None for n in k.values())               # kein Bereich im Plan
+
+
+def test_zaehlerschema_mit_netz(client, em_server, monkeypatch):
+    from app import fluss
+    from test_netz import _anlegen, _warte_netz
+    monkeypatch.setattr(fluss, "plane_abgleich", lambda gid, verzoegerung=0: None)
+    gid, gs, zaehler = _anlegen(client, None)
+    client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": zaehler})
+    _warte_netz(client, gid)
+    # Zähler im Netz ohne EM-Feld → nur das Netz
+    d, k = _knoten(client, gid)
+    assert d["medium"] == "twk" and list(k) == [f"b{zaehler}"]
+    assert k[f"b{zaehler}"]["eltern"] is None and k[f"b{zaehler}"]["index"] == 0 and not k[f"b{zaehler}"]["still"]
+    # Netz-Zähler = Unterzähler M2; Hauptzähler M1 hängt nicht im Netz → kommt aus dem EM-Teilbaum dazu
+    b = client.get(f"/api/bauteile/{zaehler}").json()
+    r = client.patch(f"/api/bauteile/{zaehler}", json={"version": b["version"], "felder": {"EM-Zähler": "X01001-ANL001TEI001ZZZ102"}})
+    assert r.status_code == 200, r.text
+    typ = next(t["id"] for t in client.get("/api/typen").json() if t["schluessel"] == "zaehler")
+    haupt = client.post("/api/bauteile", json={"name": "Haupt", "typ_id": typ, "geschoss_id": gs[0], "x": 50, "y": 50,
+                                               "zugang": "frei", "felder": {"EM-Zähler": "X01001-ANL001TEI001ZZZ101"}}).json()["id"]
+    strom = client.post("/api/bauteile", json={"name": "Strom", "typ_id": typ, "geschoss_id": gs[0], "x": 60, "y": 50,
+                                               "zugang": "frei", "felder": {"EM-Zähler": "S1"}}).json()["id"]
+    d, k = _knoten(client, gid)
+    assert set(k) == {f"b{zaehler}", f"b{haupt}", f"em:{M0}"} and f"b{strom}" not in k   # anderer EM-Teilbaum
+    assert k[f"b{zaehler}"]["eltern"] == f"b{haupt}" and k[f"b{haupt}"]["eltern"] == f"em:{M0}"
+    assert k[f"b{haupt}"]["teile"] == 0 and k[f"b{haupt}"]["index"] is None

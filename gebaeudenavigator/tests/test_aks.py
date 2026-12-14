@@ -187,7 +187,7 @@ def test_aks_import(client, eg_mit_tga):
     assert erg["zahlen"] == v["zahlen"]
     anlagen = {a["name"]: a for a in client.get("/api/anlagen", params={"gebaeude_id": 1}).json()}
     wsa = anlagen["WSA005 Wasseranlage"]
-    assert wsa["aks"] == "WSA005" and wsa["gewerk"] == "HLS" and "EG A-00-010" in wsa["beschreibung"]
+    assert wsa["aks"] == "WSA005" and wsa["gewerk"] == "san" and "EG A-00-010" in wsa["beschreibung"]
     assert anlagen["KWL002 Kaltwasserleitung"]["eltern_id"] == wsa["id"]
 
     szene = client.get("/api/szene").json()

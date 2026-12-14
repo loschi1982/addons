@@ -6,11 +6,30 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
+from . import gewerke
+
 BauteilStatus = Literal["in_betrieb", "ausser_betrieb"]
 VerknuepfungsArt = Literal["versorgt", "gehoert_zu", "siehe_auch"]
 Rolle = Literal["wand", "linie", "detail", "aus", "leitung"]
 
 _KENNUNG_ZEICHEN = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./")
+
+
+def _gewerk_pruefen(v: Optional[str]) -> Optional[str]:
+    """Gewerk-Schlüssel (``gewerke.py``); alte Kürzel wie „HLS“ werden umgeschrieben, leer = keins."""
+    if v is None or not v.strip():
+        return v if v is None else ""
+    g = gewerke.normalisiere(v)
+    if not g:
+        raise ValueError(f"Unbekanntes Gewerk „{v.strip()[:20]}“.")
+    return g
+
+
+class _MitGewerk(BaseModel):
+    @field_validator("gewerk", check_fields=False)
+    @classmethod
+    def _gewerk(cls, v):
+        return _gewerk_pruefen(v)
 
 
 def _kennung_pruefen(v: Optional[str]) -> Optional[str]:
@@ -60,7 +79,7 @@ class PlanAenderung(BaseModel):
     aktiv: Optional[bool] = None
 
 
-class TypNeu(BaseModel):
+class TypNeu(_MitGewerk):
     name: str = Field(min_length=1, max_length=60)
     gewerk: str = Field(default="", max_length=20)
     symbol: str = Field(default="?", min_length=1, max_length=4)
@@ -73,7 +92,7 @@ class TypNeu(BaseModel):
         return [f.strip()[:40] for f in v if f.strip()]
 
 
-class TypAenderung(BaseModel):
+class TypAenderung(_MitGewerk):
     name: Optional[str] = Field(default=None, min_length=1, max_length=60)
     gewerk: Optional[str] = Field(default=None, max_length=20)
     symbol: Optional[str] = Field(default=None, min_length=1, max_length=4)
@@ -86,7 +105,7 @@ class TypAenderung(BaseModel):
         return None if v is None else [f.strip()[:40] for f in v if f.strip()]
 
 
-class AnlageNeu(BaseModel):
+class AnlageNeu(_MitGewerk):
     gebaeude_id: int
     name: str = Field(min_length=1, max_length=80)
     gewerk: str = Field(default="", max_length=20)
@@ -95,7 +114,7 @@ class AnlageNeu(BaseModel):
     eltern_id: Optional[int] = None          # Teilanlage von …; leer = oberste Ebene
 
 
-class AnlageAenderung(BaseModel):
+class AnlageAenderung(_MitGewerk):
     name: Optional[str] = Field(default=None, min_length=1, max_length=80)
     gewerk: Optional[str] = Field(default=None, max_length=20)
     farbe: Optional[str] = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
@@ -119,7 +138,7 @@ class _BauteilFelder(BaseModel):
         return {str(k)[:40]: str(w)[:200] for k, w in v.items()}
 
 
-class BauteilNeu(_BauteilFelder):
+class BauteilNeu(_BauteilFelder, _MitGewerk):
     kennung: Optional[str] = None
     name: str = Field(min_length=1, max_length=120)
     typ_id: int
@@ -133,6 +152,7 @@ class BauteilNeu(_BauteilFelder):
     beschreibung: str = Field(default="", max_length=5000)
     status: BauteilStatus = "in_betrieb"
     felder: dict[str, str] = Field(default_factory=dict)
+    gewerk: str = Field(default="", max_length=20)   # leer = automatisch
 
     @field_validator("kennung")
     @classmethod
@@ -140,7 +160,7 @@ class BauteilNeu(_BauteilFelder):
         return _kennung_pruefen(v)
 
 
-class BauteilAenderung(_BauteilFelder):
+class BauteilAenderung(_BauteilFelder, _MitGewerk):
     version: int
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     typ_id: Optional[int] = None
@@ -155,6 +175,7 @@ class BauteilAenderung(_BauteilFelder):
     beschreibung: Optional[str] = Field(default=None, max_length=5000)
     status: Optional[BauteilStatus] = None
     felder: Optional[dict[str, str]] = None
+    gewerk: Optional[str] = Field(default=None, max_length=20)   # "" = wieder automatisch
 
 
 class VerknuepfungNeu(BaseModel):

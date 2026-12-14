@@ -79,14 +79,24 @@ export function bauteileJeAnlage(bauteile) {
   return m;
 }
 
+// Gewerk-Auswahl (feste Liste nach DIN 276 aus der Szene); leer = keins bzw. automatisch
+export function gewerkWahl(gewerke, wert, leer = '– keins –') {
+  return auswahl([['', leer], ...gewerke.map((g) => [g.schluessel, g.kg ? `${g.name} (${g.kg})` : g.name])], wert || '');
+}
+
+export function gewerkName(gewerke, schluessel) {
+  return gewerke.find((g) => g.schluessel === schluessel)?.name || schluessel || '';
+}
+
 // Formular zum Anlegen/Bearbeiten (Panel und Verwaltung)
-export function anlageFormular({ anlage = null, elternId = null, baum, gebaeudeId, beiFertig, beiAbbruch }) {
+export function anlageFormular({ anlage = null, elternId = null, baum, gebaeudeId, gewerke = [], beiFertig, beiAbbruch }) {
   const eltern = anlage ? anlage.eltern_id : elternId;
   const vorlage = anlage || baum.nachId.get(elternId) || {};
   const f = {
     name: el('input', { type: 'text', value: anlage?.name || '', maxlength: 80, required: true,
       placeholder: eltern ? 'z. B. Heizungsstrang 1' : 'z. B. Heizungsanlage' }),
-    gewerk: el('input', { type: 'text', value: vorlage.gewerk || '', maxlength: 20, placeholder: 'z. B. HLS' }),
+    // Teilanlagen erben das Gewerk der übergeordneten Anlage, solange hier keins steht
+    gewerk: gewerkWahl(gewerke, anlage ? anlage.gewerk : (eltern ? '' : vorlage.gewerk), eltern ? '– wie übergeordnete Anlage –' : '– keins –'),
     farbe: el('input', { type: 'color', value: vorlage.farbe || '#1f6fb4', class: 'farbwahl' }),
     beschreibung: el('textarea', { maxlength: 2000, placeholder: 'z. B. versorgt Großen Saal und Foyers' }, anlage?.beschreibung || ''),
   };
@@ -118,7 +128,7 @@ export function anlageFormular({ anlage = null, elternId = null, baum, gebaeudeI
     ev.preventDefault();
     const name = f.name.value.trim();
     if (!name) { toast('Bitte einen Namen angeben.', 'fehler'); f.name.focus(); return; }
-    const daten = { name, gewerk: f.gewerk.value.trim(), farbe: f.farbe.value, beschreibung: f.beschreibung.value.trim() };
+    const daten = { name, gewerk: f.gewerk.value, farbe: f.farbe.value, beschreibung: f.beschreibung.value.trim() };
     const neuEltern = elternWahl.value ? Number(elternWahl.value) : null;
     speichern.disabled = true;
     try {

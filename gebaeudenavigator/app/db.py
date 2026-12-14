@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Iterator
 
+from . import gewerke
 from .config import get_settings
 
 # Start-Bauteiltypen: (schluessel, name, gewerk, symbol, farbe, felder, sortierung)
@@ -260,9 +261,30 @@ CREATE TABLE verknuepfung_ausnahmen (
 """
 
 
+def _v6() -> str:
+    """v6: Gewerke als feste Schlüssel nach DIN 276 (``gewerke.py``) statt Freitext.
+
+    Alte Texte (HLS, ELT, MSR …) werden umgeschrieben, Anlagen mit AKS bekommen das Gewerk
+    aus der Kostengruppe des Katalogs. Bauteile: ``gewerk`` = von Hand (NULL = automatisch),
+    ``gewerk_netz`` = aus dem angedockten Leitungsnetz (schreibt ``fluss.gewerke_aus_netz``).
+    """
+    kg = " ".join(f"WHEN '{k}' THEN '{g}'" for k, g in gewerke._KG.items())
+    return f"""
+UPDATE bauteiltypen SET gewerk = {gewerke.sql_normalisiere('gewerk')};
+UPDATE anlagen SET gewerk = {gewerke.sql_normalisiere('gewerk')};
+UPDATE anlagen SET gewerk = COALESCE((
+    SELECT CASE substr(k.kg, 1, 2) {kg} END
+      FROM aks_katalog k WHERE k.art = 'anlage' AND k.kuerzel = substr(anlagen.aks, 1, 3) AND k.kg <> ''
+     ORDER BY k.id LIMIT 1), gewerk)
+ WHERE aks IS NOT NULL;
+ALTER TABLE bauteile ADD COLUMN gewerk TEXT;
+ALTER TABLE bauteile ADD COLUMN gewerk_netz TEXT;
+"""
+
+
 def migrationen() -> list[str]:
     """Liste der Migrationsskripte; Index i hebt von Version i auf i+1."""
-    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5]
+    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5, _v6()]
 
 
 def jetzt() -> str:
@@ -302,6 +324,10 @@ def probelauf() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+#: Schema-Version vor dem letzten ``init_db`` (0 = neue DB) – für einmalige Nacharbeiten
+vorher: int | None = None
+
+
 def init_db() -> int:
     """Legt Ordner an, setzt WAL und spielt fehlende Migrationen ein.
 
@@ -315,6 +341,8 @@ def init_db() -> int:
     try:
         conn.execute("PRAGMA journal_mode = WAL")
         aktuell = conn.execute("PRAGMA user_version").fetchone()[0]
+        global vorher
+        vorher = aktuell
         skripte = migrationen()
         if aktuell < len(skripte) and aktuell > 0:
             ziel = s.backup_ordner / f"vor-migration-v{aktuell}-{datetime.now():%Y%m%d-%H%M%S}.db"

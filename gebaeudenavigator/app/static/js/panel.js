@@ -4,8 +4,8 @@
 import * as api from './api.js';
 import { el, setze, $, toast, fehler, zahl, datum, auswahl } from './dom.js';
 import { verkleinereBild } from './foto.js';
-import { anlagenOptionen, bauteileJeAnlage, anlageFormular } from './anlagen.js';
-import { emAbschnitt, kurzZeile, hinweise, kurzEm } from './em.js';
+import { anlagenOptionen, bauteileJeAnlage, anlageFormular, gewerkWahl, gewerkName } from './anlagen.js';
+import { emAbschnitt, kurzZeile, hinweise } from './em.js';
 
 const ART_TEXT = {
   versorgt: { aus: 'versorgt →', ein: '← versorgt von' },
@@ -15,6 +15,7 @@ const ART_TEXT = {
 const ABSPERR_TYPEN = new Set(['schieber', 'sicherung', 'uv', 'hv']);
 const STATUS_TEXT = { in_betrieb: 'in Betrieb', ausser_betrieb: 'außer Betrieb', entfernt: 'entfernt' };
 const QUELLE_TEXT = { netz: 'aus dem Leitungsnetz', em: 'aus dem Zählerbaum im Energiemanager' };
+const GEWERK_QUELLE = { hand: 'von Hand', netz: 'aus dem Leitungsnetz', anlage: 'aus der Anlage', typ: 'aus dem Bauteiltyp' };
 const EM_FELD = 'EM-Zähler';
 const istZaehler = (typ) => typ?.schluessel === 'zaehler' || /zähler/i.test(typ?.name || '');
 
@@ -33,9 +34,16 @@ export class Panel {
 
   zeige(...kinder) {
     setze(this.inhalt, ...kinder);
+    this.setzeBreit(false);
     this.el.hidden = false;
     this.inhalt.scrollTop = 0;
     $('#fab-neu').classList.add('panel-offen');
+  }
+
+  // breit (Zählerschema): am PC bis 820 px, das 3D-Bild bleibt links sichtbar
+  setzeBreit(an) {
+    this.el.classList.toggle('breit', !!an);
+    $('#fab-neu').classList.toggle('panel-breit', !!an);
   }
 
   // ausblenden, ohne Auswahl/Aktion zu beenden (Handy: Plan frei zum Antippen)
@@ -144,6 +152,7 @@ export class Panel {
       ['Raum', b.raum ? (raum?.name ? `${b.raum} (${raum.name})` : b.raum) : '–'],
       ['Höhe über Boden', `${zahl(b.z)} m`],
       ['Anlage', anlageLink],
+      ['Gewerk', b.gewerk_wirksam ? `${gewerkName(this.z.gewerke, b.gewerk_wirksam)}${GEWERK_QUELLE[b.gewerk_quelle] ? ` (${GEWERK_QUELLE[b.gewerk_quelle]})` : ''}` : '–'],
       ...Object.entries(b.felder || {}).filter(([, w]) => w).map(([k, w]) => [k, w]),
     ];
     if (b.beschreibung) eig.push(['Beschreibung', b.beschreibung]);
@@ -157,9 +166,9 @@ export class Panel {
         onclick: () => this.zeigeNetzBereich(b),
       }, 'Bereich dahinter') : null,
       istZaehler(typ) && this.z.geschosse.some((g) => g.tga?.length) ? el('button', {
-        class: 'knopf netz', type: 'button', title: 'Alle Zählerbereiche dieses Netzes, dieser Zähler hervorgehoben',
+        class: 'knopf netz', type: 'button', title: 'Zählerschema dieses Netzes, dieser Zähler mit seinem Bereich hervorgehoben',
         onclick: () => this.app.zeigeZaehlerVon(b.id),
-      }, 'Zählerbereiche') : null,
+      }, 'Zählerschema') : null,
     ];
     const bearbeiten = this.darf && b.status !== 'entfernt' ? [
       el('button', { class: 'knopf', type: 'button', onclick: () => this.formular(b) }, 'Bearbeiten'),
@@ -607,7 +616,7 @@ export class Panel {
     this.zeige(
       el('div', { class: 'kopfzeile' }, el('span', { class: 'typ-punkt', style: { '--farbe': a.farbe } }, 'A'),
         el('div', {}, el('div', { class: 'kennung-gross', text: baum.nummer(id) }),
-          el('div', { class: 'unterzeile', text: [pfad.length > 1 ? 'Teilanlage' : 'Anlage', a.gewerk].filter(Boolean).join(' · ') }))),
+          el('div', { class: 'unterzeile', text: [pfad.length > 1 ? 'Teilanlage' : 'Anlage', gewerkName(this.z.gewerke, a.gewerk)].filter(Boolean).join(' · ') }))),
       el('h2', { text: a.name }),
       el('nav', { class: 'pfad', 'aria-label': 'Anlagenpfad' },
         el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); this.zeigeAnlagen(); } }, 'Alle Anlagen'),
@@ -653,10 +662,10 @@ export class Panel {
       el('h2', { text: anlage ? `${baum.titel(anlage.id)} bearbeiten`
         : elternId ? `Neue Teilanlage in ${baum.titel(elternId)}` : 'Neue Anlage' }),
       anlageFormular({
-        anlage, elternId, baum, gebaeudeId: this.z.gebaeude.id, beiAbbruch: zurueck,
+        anlage, elternId, baum, gebaeudeId: this.z.gebaeude.id, gewerke: this.z.gewerke, beiAbbruch: zurueck,
         beiFertig: async (erg) => {
-          // gelöscht: Bauteile sind umgehängt -> ganze Szene neu, sonst nur die Anlagen
-          try { if (erg) await this.app.ladeAnlagen(); else await this.app.ladeSzene(); } catch (e) { fehler(e); }
+          // Szene neu: gelöscht = Bauteile umgehängt, geändert = Gewerk der Bauteile kann sich ändern
+          try { await this.app.ladeSzene(); } catch (e) { fehler(e); }
           if (erg) this.zeigeAnlage(erg.id);
           else if (anlage?.eltern_id && this.z.anlagen.has(anlage.eltern_id)) this.zeigeAnlage(anlage.eltern_id);
           else this.zeigeAnlagen();
@@ -669,76 +678,6 @@ export class Panel {
     return el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); this.app.zeigeBauteil(x.id ?? x.bauteil_id); } }, x.kennung);
   }
 
-  // --- Zählerübersicht (Zählerbereiche aus dem Leitungsnetz + Werte aus dem EM) -----
-
-  zeigeZaehler(d, hervor = null) {
-    const z = this.z;
-    const nachId = new Map(d.zaehler.map((x) => [x.bauteil_id, x]));
-    const kinder = new Map();
-    for (const x of d.zaehler) {
-      const el_ = x.eltern !== null && nachId.has(x.eltern) ? x.eltern : null;
-      if (!kinder.has(el_)) kinder.set(el_, []);
-      kinder.get(el_).push(x);
-    }
-    const reihe = (a, b) => (b.teile - a.teile) || a.kennung.localeCompare(b.kennung, 'de', { numeric: true });
-    const emFelder = new Map();     // bauteil_id -> Element für die EM-Zeile
-    let gewaehlt = hervor;
-    const zeile = (x, tiefe) => {
-      const emEl = x.em_feld && z.info?.em_konfiguriert ? el('div', { class: 'neben em-zeile', text: 'Energiemanager …' }) : null;
-      if (emEl) emFelder.set(x.bauteil_id, emEl);
-      const li = el('li', { class: `zaehler-zeile${x.teile <= 1 ? ' still' : ''}${x.index === hervor ? ' aktiv' : ''}`, style: { '--tiefe': String(tiefe) } },
-        el('i', { class: 'farbe', style: { '--farbe': x.farbe }, 'aria-hidden': 'true' }),
-        el('div', { class: 'haupt' },
-          el('div', {}, el('strong', { text: x.kennung }), x.em_feld ? ` (${kurzEm(x.em_feld)})` : '', ` – ${x.name}`),
-          el('div', { class: 'neben', text: x.teile <= 1 ? 'kein eigener Bereich im Plan (Zähler am Leitungsende oder neben dem Strang)'
-            : `${x.geschosse.length > 1 ? `${x.geschosse[0]} … ${x.geschosse.at(-1)}` : x.geschosse[0]} · ca. ${zahl(x.laenge_m, 0)} m Rohr`
-              + ` · ${x.bauteile} Bauteile${x.unsicher ? ` · ${x.unsicher} Teile unsicher` : ''}` }),
-          emEl),
-        el('button', { class: 'knopf klein', type: 'button', title: 'Karte des Zählers', onclick: (ev) => { ev.stopPropagation(); this.app.zeigeBauteil(x.bauteil_id); } }, 'Karte'));
-      li.addEventListener('click', () => {
-        gewaehlt = gewaehlt === x.index ? null : x.index;
-        this.app.hebeZaehlerHervor(gewaehlt);
-        for (const l of liste.querySelectorAll('.zaehler-zeile')) l.classList.remove('aktiv');
-        if (gewaehlt !== null) li.classList.add('aktiv');
-      });
-      return [li, ...(kinder.get(x.bauteil_id) || []).sort(reihe).map((k) => zeile(k, tiefe + 1))];
-    };
-    const liste = el('ul', { class: 'liste zaehler-baum' }, (kinder.get(null) || []).sort(reihe).map((x) => zeile(x, 0)));
-    const medien = d.medien.filter((m) => m.zaehler).length > 1 ? el('div', { class: 'chips' }, d.medien.filter((m) => m.zaehler).map((m) => el('button', {
-      class: `chip${m.medium === d.medium ? ' aktiv' : ''}`, type: 'button', 'aria-pressed': String(m.medium === d.medium),
-      onclick: async () => {
-        if (m.medium === d.medium) return;
-        try { const n = await this.app.ladeZaehler(m.medium); this.app.zeigeZaehlerBereiche(n); this.zeigeZaehler(n); } catch (e) { fehler(e); }
-      },
-    }, `${m.name} (${m.zaehler})`))) : null;
-    const emHinweis = z.info?.em_konfiguriert ? null : el('p', { class: 'hinweistext',
-      text: 'Verbräuche aus dem Energiemanager erscheinen hier, sobald in den Add-on-Optionen em_url, em_benutzer und em_passwort gesetzt sind.' });
-    this.zeige(
-      el('h2', { text: 'Zählerbereiche' }),
-      medien,
-      el('p', { class: 'hinweistext', text: 'Je Zähler die Leitungen stromab bis zum nächsten Zähler – Farben wie im Plan. '
-        + 'Eingerückt = hängt im Netz hinter dem Zähler darüber. Zeile antippen hebt den Bereich hervor.' }),
-      emHinweis,
-      liste,
-      el('div', { class: 'knoepfe' },
-        el('button', { class: 'knopf', type: 'button', onclick: () => { gewaehlt = null; this.app.hebeZaehlerHervor(null); for (const l of liste.querySelectorAll('.aktiv')) l.classList.remove('aktiv'); } }, 'Alle farbig'),
-        el('button', { class: 'knopf', type: 'button', onclick: () => { this.app.netzAus(); this.schliesse(); } }, 'Ausblenden')),
-      el('p', { class: 'hinweistext', text: `${d.ungezaehlt} Netzteile liegen vor dem ersten Zähler bzw. in Netzen ohne Zähler. `
-        + 'Grundlage: Leitungsnetz der TGA-Pläne und die Zähler-Bauteile darin' + (d.netz_erstellt ? ` (Netzstand ${datum(d.netz_erstellt)}).` : '.') }),
-    );
-    liste.querySelector('.aktiv')?.scrollIntoView({ block: 'center' });
-    if (emFelder.size) {
-      const lauf = (s) => { for (const ziel of emFelder.values()) setze(ziel, `Energiemanager: Werte werden geholt (${s.fertig} von ${s.gesamt}) …`); };
-      this.app.ladeEmWerte({ fortschritt: lauf }).then((w) => {
-        for (const [bid, ziel] of emFelder) {
-          const x = w?.zaehler?.[String(bid)];
-          if (x) setze(ziel, kurzZeile(x), ' ', hinweise(x));
-          else setze(ziel, w?.ohne_treffer?.[String(bid)] ? `EM-Zähler „${w.ohne_treffer[String(bid)]}“ im Energiemanager nicht gefunden` : '');
-        }
-      }).catch((e) => { for (const ziel of emFelder.values()) setze(ziel, `Energiemanager: ${e.message}`); });
-    }
-  }
-
   // --- Formular -------------------------------------------------------------
 
   formular(b, vorgabe = {}) {
@@ -746,7 +685,10 @@ export class Panel {
     const z = this.z;
     const w = neu ? { z: 1.0, status: 'in_betrieb', felder: {}, ...vorgabe } : { ...b };
     const typen = [...z.typen.values()];
-    const typWahl = auswahl(typen.map((t) => [t.id, `${t.name}${t.gewerk ? ` (${t.gewerk})` : ''}`]), w.typ_id ?? typen[0]?.id, { required: true });
+    const typWahl = auswahl(typen.map((t) => [t.id, `${t.name}${t.gewerk ? ` (${gewerkName(z.gewerke, t.gewerk)})` : ''}`]), w.typ_id ?? typen[0]?.id, { required: true });
+    // Gewerk: automatisch (Netz > Anlage > Typ) oder von Hand
+    const auto = !neu && b.gewerk_quelle !== 'hand' && b.gewerk_wirksam ? ` (jetzt ${gewerkName(z.gewerke, b.gewerk_wirksam)})` : '';
+    const gewerkSel = gewerkWahl(z.gewerke, neu ? '' : b.gewerk, `automatisch${auto}`);
     const anlageWahl = auswahl([['', '– keine –'], ...anlagenOptionen(this.app.anlagenBaum())], w.anlage_id ?? '');
     const geschossWahl = auswahl(z.geschosse.map((g) => [g.id, g.name]), w.geschoss_id);
     const raumListe = el('datalist', { id: 'raum-liste' });
@@ -794,6 +736,7 @@ export class Panel {
         el('label', {}, 'Höhe über Boden (m)', f.z)),
       neu ? null : el('label', {}, 'Geschoss', geschossWahl),
       el('label', {}, 'Anlage', anlageWahl),
+      el('label', { title: 'Automatisch: Medium des Leitungsnetzes, sonst Anlage, sonst Bauteiltyp' }, 'Gewerk', gewerkSel),
       felderBox,
       el('label', {}, 'Beschreibung', f.beschreibung),
       el('div', { class: 'zwei' },
@@ -816,7 +759,7 @@ export class Panel {
       const daten = {
         name: f.name.value.trim(), typ_id: Number(typWahl.value), raum: f.raum.value.trim(),
         z: Number(f.z.value || 0), zugang: f.zugang.value.trim(), beschreibung: f.beschreibung.value.trim(),
-        status: f.status.value, felder,
+        status: f.status.value, felder, gewerk: gewerkSel.value,
       };
       speichern.disabled = true;
       try {

@@ -125,12 +125,11 @@ Die Rohre der TGA-Pläne liegen als eigene Ebene über dem Grundriss – farbig 
 (Trinkwasser kalt grün, warm rot, Zirkulation violett, Schmutzwasser braun, Regenwasser
 blau …). Das Medium kommt aus dem Layernamen (z. B. `K_412_TWK`, `A_411_SW_HOCH`).
 
-- **Leitungen** (Knopf oben, erscheint, sobald ein Geschoss einen TGA-Plan hat):
-  Leitungen ein-/ausblenden und einzelne Medien abwählen; die Liste ist zugleich die
-  Legende. In 2D sieht man die Leitungen des gewählten Geschosses, in 3D (Schalter
-  **In 3D alle sichtbaren Geschosse**) das ganze Leitungsnetz aller eingeblendeten
-  Geschosse – welche Geschosse das sind, bestimmt **Ebenen**. Solange Leitungen
-  sichtbar sind, tritt der Grundriss etwas zurück.
+- Ein- und ausblenden über **Ebenen** (siehe *Ansicht*): je Gewerk, aufgeklappt je
+  Medium – die Liste ist zugleich die Legende. In 2D sieht man die Leitungen des gewählten
+  Geschosses, in 3D (Schalter **Leitungen aller sichtbaren Geschosse**) das ganze
+  Leitungsnetz aller eingeblendeten Geschosse. Solange Leitungen sichtbar sind, tritt der
+  Grundriss etwas zurück.
 - **In 3D** liegen die Rohre in ihrer echten Höhe über dem Fußboden, so wie sie im
   TGA-Plan stehen (z. B. unter der Decke, Abwasser mit Gefälle, Leitungen unter dem
   Boden darunter). Steig- und Fallleitungen stehen senkrecht. In 2D liegen alle flach
@@ -173,7 +172,7 @@ Netzes dahinter liegt.
   Bauteil an der Einspeisung (z. B. Hauswasserzähler) so markieren – dann gilt die
   Fließrichtung von dort aus, für den Bereich dahinter, die Zählerbereiche und die
   automatischen Verknüpfungen.
-- **Ausblenden** (oder Karte schließen) beendet die Anzeige; im Fenster **Leitungen**
+- **Ausblenden** (oder Karte schließen) beendet die Anzeige; im Fenster **Ebenen**
   lässt sich der Bereich auch kurz aus- und einschalten.
 - Das Netz wird nach dem Umwandeln von TGA-Plänen automatisch neu berechnet (1,5 Minuten
   nach der letzten Umwandlung, bei EPH etwa eine Minute). Stand und **Jetzt neu berechnen**
@@ -182,19 +181,26 @@ Netzes dahinter liegt.
 - Grenzen: Lücken in den Plänen (nicht verbundene Rohre) trennen das Netz; Kreuzungen
   ohne Formstück verbinden nicht. Das Ergebnis ist eine Hilfe zum Finden, kein Nachweis.
 
-## Zählerbereiche
-Welcher Teil des Netzes hinter welchem Zähler liegt, zeigt **Leitungen → Zählerbereiche
-zeigen** (oder in der Karte eines Zählers **Zählerbereiche**): je Zähler die Leitungen
-stromab bis zum nächsten Zähler in einer eigenen Farbe, über alle Geschosse.
+## Zählerschema
+**Ebenen → Zählerschema** (oder in der Karte eines Zählers **Zählerschema**) zeigt die
+Zähler als Baum von links nach rechts: Einspeisung → Bereichszähler → Unterzähler. Im
+Modell bekommt dazu jeder Zähler seinen **Bereich** – die Leitungen stromab bis zum
+nächsten Zähler – in einer eigenen Farbe, über alle Geschosse.
 
-- Im Panel steht der **Zählerbaum**: eingerückt = hängt im Netz hinter dem Zähler darüber.
-  Je Zähler Geschosse, Rohrlänge und Anzahl Bauteile im Bereich; mit Energiemanager
-  zusätzlich Verbrauch, ungezählter Anteil und Grundlast.
-- Eine Zeile antippen hebt nur diesen Bereich hervor (die anderen werden grau), noch
-  einmal antippen oder **Alle farbig** zeigt wieder alle. **Karte** öffnet den Zähler.
-- Bei mehreren Medien (Trinkwasser kalt, warm …) oben umschalten.
-- „kein eigener Bereich im Plan“: der Zähler sitzt im Plan am Leitungsende oder neben dem
-  Strang – dann ist sein Bereich aus den Plänen nicht ablesbar.
+- Wer unter wem hängt, kommt aus dem **Zählerbaum des Energiemanagers**, wenn der Zähler
+  dort zugeordnet ist; sonst aus dem Leitungsnetz (hängt im Netz hinter dem Zähler davor).
+  Zähler im Energiemanager ohne Bauteil (z. B. der Hauswasserzähler oder eine Einspeisung)
+  stehen **gestrichelt** davor.
+- Je Kasten: Farbe des Bereichs, EM-Name bzw. Kennung, Name, Verbrauch der letzten
+  12 Monate mit ▲/▼ gegenüber dem Jahr davor, der **ungezählte** Anteil (was keiner der
+  Unterzähler erfasst) und Hinweise wie **Dauerlauf** oder **Grundlast ↑**. Ohne
+  Energiemanager stehen dort Geschosse und Rohrlänge des Bereichs.
+- **Kasten antippen** färbt in 3D nur diesen Bereich und die Bereiche dahinter, alles
+  andere wird grau; noch einmal antippen oder **Alle farbig** zeigt wieder alle.
+  **›** öffnet die Karte des Zählers.
+- Zähler ohne Werte und ohne eigenen Bereich im Plan (am Leitungsende oder neben dem
+  Strang gezeichnet) sind zu **„+ n weitere“** zusammengefasst – antippen klappt sie auf.
+- Bei mehreren Medien (Trinkwasser kalt, warm …) oben umschalten; **− / +** zoomt.
 - Netzteile vor dem ersten Zähler (oder in Netzen ohne Zähler) bleiben ungefärbt.
 
 ## Energiemanager
@@ -216,7 +222,7 @@ In der Karte eines Zählers erscheint der Abschnitt **Energiemanager**:
   alles darunter ist **Unterzähler**. Virtuelle Summenzähler zählen dabei nicht mit.
 - **Im EM unter**: die Zähler darüber im Zählerbaum des Energiemanagers.
 
-Die Werte werden eine Stunde zwischengespeichert. Beim ersten Öffnen der Zählerübersicht
+Die Werte werden eine Stunde zwischengespeichert. Beim ersten Öffnen des Zählerschemas
 holt der Gebäudenavigator die Werte aller Zähler im Hintergrund – das kann ein bis zwei
 Minuten dauern; solange steht dort „Werte werden geholt (x von y)“. Ist der Energiemanager
 nicht erreichbar, läuft der Gebäudenavigator ohne die Werte weiter. Der Status steht unter
@@ -265,13 +271,38 @@ Zeichnen ein Fließschema; im Plan erscheinen dieselben Verbindungen als Pfeile.
 
 ## Ansicht
 - **2D** (Standard am Handy): Grundriss von oben, Raum- und Türnummern beim Hineinzoomen.
-- **3D**: Über **Ebenen** wählen, welche Geschosse zu sehen sind – *Nur gewähltes*,
-  *Mit darunter* (Standard: gewähltes Geschoss und alles darunter, wie ein Schnitt durchs Haus)
-  oder *Alle* – oder einzelne Geschosse per Haken aus- und einblenden.
-  **Auseinanderziehen** (Schieberegler) spreizt die Geschosse um bis zu 30 m.
-  Das gewählte Geschoss wird voll gezeichnet, die anderen nur als blasse Wände.
+- **Geschossleiste** links: alle Geschosse von oben nach unten wie ein Aufzugstableau,
+  mit der Zahl der Bauteile. Antippen wählt das Geschoss. In 3D blendet das **Auge** ein
+  Geschoss ein oder aus; unten in der Leiste steht, welche Geschosse 3D zeigt – *Nur
+  dieses*, *Mit darunter* (Standard: gewähltes Geschoss und alles darunter, wie ein Schnitt
+  durchs Haus), *Alle* oder *Eigene* (per Auge) – und der Regler **Abstand**, der die
+  Geschosse um bis zu 30 m auseinanderzieht. Das gewählte Geschoss wird voll gezeichnet,
+  die anderen nur als blasse Wände. Am Handy öffnet der Knopf mit dem Geschossnamen
+  (z. B. **OG07 ▾**) dieselbe Liste; am PC klappt er die Leiste ein und aus.
+- **Ebenen** (Knopf rechts oben) schaltet ein und aus, was zu sehen ist:
+  - **Gebäude**: Wände, Grundriss, Möblierung, Raum- und Türnummern.
+  - **Gewerke** nach DIN 276 (Sanitär, Heizung, Lüftung/Kälte, Elektro, …): Leitungen und
+    Bauteile eines Gewerks auf einmal. **▸** klappt auf zu den Leitungen je Medium und den
+    Bauteilen je Typ; ein halber Haken heißt, dass ein Teil davon aus ist.
+  - **Anzeige**: Leitungen aller sichtbaren Geschosse (3D), **Bauteile anderer Geschosse
+    (3D)** – Standard aus, sonst stehen über allen Etagen Pins –, Bauteile „außer Betrieb“.
+  - Darunter der eingeblendete Bereich bzw. die Zählerbereiche und der Knopf
+    **Zählerschema**; **Alle Ebenen zeigen** schaltet alles wieder ein.
+  Die Auswahl merkt sich der Browser.
 - **Suche** nach Kennung, Name, Raum, Typ oder Türnummer – die Ansicht fliegt hin.
-- **Filter** blendet Bauteiltypen aus, ebenso die Raum- und Türnummern im 2D-Plan.
+
+## Gewerke
+Jedes Bauteil gehört zu einem Gewerk – danach richten sich die Ebenen. Es ergibt sich
+automatisch, in dieser Reihenfolge:
+1. von Hand im Bauteil gewählt (**Bearbeiten → Gewerk**),
+2. aus dem **Leitungsnetz**: das Medium der Leitung, an der das Bauteil sitzt (Trinkwasser
+   → Sanitär, Heizungsvorlauf → Heizung …); wird nach jeder Netzberechnung aufgefrischt,
+3. aus der **Anlage** (bzw. der übergeordneten Anlage); AKS-Anlagen bekommen es aus der
+   Kostengruppe im Katalog (41x Sanitär, 42x Heizung, 43x Lüftung/Kälte, 44x/45x Elektro …),
+4. aus dem **Bauteiltyp** (Verwaltung → Bauteiltypen),
+5. sonst *Sonstige*.
+In der Karte steht das Gewerk mit seiner Herkunft. Anlagen und Bauteiltypen haben eine feste
+Auswahl; alte Freitexte (z. B. „HLS“, „ELT“) wurden beim Update auf 0.11 umgestellt.
 
 ## Daten
 Alles liegt im Add-on-Ordner `/data` (Datenbank, Pläne, Fotos) und ist damit im

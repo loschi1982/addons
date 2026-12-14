@@ -4,7 +4,7 @@
 import * as api from './api.js';
 import { el, setze, $, toast, fehler, zahl, datum, auswahl, speicher } from './dom.js';
 import { kameraTest } from './scanner.js';
-import { anlagenBaum, anlageFormular } from './anlagen.js';
+import { anlagenBaum, anlageFormular, gewerkWahl, gewerkName } from './anlagen.js';
 
 const ROLLEN = [['wand', 'Wand (3D hochziehen)'], ['linie', 'Linie'], ['detail', 'Detail (nur aktives Geschoss)'], ['aus', 'ausblenden']];
 // TGA-Pläne: keine Wände (die kommen aus dem Architekturplan), dafür Leitungen farbig nach Medium
@@ -485,13 +485,13 @@ async function zeigeTypen(ziel) {
   const zeile = (t) => {
     const f = {
       name: el('input', { type: 'text', value: t?.name || '', maxlength: 60, placeholder: 'z. B. Rückschlagklappe' }),
-      gewerk: el('input', { type: 'text', value: t?.gewerk || '', maxlength: 20, placeholder: 'HLS' }),
+      gewerk: gewerkWahl(app.z.gewerke, t?.gewerk),
       symbol: el('input', { type: 'text', value: t?.symbol || '', maxlength: 4, placeholder: 'RK', style: { maxWidth: '70px' } }),
       farbe: el('input', { type: 'color', value: t?.farbe || '#5f6368', style: { width: '52px', padding: '2px' } }),
       felder: el('input', { type: 'text', value: (t?.felder || []).join(', '), placeholder: 'DN, Medium, …' }),
     };
     const daten = () => ({
-      name: f.name.value.trim(), gewerk: f.gewerk.value.trim(), symbol: f.symbol.value.trim() || '?', farbe: f.farbe.value,
+      name: f.name.value.trim(), gewerk: f.gewerk.value, symbol: f.symbol.value.trim() || '?', farbe: f.farbe.value,
       felder: f.felder.value.split(',').map((s) => s.trim()).filter(Boolean),
     });
     const k = t
@@ -505,7 +505,8 @@ async function zeigeTypen(ziel) {
     return el('tr', {}, el('td', {}, f.symbol), el('td', {}, f.farbe), el('td', {}, f.name), el('td', {}, f.gewerk), el('td', {}, f.felder), el('td', {}, k));
   };
   setze(ziel, abschnitt('Bauteiltypen',
-    el('p', { class: 'hinweistext', text: 'Symbol (1–4 Zeichen) und Farbe erscheinen als Pin im Plan. „Felder“ sind zusätzliche Angaben je Typ, durch Komma getrennt.' }),
+    el('p', { class: 'hinweistext', text: 'Symbol (1–4 Zeichen) und Farbe erscheinen als Pin im Plan. „Felder“ sind zusätzliche Angaben je Typ, durch Komma getrennt. '
+      + 'Das Gewerk des Typs gilt nur, wenn ein Bauteil weder an einem Leitungsnetz hängt noch einer Anlage mit Gewerk angehört.' }),
     el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle' },
       el('thead', {}, el('tr', {}, ['Symbol', 'Farbe', 'Name', 'Gewerk', 'Felder', ''].map((t) => el('th', { text: t })))),
       el('tbody', {}, typen.map((t) => zeile(t)), zeile(null))))));
@@ -523,7 +524,7 @@ async function zeigeAnlagen(ziel, offen = null) {
   const formular = (o) => el('div', { class: 'anlage-editor-form' }, anlageFormular({
     anlage: o.art === 'bearbeiten' ? baum.nachId.get(o.id) : null,
     elternId: o.art === 'teil' ? o.id : null,
-    baum, gebaeudeId: app.z.gebaeude.id, beiFertig: fertig, beiAbbruch: () => neuLaden(),
+    baum, gebaeudeId: app.z.gebaeude.id, gewerke: app.z.gewerke, beiFertig: fertig, beiAbbruch: () => neuLaden(),
   }));
   const verschiebe = (a, richtung) => async (ev) => mitSperre(ev.currentTarget, async () => {
     try { await api.post(`/api/anlagen/${a.id}/verschieben`, { richtung }); geaendert = true; neuLaden(); } catch (e) { fehler(e); }
@@ -535,7 +536,7 @@ async function zeigeAnlagen(ziel, offen = null) {
     const kopf = el('div', { class: 'anlage-editor-zeile', style: { '--tiefe': baum.tiefe(a.id) } },
       el('span', { class: 'anlage-farbe', style: { '--farbe': a.farbe } }),
       el('span', { class: 'anlage-nr', text: baum.nummer(a.id) }),
-      el('span', { class: 'anlage-name' }, a.name, a.gewerk ? el('small', { text: ` ${a.gewerk}` }) : null),
+      el('span', { class: 'anlage-name' }, a.name, a.gewerk ? el('small', { text: ` ${gewerkName(app.z.gewerke, a.gewerk)}` }) : null),
       el('span', { class: 'anlage-zahl', text: a.bauteile ? `${a.bauteile} BT` : '', title: 'direkt zugeordnete Bauteile' }),
       el('span', { class: 'anlage-aktionen' },
         el('button', { class: 'icon klein', type: 'button', title: 'nach oben', 'aria-label': `${a.name} nach oben`,

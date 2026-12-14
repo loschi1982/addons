@@ -9,7 +9,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
-from .. import db, fluss, kennung, models, netz
+from .. import db, fluss, gewerke, kennung, models, netz
 from ..auth import Benutzer, bearbeiter
 from ..config import get_settings
 
@@ -26,8 +26,12 @@ _SIGNATUREN = [
 _FELDER_LISTE = ("id", "kennung", "name", "typ_id", "anlage_id", "geschoss_id", "x", "y", "z", "raum", "status")
 
 
-def bauteil_kurz(row) -> dict:
-    return {k: row[k] for k in _FELDER_LISTE}
+def bauteil_kurz(row, zuordnung: gewerke.Zuordnung | None = None) -> dict:
+    """Kurzform für Szene/Listen; mit ``zuordnung`` auch das wirksame Gewerk (+ Quelle)."""
+    d = {k: row[k] for k in _FELDER_LISTE}
+    if zuordnung is not None:
+        d["gewerk"], d["gewerk_quelle"] = zuordnung(row)
+    return d
 
 
 def _bauteil_voll(conn: sqlite3.Connection, bid: int) -> dict:
@@ -36,6 +40,7 @@ def _bauteil_voll(conn: sqlite3.Connection, bid: int) -> dict:
         raise HTTPException(404, "Bauteil nicht gefunden.")
     d = dict(row)
     d["felder"] = json.loads(d["felder"] or "{}")
+    d["gewerk_wirksam"], d["gewerk_quelle"] = gewerke.Zuordnung(conn, d["gebaeude_id"])(row)
     d["anhaenge"] = [
         dict(r) for r in conn.execute(
             "SELECT id, mime, groesse, titel, erstellt_von, erstellt_am FROM anhaenge WHERE bauteil_id=? ORDER BY id",
@@ -104,7 +109,8 @@ def bauteile(gebaeude_id: int, geschoss_id: int | None = None, mit_entfernten: b
     if not mit_entfernten:
         sql += " AND status<>'entfernt'"
     with db.verbindung() as conn:
-        return [bauteil_kurz(r) for r in conn.execute(sql + " ORDER BY kennung", args)]
+        zu = gewerke.Zuordnung(conn, gebaeude_id)
+        return [bauteil_kurz(r, zu) for r in conn.execute(sql + " ORDER BY kennung", args)]
 
 
 @router.get("/bauteile/kennung/{k}")
@@ -148,11 +154,11 @@ def bauteil_neu(daten: models.BauteilNeu, b: Benutzer = Depends(bearbeiter)):
         jetzt = db.jetzt()
         cur = conn.execute(
             """INSERT INTO bauteile (gebaeude_id, kennung, name, typ_id, anlage_id, geschoss_id, x, y, z, raum,
-                   zugang, beschreibung, status, felder, version, erstellt_von, erstellt_am, geaendert_von, geaendert_am)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)""",
+                   zugang, beschreibung, status, felder, gewerk, version, erstellt_von, erstellt_am, geaendert_von, geaendert_am)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)""",
             (gebaeude_id, k, daten.name, daten.typ_id, daten.anlage_id, daten.geschoss_id, daten.x, daten.y, daten.z,
              daten.raum, daten.zugang, daten.beschreibung, daten.status,
-             json.dumps(daten.felder, ensure_ascii=False), b.kurz, jetzt, b.kurz, jetzt),
+             json.dumps(daten.felder, ensure_ascii=False), daten.gewerk or None, b.kurz, jetzt, b.kurz, jetzt),
         )
         bid = cur.lastrowid
         _historie(conn, bid, b, "angelegt", {"kennung": k})
@@ -179,6 +185,8 @@ def bauteil_aendern(bid: int, daten: models.BauteilAenderung, b: Benutzer = Depe
         _pruefe_bezuege(conn, alt["gebaeude_id"], neu.get("typ_id"), neu.get("geschoss_id"), neu.get("anlage_id"))
         if "felder" in neu:
             neu["felder"] = json.dumps(neu["felder"], ensure_ascii=False)
+        if "gewerk" in neu:
+            neu["gewerk"] = neu["gewerk"] or None      # "" = wieder automatisch
         diff = {k: [alt[k], v] for k, v in neu.items() if alt[k] != v}
         if not diff:
             return _bauteil_voll(conn, bid)

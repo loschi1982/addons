@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import db
+from . import db, gewerke
 from .cad.rohrnetz import ART_UNSICHER, GERAET, punkt_strecke
 
 log = logging.getLogger("gebaeudenavigator.fluss")
@@ -555,6 +555,7 @@ def abgleichen(gebaeude_id: int, em_paare: list[tuple[int, int]] | None = None) 
             "em_verfuegbar": em_paare is not None,
             "neu": neu, "entfernt": entfernt, "geaendert": geaendert, "em_neu": em_neu, "em_entfernt": em_weg,
             "ausnahmen": len(aus), "einspeisungen": lage.einspeisungen,
+            "gewerke_geaendert": _gewerke_schreiben(conn, lage),
         }
         conn.execute("INSERT OR REPLACE INTO einstellungen (schluessel, wert) VALUES (?, ?)",
                      (f"verknuepfungen:{gebaeude_id}", json.dumps(zusammenfassung, ensure_ascii=False)))
@@ -606,6 +607,47 @@ def em_paare(gebaeude_id: int) -> list[tuple[int, int]] | None:
     return paare
 
 
+def _gewerke_schreiben(conn, lage: Lage) -> int:
+    """``bauteile.gewerk_netz`` aus den angedockten Medien (kein ``version``-Sprung, keine
+    Historie – abgeleitet wie die automatischen Verknüpfungen). Gibt die Zahl der Änderungen."""
+    soll = {b: gewerke.aus_medien(a.medium for a in liste) for b, liste in lage.andock.items()}
+    n = 0
+    for r in conn.execute("SELECT id, gewerk_netz FROM bauteile WHERE gebaeude_id=? AND status<>'entfernt'",
+                          (lage.gebaeude_id,)).fetchall():
+        g = soll.get(r["id"])
+        if r["gewerk_netz"] != g:
+            conn.execute("UPDATE bauteile SET gewerk_netz=? WHERE id=?", (g, r["id"]))
+            n += 1
+    return n
+
+
+def gewerke_aus_netz(gebaeude_id: int) -> int:
+    """Nur die Gewerke aus dem Netz schreiben (ohne Verknüpfungen), z. B. nach Migration v6."""
+    lage = ermittle(gebaeude_id)
+    with netz_sperre(gebaeude_id), db.verbindung() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        n = _gewerke_schreiben(conn, lage)
+    log.info("Gewerke aus dem Leitungsnetz für Gebäude %s: %s Bauteile geändert", gebaeude_id, n)
+    return n
+
+
+def plane_gewerke(verzoegerung: float = 30.0) -> None:
+    """Einmal im Hintergrund für alle Gebäude mit Netz ``gewerke_aus_netz`` (nach dem Update auf v6)."""
+    def lauf():
+        from . import netz
+        with db.verbindung() as conn:
+            ids = [r["id"] for r in conn.execute("SELECT id FROM gebaeude ORDER BY id")]
+        for gid in ids:
+            try:
+                if netz.info(gid) is not None:
+                    gewerke_aus_netz(gid)
+            except Exception:  # Hintergrund: nie abstürzen
+                log.exception("Gewerke aus dem Netz für Gebäude %s fehlgeschlagen", gid)
+    t = threading.Timer(verzoegerung, lauf)
+    t.daemon = True
+    t.start()
+
+
 def abgleich_jetzt(gebaeude_id: int) -> dict:
     return abgleichen(gebaeude_id, em_paare(gebaeude_id))
 
@@ -647,10 +689,11 @@ def _b64(a: np.ndarray, typ: str) -> str:
     return base64.b64encode(np.ascontiguousarray(a, dtype=typ).tobytes()).decode("ascii")
 
 
-def zaehler_bereiche(gebaeude_id: int, medium: str | None = None) -> dict:
+def zaehler_bereiche(gebaeude_id: int, medium: str | None = None, geometrie: bool = True) -> dict:
     """Zähler eines Versorgungsmediums mit ihrem Bereich (bis zum nächsten Zähler) und Geometrie.
 
-    Ohne ``medium``: das Versorgungsmedium mit den meisten Zählern."""
+    Ohne ``medium``: das Versorgungsmedium mit den meisten Zählern. ``geometrie=False``: nur
+    die Zählerliste (Zählerschema)."""
     lage = ermittle(gebaeude_id)
     medien = []
     for m, e in lage.ergebnisse.items():
@@ -706,7 +749,7 @@ def zaehler_bereiche(gebaeude_id: int, medium: str | None = None) -> dict:
     seg_z = zrep[n.seg_knoten]
     mit = seg_z >= 0
     box = None
-    for g in lage.geschosse:
+    for g in (lage.geschosse if geometrie else []):
         m = mit & (n.geschoss_id[n.seg_knoten] == g["id"])
         if not m.any():
             continue

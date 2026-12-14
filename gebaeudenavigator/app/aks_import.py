@@ -30,7 +30,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import db, kennung
+from . import db, gewerke, kennung
 from .cad.aks import aus_kennzeichnung, aus_stlb, etage_von_geschoss, normgerecht, ort_schluessel, stufen
 from .cad.geometrie_format import Transformation, lade_meta
 from .jobs import plan_ordner
@@ -44,10 +44,9 @@ _ZAEHLER = {"KWZ": "Kaltwasser", "WWZ": "Warmwasser", "WMZ": "Wärme", "KMZ": "K
 #: Felder, die ein erneuter Import aktualisiert (alles andere pflegt man von Hand)
 PLAN_FELDER = ("Ort (AKS)", "Produkt", "DN", "Fabrikat", "Typ", "FM-relevant")
 _TYP_FELDER = ["Produkt", "DN", "Fabrikat", "Typ"]
-_KG = {  # erste zwei Ziffern der Kostengruppe -> (Gewerk, Farbe)
-    "41": ("HLS", "#1f6fb4"), "42": ("HLS", "#c0392b"), "43": ("RLT", "#0f7c8c"),
-    "44": ("ELT", "#b8860b"), "45": ("ELT", "#6d4c41"), "46": ("FÖR", "#5f6368"),
-    "47": ("HLS", "#2a8a2a"), "48": ("MSR", "#6a3fa0"),
+_KG_FARBE = {  # erste zwei Ziffern der Kostengruppe -> Farbe neuer Anlagen/Typen (Gewerk: gewerke.aus_kg)
+    "41": "#1f6fb4", "42": "#c0392b", "43": "#0f7c8c", "44": "#b8860b", "45": "#6d4c41", "46": "#5f6368",
+    "47": "#2a8a2a", "48": "#6a3fa0",
 }
 MAX_WARNUNGEN = 300
 RAUM_RADIUS_M = 12.0
@@ -66,7 +65,8 @@ def _w(a: dict | None, k: str) -> str:
 
 
 def _kg_info(kg: str) -> tuple[str, str]:
-    return _KG.get((kg or "")[:2], ("", "#5f6368"))
+    """(Gewerk-Schlüssel, Farbe) zur Kostengruppe."""
+    return gewerke.aus_kg(kg), _KG_FARBE.get((kg or "").strip()[:2], "#5f6368")
 
 
 class Katalog:

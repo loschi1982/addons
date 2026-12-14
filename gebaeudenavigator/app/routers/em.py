@@ -1,4 +1,5 @@
-"""Energiemanager: Status, Zählerliste (Auswahl im Formular), Kennzahlen je Zähler-Bauteil."""
+"""Energiemanager: Status, Zählerliste (Auswahl im Formular), Kennzahlen je Zähler-Bauteil,
+Zählerschema (Baum aus EM-Zählerbaum + Zählern im Leitungsnetz)."""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ from datetime import date
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse
 
-from .. import db, em, fluss
+from .. import db, em, fluss, netz
 
 router = APIRouter(prefix="/api/em")
 
@@ -93,14 +94,25 @@ def liste():
     return [_kurz(m) for m in sorted(_liste(), key=lambda m: m["name"])]
 
 
+def _vorfahren(treffer: dict[int, dict], nach_id: dict[str, dict]) -> dict[str, dict]:
+    """Echte EM-Zähler über den zugeordneten, die selbst keinem Bauteil zugeordnet sind
+    (Einspeisung, Hauswasserzähler) – eigene Kästen im Zählerschema."""
+    zugeordnet = {m["id"] for m in treffer.values()}
+    return {p["id"]: p for m in treffer.values() for p in em_eltern(m, nach_id) if p["id"] not in zugeordnet}
+
+
 @router.get("/werte")
 def werte(gebaeude_id: int = Query(...)):
-    """Kennzahlen aller Zähler-Bauteile mit „EM-Zähler“ (12 Monate, Vorjahr, Rest, Grundlast)."""
+    """Kennzahlen aller Zähler-Bauteile mit „EM-Zähler“ (12 Monate, Vorjahr, Rest, Grundlast),
+    dazu ``vorfahren`` = Kennzahlen der EM-Zähler darüber ohne eigenes Bauteil."""
     liste = _liste()
     treffer, ohne = _zuordnung(gebaeude_id, liste)
     kinder = em.kinder(liste)
+    nach_id = {x["id"]: x for x in liste}
+    vorfahren = _vorfahren(treffer, nach_id)
     ids = {m["id"] for m in treffer.values()}
-    alle = ids | {k["id"] for mid in ids for k in kinder.get(mid, [])}
+    oben = ids | set(vorfahren)
+    alle = oben | {k["id"] for mid in oben for k in kinder.get(mid, [])}
     try:
         # Werte fehlen im Zwischenspeicher → im Hintergrund holen, der Browser fragt nach
         lauf = em.vorladen(sorted(alle), sorted(ids))
@@ -111,13 +123,113 @@ def werte(gebaeude_id: int = Query(...)):
     except em.EmFehler as ex:
         raise HTTPException(502, str(ex)) from None
     out = {}
-    nach_id = {x["id"]: x for x in liste}
     for bid, m in treffer.items():
         k = [x["id"] for x in kinder.get(m["id"], [])]
         ist_unter = ist_unterzaehler(m, nach_id)
         out[str(bid)] = {"em": _kurz(m), "unterzaehler_em": len(k), **em.kennzahlen(m["id"], monate, k),
                          "grundlast": _grundlast_info(grund.get(m["id"]), ist_unter)}
-    return {"zaehler": out, "ohne_treffer": {str(b): w for b, w in ohne.items()}, "stand": date.today().isoformat()}
+    vor = {}
+    for mid, m in vorfahren.items():
+        k = [x["id"] for x in kinder.get(mid, [])]
+        vor[mid] = {"em": _kurz(m), "unterzaehler_em": len(k), **em.kennzahlen(mid, monate, k)}
+    return {"zaehler": out, "vorfahren": vor, "ohne_treffer": {str(b): w for b, w in ohne.items()},
+            "stand": date.today().isoformat()}
+
+
+@router.get("/schema")
+def schema(gebaeude_id: int = Query(...), medium: str | None = None):
+    """Zählerschema als Baum: Knoten = Zähler im Leitungsnetz (``medium``) + zugeordnete
+    EM-Zähler desselben EM-Teilbaums + EM-Zähler darüber ohne Bauteil (Einspeisung …).
+
+    Eltern: mit EM-Zuordnung der nächste echte EM-Zähler darüber (der EM-Baum ist maßgeblich),
+    sonst der Zähler davor im Netz. ``still`` = ohne EM, ohne eigenen Bereich (≤ 1 Netzteil)
+    und nur mit stillen Kindern – im Schema eingeklappt („+ n weitere“). Werte holt der
+    Browser über ``/werte`` (``zaehler`` je Bauteil, ``vorfahren`` je EM-Zähler)."""
+    try:
+        bereiche = fluss.zaehler_bereiche(gebaeude_id, medium, geometrie=False)
+    except netz.NetzFehlt:
+        bereiche = {"medium": None, "medien": [], "zaehler": []}
+    knoten: dict[str, dict] = {}
+    for z in bereiche["zaehler"]:
+        knoten[f"b{z['bauteil_id']}"] = {
+            "id": f"b{z['bauteil_id']}", "bauteil_id": z["bauteil_id"], "kennung": z["kennung"], "name": z["name"],
+            "em_feld": z["em_feld"], "em": None, "index": z["index"], "farbe": z["farbe"], "teile": z["teile"],
+            "laenge_m": z["laenge_m"], "geschosse": z["geschosse"], "bauteile": z["bauteile"], "unsicher": z["unsicher"],
+            "netz_eltern": z["eltern"],
+        }
+    em_info = {"konfiguriert": em.konfiguriert(), "fehler": None}
+    nach_id: dict[str, dict] = {}
+    treffer: dict[int, dict] = {}
+    if em_info["konfiguriert"]:
+        try:
+            liste = em.zaehler_liste()
+            nach_id = {x["id"]: x for x in liste}
+            treffer, _ = _zuordnung(gebaeude_id, liste)
+        except em.EmFehler as ex:
+            em_info["fehler"] = str(ex)
+    if treffer:
+        def wurzel(m):
+            kette = em_eltern(m, nach_id)
+            return kette[-1]["id"] if kette else m["id"]
+        im_netz = [treffer[int(k[1:])] for k in knoten if int(k[1:]) in treffer]
+        # Zähler-Bauteile ohne Netz aus demselben EM-Teilbaum dazu; ganz ohne Netz alle zugeordneten.
+        # Hat das Netz Zähler, aber keiner ist zugeordnet, bleibt unklar, welcher Teilbaum passt → keine.
+        wurzeln = {wurzel(m) for m in im_netz} if im_netz else (set() if knoten else {wurzel(m) for m in treffer.values()})
+        if wurzeln:
+            with db.verbindung() as conn:
+                namen = {r["id"]: dict(r) for r in conn.execute(
+                    "SELECT id, kennung, name, felder FROM bauteile WHERE gebaeude_id=? AND status<>'entfernt'",
+                    (gebaeude_id,))}
+            for bid, m in treffer.items():
+                if f"b{bid}" in knoten or wurzel(m) not in wurzeln or bid not in namen:
+                    continue
+                r = namen[bid]
+                knoten[f"b{bid}"] = {
+                    "id": f"b{bid}", "bauteil_id": bid, "kennung": r["kennung"], "name": r["name"],
+                    "em_feld": (json.loads(r["felder"] or "{}") or {}).get(em.FELD), "em": None, "index": None,
+                    "farbe": None, "teile": 0, "laenge_m": 0, "geschosse": [], "bauteile": 0, "unsicher": 0,
+                    "netz_eltern": None,
+                }
+        knoten_von_em: dict[str, str] = {}
+        for k in list(knoten):
+            m = treffer.get(knoten[k]["bauteil_id"])
+            if m is not None:
+                knoten[k]["em"] = _kurz(m)
+                knoten_von_em.setdefault(m["id"], k)
+        for mid, p in _vorfahren({b: treffer[b] for b in treffer if f"b{b}" in knoten}, nach_id).items():
+            knoten[f"em:{mid}"] = {
+                "id": f"em:{mid}", "bauteil_id": None, "kennung": None, "name": p["name"], "em_feld": None,
+                "em": _kurz(p), "index": None, "farbe": None, "teile": 0, "laenge_m": 0, "geschosse": [],
+                "bauteile": 0, "unsicher": 0, "netz_eltern": None,
+            }
+            knoten_von_em.setdefault(mid, f"em:{mid}")
+    else:
+        knoten_von_em = {}
+    for k, n in knoten.items():
+        eltern = None
+        m = nach_id.get(n["em"]["id"]) if n["em"] else None
+        if m is not None:
+            eltern = next((knoten_von_em[p["id"]] for p in em_eltern(m, nach_id) if p["id"] in knoten_von_em), None)
+        elif n["netz_eltern"] is not None and f"b{n['netz_eltern']}" in knoten:
+            eltern = f"b{n['netz_eltern']}"
+        n["eltern"] = eltern if eltern != k else None
+    kinder: dict[str | None, list[str]] = {}
+    for k, n in knoten.items():
+        kinder.setdefault(n["eltern"], []).append(k)
+    still: dict[str, bool] = {}
+
+    def ist_still(k, gesehen=frozenset()):
+        if k in still:
+            return still[k]
+        n = knoten[k]
+        eigen = n["em"] is None and n["teile"] <= 1
+        still[k] = eigen and all(ist_still(c, gesehen | {k}) for c in kinder.get(k, []) if c not in gesehen)
+        return still[k]
+    for k, n in knoten.items():
+        n["still"] = ist_still(k)
+        n.pop("netz_eltern", None)
+    return {"medium": bereiche["medium"], "medien": bereiche["medien"], "em": em_info,
+            "knoten": sorted(knoten.values(), key=lambda n: (n["kennung"] or "", n["name"] or ""))}
 
 
 @router.get("/zaehler/{bauteil_id}")

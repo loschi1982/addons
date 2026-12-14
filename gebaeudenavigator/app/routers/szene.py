@@ -7,7 +7,7 @@ import unicodedata
 
 from fastapi import APIRouter, HTTPException
 
-from .. import db
+from .. import db, gewerke
 from .bauteile import bauteil_kurz, verknuepfungen_liste
 
 router = APIRouter(prefix="/api")
@@ -38,7 +38,7 @@ def szene(gebaeude_id: int | None = None):
             ).fetchone()
             d["plan"] = dict(plan) if plan else None
             # TGA-Pläne (je Art der aktive) – Leitungen als zuschaltbare Ebene
-            d["tga"] = [dict(r) for r in conn.execute(
+            d["tga"] = [{**dict(r), "gewerk": gewerke.ART_GEWERK.get(r["art"], gewerke.SONST)} for r in conn.execute(
                 "SELECT id, art, ansicht_hash, dateiname FROM plaene WHERE geschoss_id=? AND art LIKE 'tga-%' "
                 "AND aktiv=1 AND status='fertig' AND ansicht_hash IS NOT NULL ORDER BY art, id",
                 (g["id"],),
@@ -54,8 +54,9 @@ def szene(gebaeude_id: int | None = None):
             typen.append(d)
         anlagen = [dict(r) for r in conn.execute(
             "SELECT * FROM anlagen WHERE gebaeude_id=? ORDER BY sortierung, name, id", (gid,))]
+        zuordnung = gewerke.Zuordnung(conn, gid)
         bauteile = [
-            bauteil_kurz(r) for r in conn.execute(
+            bauteil_kurz(r, zuordnung) for r in conn.execute(
                 "SELECT * FROM bauteile WHERE gebaeude_id=? AND status<>'entfernt' ORDER BY kennung", (gid,)
             )
         ]
@@ -78,7 +79,7 @@ def szene(gebaeude_id: int | None = None):
     return {
         "gebaeude": geb, "alle_gebaeude": alle_gebaeude, "geschosse": geschosse,
         "typen": typen, "anlagen": anlagen, "bauteile": bauteile, "raeume": raeume, "tueren": tueren,
-        "verknuepfungen": verknuepfungen,
+        "verknuepfungen": verknuepfungen, **gewerke.fuer_browser(),
     }
 
 

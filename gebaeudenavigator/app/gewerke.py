@@ -1,0 +1,155 @@
+"""Gewerke nach DIN 276 (Kostengruppen 410–480, dazu Bau und Sonstige).
+
+Einzige Quelle für Server und Browser (die Szene liefert ``GEWERKE`` und
+``MEDIUM_GEWERK`` mit). Bauteiltypen und Anlagen speichern den Schlüssel
+(``san``, ``hzg`` …), Bauteile bekommen ihr **wirksames** Gewerk in dieser Rangfolge:
+
+1. von Hand gesetzt (``bauteile.gewerk``),
+2. Medium des Netzes, an dem das Bauteil andockt (``bauteile.gewerk_netz``, schreibt
+   ``fluss.gewerke_aus_netz``),
+3. Anlage (eigenes Gewerk, sonst das der übergeordneten Anlage),
+4. Bauteiltyp,
+5. ``sonst``.
+
+Derselbe Typ (Absperrventil) kommt so in mehreren Gewerken vor – die Oberfläche
+filtert deshalb je Paar (Gewerk, Typ).
+"""
+
+from __future__ import annotations
+
+from .cad.medien import MEDIEN
+
+#: (Schlüssel, Name, Kostengruppe, Farbe) – Reihenfolge = Anzeige
+GEWERKE: list[tuple[str, str, str, str]] = [
+    ("san", "Sanitär", "410", "#1f6fb4"),
+    ("hzg", "Heizung", "420", "#c0392b"),
+    ("rlt", "Lüftung / Kälte", "430", "#0f7c8c"),
+    ("elt", "Elektro", "440/450", "#b8860b"),
+    ("foer", "Förderanlagen", "460", "#6d4c41"),
+    ("nutz", "Nutzungsspezifisch", "470", "#2a8a2a"),
+    ("msr", "Gebäudeautomation", "480", "#6a3fa0"),
+    ("bau", "Bau", "", "#8d6e63"),
+    ("sonst", "Sonstige", "", "#5f6368"),
+]
+SCHLUESSEL = frozenset(g[0] for g in GEWERKE)
+NAME = {g[0]: g[1] for g in GEWERKE}
+SONST = "sonst"
+
+#: Medium (Schlüssel aus ``cad/medien.py``) -> Gewerk; „sonstige“ verrät nichts
+MEDIUM_GEWERK: dict[str, str] = {
+    "tww": "san", "twz": "san", "twk": "san", "sw": "san", "rw": "san", "kondensat": "san",
+    "entlueftung": "san", "gas": "san", "loeschwasser": "san",
+    "hzg_vl": "hzg", "hzg_rl": "hzg", "heizung": "hzg",
+    "kaelte": "rlt", "luft": "rlt",
+}
+_MEDIEN_RANG = {m: i for i, m in enumerate(MEDIEN)}
+
+#: Art eines TGA-Plans -> Gewerk (Leitungen ohne erkanntes Medium)
+ART_GEWERK: dict[str, str] = {
+    "tga-san": "san", "tga-hls": "san", "tga-hzg": "hzg", "tga-klt": "rlt", "tga-rlt": "rlt", "tga-elt": "elt",
+}
+
+#: erste zwei Ziffern der Kostengruppe -> Gewerk
+_KG = {"41": "san", "42": "hzg", "43": "rlt", "44": "elt", "45": "elt", "46": "foer", "47": "nutz", "48": "msr"}
+
+#: alte Freitexte (vor 0.11.0) -> Schlüssel; verglichen wird klein geschrieben und getrimmt
+_ALIASE: dict[str, tuple[str, ...]] = {
+    "san": ("sanitär", "sanitaer", "sanitar", "wasser", "hls", "410"),
+    "hzg": ("heizung", "wärme", "waerme", "420"),
+    "rlt": ("lüftung", "lueftung", "klt", "kälte", "kaelte", "klima", "raumlufttechnik", "430"),
+    "elt": ("elektro", "strom", "440", "450"),
+    "foer": ("för", "förderanlagen", "foerderanlagen", "aufzug", "460"),
+    "nutz": ("470",),
+    "msr": ("ga", "glt", "gebäudeautomation", "gebaeudeautomation", "480"),
+    "bau": ("baulich",),
+    "sonst": ("sonstige", "sonstiges"),
+}
+_NACH_ALIAS = {a: s for s, liste in _ALIASE.items() for a in (s, *liste)}
+
+
+def normalisiere(text: str | None) -> str:
+    """Alter Freitext oder Schlüssel -> Schlüssel; leer/unbekannt -> ''."""
+    return _NACH_ALIAS.get((text or "").strip().lower(), "")
+
+
+def aus_kg(kg: str | None) -> str:
+    """Kostengruppe (``"412"``, ``"42x"``) -> Gewerk; unbekannt -> ''."""
+    return _KG.get((kg or "").strip()[:2], "")
+
+
+def aus_medien(medien) -> str | None:
+    """Gewerk aus den angedockten Medien (das erste nach der Reihenfolge in ``MEDIEN``)."""
+    for m in sorted(set(medien), key=lambda x: _MEDIEN_RANG.get(x, 999)):
+        g = MEDIUM_GEWERK.get(m)
+        if g:
+            return g
+    return None
+
+
+def anlagen_gewerke(anlagen: dict[int, dict]) -> dict[int, str]:
+    """Gewerk je Anlage, geerbt von der übergeordneten, falls leer (zyklensicher)."""
+    erg: dict[int, str] = {}
+    for aid in anlagen:
+        gesehen, a = set(), anlagen.get(aid)
+        while a is not None and a["id"] not in gesehen:
+            gesehen.add(a["id"])
+            g = normalisiere(a.get("gewerk"))
+            if g:
+                erg[aid] = g
+                break
+            a = anlagen.get(a.get("eltern_id"))
+    return erg
+
+
+def fuer_bauteil(b: dict, anlage_gewerk: dict[int, str], typ_gewerk: dict[int, str]) -> tuple[str, str]:
+    """(Gewerk, Quelle) eines Bauteils; Quelle = hand | netz | anlage | typ | sonst."""
+    if normalisiere(b.get("gewerk")):
+        return normalisiere(b["gewerk"]), "hand"
+    if normalisiere(b.get("gewerk_netz")):
+        return normalisiere(b["gewerk_netz"]), "netz"
+    g = anlage_gewerk.get(b.get("anlage_id"))
+    if g:
+        return g, "anlage"
+    g = typ_gewerk.get(b.get("typ_id"))
+    if g:
+        return g, "typ"
+    return SONST, "sonst"
+
+
+class Zuordnung:
+    """Anlagen- und Typ-Gewerke eines Gebäudes, einmal gelesen für viele Bauteile."""
+
+    def __init__(self, conn, gebaeude_id: int):
+        anlagen = {r["id"]: dict(r) for r in conn.execute(
+            "SELECT id, eltern_id, gewerk FROM anlagen WHERE gebaeude_id=?", (gebaeude_id,))}
+        self.anlage = anlagen_gewerke(anlagen)
+        self.typ = {r["id"]: normalisiere(r["gewerk"]) for r in conn.execute("SELECT id, gewerk FROM bauteiltypen")}
+
+    def __call__(self, b) -> tuple[str, str]:
+        return fuer_bauteil(dict(b), self.anlage, self.typ)
+
+
+def fuer_browser() -> dict:
+    return {
+        "gewerke": [{"schluessel": s, "name": n, "kg": kg, "farbe": f} for s, n, kg, f in GEWERKE],
+        "medien_gewerk": MEDIUM_GEWERK,
+        "art_gewerk": ART_GEWERK,
+    }
+
+
+def _sqlite_klein(text: str) -> str:
+    """Wie SQLite ``lower()``: nur ASCII wird klein (``SANITÄR`` -> ``sanitÄr``)."""
+    return "".join(c.lower() if c.isascii() else c for c in text)
+
+
+def sql_normalisiere(spalte: str) -> str:
+    """CASE-Ausdruck für die Migration (alte Freitexte -> Schlüssel, sonst '')."""
+    zweige = []
+    for s, liste in _ALIASE.items():
+        formen = set()
+        for a in (s, *liste):
+            for v in (a, a.upper(), a.capitalize()):
+                formen.add(_sqlite_klein(v))
+        werte = ", ".join("'" + f.replace("'", "''") + "'" for f in sorted(formen))
+        zweige.append(f"WHEN lower(trim({spalte})) IN ({werte}) THEN '{s}'")
+    return "CASE " + " ".join(zweige) + " ELSE '' END"

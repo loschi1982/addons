@@ -301,11 +301,12 @@ def test_migration_v1_auf_aktuell_mit_sicherung(daten):
     conn.executescript("BEGIN;\n" + db.migrationen()[0] + "\nPRAGMA user_version = 1;\nCOMMIT;")
     conn.execute("INSERT INTO geschosse (gebaeude_id, name, kurz) VALUES (1, 'EG', 'EG')")
     conn.execute("INSERT INTO raeume (geschoss_id, nummer, name, x, y) VALUES (1, 'EG-1', 'Alt', 0, 0)")
-    conn.executemany("INSERT INTO anlagen (gebaeude_id, name) VALUES (1, ?)", [("Trinkwasser",), ("Heizung",), ("Lüftung",)])
+    conn.executemany("INSERT INTO anlagen (gebaeude_id, name, gewerk) VALUES (1, ?, ?)",
+                     [("Trinkwasser", "HLS"), ("Heizung", "Heizung"), ("Lüftung", "irgendwas")])
     conn.commit()
     conn.close()
 
-    assert db.init_db() == len(db.migrationen()) == 5
+    assert db.init_db() == len(db.migrationen()) == 6
     with db.verbindung() as c:
         # v3: Anlagen behalten ihre alphabetische Reihenfolge, alle auf oberster Ebene
         assert [tuple(r) for r in c.execute("SELECT name, eltern_id FROM anlagen ORDER BY sortierung")] == [
@@ -321,6 +322,14 @@ def test_migration_v1_auf_aktuell_mit_sicherung(daten):
         # v5: Herkunft automatischer Verknüpfungen + Ausnahmen
         assert "quelle" in [r[1] for r in c.execute("PRAGMA table_info(verknuepfungen)")]
         assert c.execute("SELECT COUNT(*) FROM verknuepfung_ausnahmen").fetchone()[0] == 0
+        # v6: Gewerke als Schlüssel (alte Freitexte umgeschrieben, Unbekanntes leer), Bauteil-Spalten
+        typen = dict(c.execute("SELECT schluessel, gewerk FROM bauteiltypen").fetchall())
+        assert (typen["schieber"], typen["uv"], typen["zaehler"], typen["bsk"], typen["tuer"], typen["sonstiges"]) == (
+            "san", "elt", "msr", "rlt", "bau", "")
+        assert dict(c.execute("SELECT name, gewerk FROM anlagen").fetchall()) == {
+            "Trinkwasser": "san", "Heizung": "hzg", "Lüftung": ""}
+        spalten = [r[1] for r in c.execute("PRAGMA table_info(bauteile)")]
+        assert "gewerk" in spalten and "gewerk_netz" in spalten
     assert list(s.backup_ordner.glob("vor-migration-v1-*.db"))
 
 

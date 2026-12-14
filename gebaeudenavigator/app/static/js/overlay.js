@@ -72,7 +72,11 @@ export class Overlay {
       const gefiltert = b && !z.filterOk(b);
       // Netzbereich: nur seine Bauteile (sonst geht er zwischen hunderten Pins unter)
       const ausserhalbNetz = z.netz && z.hervorgehoben && !z.hervorgehoben.has(id) && id !== z.auswahl;
-      if (!b || !sichtbarGeschoss || ausserhalbNetz || (gefiltert && id !== z.auswahl)) { m.hidden = true; continue; }
+      // Bauteile anderer Geschosse (3D) nur auf Wunsch – sonst ein Pin-Wald über allen Etagen;
+      // hervorgehobene (Anlage, Netzbereich, Kette) bleiben immer sichtbar
+      const fremd = b && b.geschoss_id !== z.aktivGeschoss && !z.optionen.andereBauteile
+        && id !== z.auswahl && !z.hervorgehoben?.has(id) && !kette?.has(id);
+      if (!b || !sichtbarGeschoss || ausserhalbNetz || fremd || (gefiltert && id !== z.auswahl)) { m.hidden = true; continue; }
       const p = v.projiziere(b.x, b.y, this.weltHoehe(b));
       if (!p || p.x < -40 || p.y < -40 || p.x > v.breite + 40 || p.y > v.hoehePx + 40) { m.hidden = true; continue; }
       m.hidden = false;

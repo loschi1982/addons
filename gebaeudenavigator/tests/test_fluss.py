@@ -53,6 +53,9 @@ def test_verknuepfungen_aus_dem_netz(client, ohne_timer):
     assert "unsicher" in paare[(hinter, oben)]["notiz"] and "unsicher" not in paare[(vor, zaehler)]["notiz"]
     karte = client.get(f"/api/bauteile/{zaehler}").json()
     assert {v["quelle"] for v in karte["verknuepfungen"]} == {"netz"}
+    # Gewerk aus dem angedockten Medium (twk → Sanitär), ohne Versionssprung
+    assert erg["gewerke_geaendert"] == 4
+    assert (karte["gewerk_netz"], karte["gewerk_wirksam"], karte["gewerk_quelle"], karte["version"]) == ("san", "san", "netz", 1)
 
     # zweiter Lauf ändert nichts; Status zeigt die Zusammenfassung
     erg = client.post("/api/netz/verknuepfungen", json={"gebaeude_id": gid}).json()
@@ -127,6 +130,16 @@ def test_zaehlerbereiche(client, ohne_timer):
     # Bereich-Antwort kennt den Zähler
     e = client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": zaehler}).json()
     assert e["zaehler"] == {"medium": "twk", "eltern": None, "kinder": []}
+    # Zählerschema ohne Energiemanager: nur die Netz-Zähler
+    sch = client.get("/api/em/schema", params={"gebaeude_id": gid}).json()
+    assert sch["em"]["konfiguriert"] is False and [n["bauteil_id"] for n in sch["knoten"]] == [zaehler]
+    assert sch["knoten"][0]["eltern"] is None and sch["knoten"][0]["farbe"] == z["farbe"]
+    # gewerke_aus_netz (einmalig nach Migration v6) schreibt nur die Gewerke
+    from app import db, fluss
+    with db.verbindung() as conn:
+        conn.execute("UPDATE bauteile SET gewerk_netz=NULL")
+    assert fluss.gewerke_aus_netz(gid) == 1
+    assert client.get(f"/api/bauteile/{zaehler}").json()["gewerk_quelle"] == "netz"
 
 
 def test_einspeisung_und_ableiten_nur_fuer_bearbeiter(client, monkeypatch, ohne_timer):

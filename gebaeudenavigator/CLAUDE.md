@@ -32,11 +32,12 @@ gebaeudenavigator/
 │   ├── db.py models.py kennung.py jobs.py aks_katalog.py aks_import.py netz.py
 │   ├── fluss.py       # Fließrichtung, automatische „versorgt“-Verknüpfungen, Zählerbereiche
 │   ├── em.py          # Energiemanager-Client (Login, Zählerbaum, Zeitreihen, Cache)
+│   ├── gewerke.py     # Gewerke nach DIN 276: Liste, Medium/Planart/KG → Gewerk, Rangfolge je Bauteil
 │   ├── cad/           # dxf_lesen (Rekursion, Einheiten, Räume), layer_vorschlag, aks, medien,
 │   │                  # geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz (Unterprozesse)
 │   ├── routers/       # system stamm plaene bauteile szene etiketten aks netz em
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
-│                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck,em}.js vendor/
+│                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck,em,zaehlerschema}.js vendor/
 └── tests/             # conftest baut synthetische DXF (UTM-Versatz, Bulges, Blöcke, Raumstempel, XREF)
 ```
 
@@ -113,14 +114,13 @@ gebaeudenavigator/
     (`tuer_aus_attributen`: TUERNUMMER/TUERNR/DOORNUMBER, z. B. TUER:RAUMTUERNUMMER);
     Brandschutz (TUER:BRANDSCHUTZ) wird noch nicht übernommen (bräuchte Migration). LH: ~90 % über die Nummer; Rest sind Treppenhaustüren mit Nachbarkürzel
     (T-1OG-… im EG), T-UK-/T-DA-Nummern oder Flure ohne Stempel.
-12. **Ebenen in 3D** (`viewer.setzeEbenen`, Fenster `#ebenen` in `main.js`): `stapel`
+12. **Geschosse in 3D** (`viewer.setzeEbenen`, seit 0.11 in der Geschossleiste, s. 23): `stapel`
     `einzeln | darunter | alle | eigene` (+ `ausgeblendet`), Standard **darunter** (alle 7
     Geschosse übereinander waren ein grauer Brei – Rico). `spreizung` 0–30 m je Geschoss
     (absoluter Index, Kamera wird um die Höhenänderung des gewählten Geschosses mitgeführt;
     beim Geschosswechsel in 3D fährt die Kamera senkrecht mit, `_hebe`). Andere Geschosse
     nur Wände/Kappen mit 22 % Deckkraft, **keine** Plan-Linien. Sichtbarkeit für Pins immer
     über `viewer.istSichtbar()`. localStorage `ebenen_stapel|ebenen_aus|ebenen_spreizung`.
-    Leiste: `.ansicht-wahl` ist `sticky` rechts (am Handy scrollen die Chips darunter durch).
 13. **Anlagenstruktur** (Migration v3): `anlagen.eltern_id` + `sortierung` je Ebene, max.
     8 Ebenen (`stamm.MAX_EBENEN`), Zyklen per `WITH RECURSIVE` abgewiesen (422). Die
     Gliederungsnummer (1.2.3) wird **nicht** gespeichert, sondern in `anlagen.js anlagenBaum`
@@ -320,6 +320,43 @@ gebaeudenavigator/
     `routers/em.ist_unterzaehler`: ≥ 2 echte (nicht virtuelle) EM-Zähler darüber
     (`em_eltern`, zyklensicher); Netz zählt nicht. Karte zeigt „Im EM unter“ (`em_eltern`).
     Tests mit Fake-EM (`tests/test_em.py`), nie echte EM-Daten im Repo.
+23. **Gewerke + Ebenen** (0.11.0, Migration v6): Rico – mit weiteren Gewerken war in 3D
+    nichts mehr zu erkennen (Pin-Wald über allen Etagen, alle Leitungen, Geschoss-Chips).
+    `gewerke.py` ist die einzige Quelle (Szene liefert `gewerke`, `medien_gewerk`,
+    `art_gewerk` an den Browser): Schlüssel `san hzg rlt elt foer nutz msr bau sonst`
+    (DIN-276-KG 41…48). Freitexte wurden per `sql_normalisiere` (dieselben Regeln wie
+    `normalisiere`, Test vergleicht beide) umgestellt, **HLS → san** (Bestand war Wasser);
+    AKS-Anlagen bekommen das Gewerk aus `aks_katalog.kg`. Wirksames Gewerk je Bauteil
+    (`fuer_bauteil`, `Zuordnung`): `bauteile.gewerk` (Hand) > `gewerk_netz` (Medium des
+    angedockten Netzes, erstes nach `MEDIEN`-Reihenfolge) > Anlage (geerbt, zyklensicher) >
+    Typ > `sonst`. `gewerk_netz` schreibt `fluss.abgleichen` per direktem UPDATE **ohne**
+    `version`/Historie (sonst 409 beim Bearbeiten nach jedem Abgleich); nach der Migration
+    einmal `plane_gewerke` (30 s nach Start). Modelle nehmen nur Schlüssel oder leer (422).
+    **Client**: `#geschoss-leiste` (Flex-Geschwister von `#buehne`, oberstes Geschoss oben,
+    Auge = `stapel: eigene`, Fuß mit Stapel + Abstand; Handy: `#btn-geschoss` klappt sie als
+    Overlay auf, Auswahl schließt). Fenster `#ebenen`: Gebäude (`geb:waende|grundriss|
+    details|raeume|tueren` → `viewer.setzeGebaeudeEbenen`), Gewerke (dreistufiger Haken,
+    aufklappbar zu `med:<medium>` und `typ:<gewerk>:<typ_id>` – Paar, weil derselbe Typ in
+    mehreren Gewerken vorkommt), Anzeige. localStorage `ebenen_layer` = ausgeschaltete
+    Schlüssel (ersetzt `leitungen_aus`, `zeige_raeume`, `zeige_tueren`, `zeige_leitungen`;
+    `#btn-filter`/`#btn-leitungen` sind weg). Leitungen geladen wird nur, was ein Gewerk an
+    hat. Pins anderer Geschosse nur mit `pins_andere` (Standard aus); Auswahl,
+    hervorgehobene und Kette bleiben sichtbar (`overlay.aktualisiere`).
+24. **Zählerschema** (0.11.0, ersetzt die Zählerliste im Panel): `GET /api/em/schema` – Knoten
+    `b<bauteil>` aus `fluss.zaehler_bereiche(geometrie=False)` + EM-zugeordnete Zähler-Bauteile
+    **desselben EM-Teilbaums** (Wurzel per `em_eltern`; Netz hat Zähler, aber keiner ist
+    zugeordnet → keine) + `em:<id>` für echte EM-Vorfahren ohne Bauteil. Eltern: nächster
+    EM-Vorfahr, der Knoten ist (EM-Baum maßgeblich), sonst Netz-Eltern. `still` = ohne EM,
+    `teile ≤ 1` und nur stille Kinder. `/api/em/werte` liefert dazu `vorfahren` (Kennzahlen
+    der EM-Vorfahren; `vorladen` nimmt deren Kinder mit, sonst stimmt „ungezählt“ nicht).
+    `zaehlerschema.js`: eigenes Baum-Layout (nicht `schema.js lege`, das ist für Fließgraphen
+    mit Zyklen): Tiefe = Spalte, Blätter untereinander, Eltern mittig, Zweig wird nach unten
+    geschoben, wenn der Eltern-Kasten sonst über den vorigen ragt; Elemente in Vorordnung
+    (Tab-Reihenfolge). Stille Geschwister ab 2 → „+ n weitere“. Antippen →
+    `viewer.hebeZaehlerHervor(Set)` mit den Indizes des ganzen Zweigs. Panel `.breit`
+    (PC min(820 px, 60 vw), `panel.zeige` setzt es zurück). Aus der Karte
+    (`app.zeigeZaehlerschema({bauteilId})`): Zähler ohne Netz → 404 von
+    `/api/netz/zaehler` → erstes Medium (der 404 steht dann in der Browser-Konsole, harmlos).
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -393,5 +430,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       EM angebunden (295 Zähler, 18 Zähler-Bauteile mit EM-Feld); Übersicht lief in den Timeout → 0.10.1
 - [x] 0.10.1 auf HA (2026-12-11, cdaebea): Zählerübersicht mit EM-Werten ok, 22 Zähler-Bauteile zugeordnet,
       Folgeaufruf 0,02 s. EM-Daten mit Ausreißern (KWZ065 Apr–Jun 2026, KWZ009 Vorjahr) – liegt im EM, nicht hier
+- [x] 0.10.2/0.10.3 auf HA (2026-12-14, 596f867): Dauerlauf nur bei Unterzählern (≥ 2 echte EM-Zähler darüber)
+- [x] 0.11.0 Geschossleiste, Ebenen je Gewerk (DIN 276, Migration v6), Zählerschema als Baum;
+      lokal mit synthetischem Netzhaus + Fake-EM im Browser geprüft (PC + Handy)
 - [ ] Weitere Gewerke (Heizung, Kälte, Strom)
 - [ ] Danach: HA-Live-Werte, Offline

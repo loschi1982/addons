@@ -10,6 +10,8 @@
 //     sichtbaren Geschossen, sonst nur im gewählten); solange sie sichtbar sind, tritt der
 //     Grundriss zurück. In 3D in echter Höhe über dem Fußboden (aus dem Plan), in 2D flach
 //   - eine Netz-Ebene über allem: „Bereich dahinter“ bzw. die Zählerbereiche (je Zähler eine Farbe)
+// Ebenen (Fenster „Ebenen“): Gebäude (Wände, Grundriss, Details) und Leitungen je Gewerk/Medium
+// lassen sich einzeln ausblenden (setzeGebaeudeEbenen, setzeLeitungsFilter).
 // Gerendert wird nur bei Änderungen (Akku am Handy).
 
 import * as THREE from 'three';
@@ -64,7 +66,9 @@ export class Viewer {
     this.stapel = 'darunter';
     this.ausgeblendet = new Set();
     this.spreizung = 0;                    // zusätzlicher Abstand je Geschoss in 3D (m)
-    this.leitungen = { an: true, aus: new Set(), alle: true };   // TGA-Leitungen: Schalter, ausgeblendete Medien, 3D alle Geschosse
+    // TGA-Leitungen: Schalter, ausgeblendete Medien und Gewerke, 3D alle sichtbaren Geschosse
+    this.leitungen = { an: true, aus: new Set(), gewerkeAus: new Set(), alle: true };
+    this.gebaeude = { waende: true, grundriss: true, details: true };   // Ebene „Gebäude“
     this.netz = { da: false, an: true };   // Netzbereich geladen / eingeschaltet
     this.aktiv = null;
     this.bbox = null;                      // [minx, miny, maxx, maxy] in Gebäudekoordinaten
@@ -318,12 +322,14 @@ export class Viewer {
     return this.ebenen.get(geschossId)?.tga.get(planId)?.hash === hash;
   }
 
-  setzeLeitungen(geschossId, planId, daten, hash) {
+  // gewerk = Gewerk des Plans (Linien ohne Medium), medienGewerk = {medium: gewerk}
+  setzeLeitungen(geschossId, planId, daten, hash, { gewerk = 'sonst', medienGewerk = {} } = {}) {
     const e = this.ebenen.get(geschossId);
     if (!e) return;
     this._entsorgeLeitungen(e, planId);
     const gruppe = new THREE.Group();
-    const eintrag = { hash, gruppe, objekte: [], medien: daten.header.medien || {} };
+    const eintrag = { hash, gruppe, objekte: [], medien: daten.header.medien || {}, gewerk };
+    const gewerkVon = (medium) => (medium && medienGewerk[medium]) || gewerk;
     const nachMedium = new Map(), sonst = { linie: [], detail: [] };
     for (const gr of daten.header.gruppen) {
       if (!gr.sn) continue;
@@ -344,7 +350,7 @@ export class Viewer {
       if (!o) return;
       o.renderOrder = 2;
       gruppe.add(o);
-      eintrag.objekte.push({ o, medium });
+      eintrag.objekte.push({ o, medium, gewerk: gewerkVon(medium) });
     };
     neu(sonst.detail, FARBE.tgaDetail, HOEHE_LEITUNG - 0.01, null);
     neu(sonst.linie, FARBE.tgaLinie, HOEHE_LEITUNG - 0.005, null);
@@ -356,7 +362,7 @@ export class Viewer {
       o.material.resolution.set(this.breite, this.hoehePx);
       o.renderOrder = 3;
       gruppe.add(o);
-      eintrag.objekte.push({ o, medium });
+      eintrag.objekte.push({ o, medium, gewerk: gewerkVon(medium) });
     }
     e.gruppe.add(gruppe);
     e.tga.set(planId, eintrag);
@@ -382,8 +388,15 @@ export class Viewer {
     e.tga.delete(planId);
   }
 
-  setzeLeitungsFilter({ an = this.leitungen.an, aus = this.leitungen.aus, alle = this.leitungen.alle } = {}) {
-    this.leitungen = { an: !!an, aus: new Set(aus), alle: !!alle };
+  setzeLeitungsFilter({ an = this.leitungen.an, aus = this.leitungen.aus, gewerkeAus = this.leitungen.gewerkeAus,
+    alle = this.leitungen.alle } = {}) {
+    this.leitungen = { an: !!an, aus: new Set(aus), gewerkeAus: new Set(gewerkeAus), alle: !!alle };
+    this.aktualisiereDarstellung();
+  }
+
+  // Ebene „Gebäude“: Wände (3D-Wände, Kappen, Wandlinien), Grundriss (Linien, Flächen, Boden), Details
+  setzeGebaeudeEbenen({ waende = this.gebaeude.waende, grundriss = this.gebaeude.grundriss, details = this.gebaeude.details } = {}) {
+    this.gebaeude = { waende: !!waende, grundriss: !!grundriss, details: !!details };
     this.aktualisiereDarstellung();
   }
 
@@ -394,13 +407,14 @@ export class Viewer {
     return this.modus === '3d' && this.leitungen.alle && this.istSichtbar(geschossId);
   }
 
-  // Legende: Medien der geladenen TGA-Pläne {schluessel: {name, farbe, segmente}} – eines oder mehrerer Geschosse
+  // Legende: Medien der geladenen TGA-Pläne {schluessel: {name, farbe, segmente, gewerk}} – eines oder mehrerer Geschosse
   leitungsMedien(geschossIds) {
     const out = {};
     for (const gid of [].concat(geschossIds)) {
       for (const t of this.ebenen.get(gid)?.tga.values() || []) {
         for (const [k, m] of Object.entries(t.medien)) {
-          out[k] = out[k] ? { ...out[k], segmente: out[k].segmente + m.segmente } : { ...m };
+          const gewerk = t.objekte.find((x) => x.medium === k)?.gewerk || t.gewerk;
+          out[k] = out[k] ? { ...out[k], segmente: out[k].segmente + m.segmente } : { ...m, gewerk };
         }
       }
     }
@@ -478,16 +492,18 @@ export class Viewer {
     this.hebeZaehlerHervor(null);
   }
 
-  // Einen Zähler (Index) hervorheben, die anderen grau; null = alle farbig
+  // Zähler hervorheben (Index oder Menge von Indizes – ein Bereich samt Bereichen dahinter),
+  // die anderen grau; null = alle farbig
   hebeZaehlerHervor(index) {
     const grau = new THREE.Color('#b0b7c0');
+    const an = index === null || index === undefined ? null : new Set([].concat(index instanceof Set ? [...index] : index));
     for (const e of this.ebenen.values()) {
       for (const o of e.netz?.objekte || []) {
         const idx = o.userData.zaehler;
         if (!idx) continue;
         const farben = new Float32Array(idx.length * 6);
         for (let i = 0; i < idx.length; i++) {
-          const c = index === null || idx[i] === index ? (this._zaehlerFarben[idx[i]] || grau) : grau;
+          const c = an === null || an.has(idx[i]) ? (this._zaehlerFarben[idx[i]] || grau) : grau;
           farben.set([c.r, c.g, c.b, c.r, c.g, c.b], i * 6);
         }
         o.geometry.setColors(farben);
@@ -519,15 +535,16 @@ export class Viewer {
       e.gruppe.position.y = this.hoehe(g.id);
       const t = e.teile;
       const zeige = (o, an) => { if (o) o.visible = an; };
+      const geb = this.gebaeude;
       // Andere Geschosse nur als Rohbau (Wände + Wandkappen) – sonst überlagern
       // sich die Plan-Linien aller Etagen zu einem grauen Brei.
-      zeige(t.waende, dreiD);
-      zeige(t.kappen, true);
-      zeige(t.wandlinien, true);
-      zeige(t.linien, istAktiv);
-      zeige(t.flaechen, istAktiv);
-      zeige(t.details, istAktiv);
-      zeige(t.boden, istAktiv);
+      zeige(t.waende, dreiD && geb.waende);
+      zeige(t.kappen, geb.waende);
+      zeige(t.wandlinien, geb.waende);
+      zeige(t.linien, istAktiv && geb.grundriss);
+      zeige(t.flaechen, istAktiv && geb.grundriss);
+      zeige(t.details, istAktiv && geb.details);
+      zeige(t.boden, istAktiv && geb.grundriss);
       const deckkraft = istAktiv ? 1 : DECKKRAFT_ANDERE;
       for (const m of e.materialien) {
         if (m === t.boden?.material) continue;
@@ -542,12 +559,13 @@ export class Viewer {
       const leitungen = this.zeigtLeitungen(g.id);
       const netzAn = this.netz.da && this.netz.an;
       let sichtbar = false;
+      const { aus, gewerkeAus } = this.leitungen;
       for (const tga of e.tga.values()) {
         tga.gruppe.visible = leitungen;
         tga.gruppe.scale.y = dreiD ? 1 : FLACH;
         tga.gruppe.position.y = dreiD ? 0 : HOEHE_LEITUNG;
-        for (const { o, medium } of tga.objekte) {
-          o.visible = medium ? !this.leitungen.aus.has(medium) : istAktiv;
+        for (const { o, medium, gewerk } of tga.objekte) {
+          o.visible = !gewerkeAus.has(gewerk) && (medium ? !aus.has(medium) : istAktiv);
           if (istAktiv && leitungen && o.visible && medium) sichtbar = true;
           const deck = netzAn ? DECKKRAFT_LEITUNG_NETZ : 1;
           if (o.material.opacity !== deck) {
