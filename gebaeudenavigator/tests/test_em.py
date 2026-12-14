@@ -165,15 +165,19 @@ def test_werte_einheit_rest_grundlast(client, em_server):
     assert h["unterzaehler12"] == pytest.approx(h["j12"] * 0.4) and h["rest_anteil"] == pytest.approx(60.0)
     gl = h["grundlast"]
     assert gl["aktuell"] == pytest.approx(0.3) and gl["vorjahr"] == pytest.approx(0.1)
-    assert gl["dauerlauf"] and gl["gestiegen"]
+    # Dauerlauf nur bei Unterzählern (im EM-Baum unter M1); Hauptzähler laufen nachts oft durch
+    assert gl["gestiegen"] and not gl["dauerlauf"] and gl["unterzaehler"] is False
+    u = w["zaehler"][str(unter)]["grundlast"]
+    assert u["unterzaehler"] is True and u["dauerlauf"]
     assert w["ohne_treffer"] == {str(fehlt): "GIBT-ES-NICHT"}
-    assert str(unter) in w["zaehler"]
 
     d = client.get(f"/api/em/zaehler/{haupt}").json()
     assert len(d["monate"]) == 13 and d["monate"][-1]["laufend"]
     m0 = d["monate"][0]
     assert m0["wert"] in (pytest.approx(10.0), pytest.approx(20.0)) and m0["unterzaehler"] == pytest.approx(m0["wert"] * 0.4)
     assert d["unterzaehler"][0]["bauteil_id"] == unter and len(d["grundlast"]["tage"]) >= 20
+    assert d["grundlast"]["unterzaehler"] is False and not d["grundlast"]["dauerlauf"]
+    assert client.get(f"/api/em/zaehler/{unter}").json()["grundlast"]["dauerlauf"] is True
     assert client.get(f"/api/em/zaehler/{fehlt}").status_code == 404
 
     # Zwischenspeicher je Zähler: Karte und zweiter Abruf fragen den EM nicht erneut

@@ -44,15 +44,22 @@ def _zuordnung(gebaeude_id: int, liste: list[dict]) -> tuple[dict[int, dict], di
     return treffer, ohne
 
 
-def _grundlast_info(g: dict | None) -> dict | None:
+def ist_unterzaehler(m: dict, nach_id: dict[str, dict], netz: dict | None) -> bool:
+    """Hängt der Zähler unter einem anderen – im EM-Baum unter einem echten (nicht virtuellen)
+    Zähler oder im Leitungsnetz hinter einem Zähler? (EPH: fast nur über den EM-Baum)"""
+    p = nach_id.get(m.get("eltern_id") or "")
+    return (p is not None and not p.get("virtuell")) or bool(netz and netz.get("eltern"))
+
+
+def _grundlast_info(g: dict | None, unterzaehler: bool) -> dict | None:
     if not g:
         return None
     a, v = g.get("aktuell"), g.get("vorjahr")
     tage = g.get("tage") or []
     return {
-        "aktuell": a, "vorjahr": v, "daten_bis": g.get("daten_bis"),
-        # jede Nacht Durchfluss > 0 → Dauerlauf (bei Hauptzählern oft normal, bei Unterzählern verdächtig)
-        "dauerlauf": bool(tage) and len(tage) >= 7 and all(x > 0 for _, x in tage[-7:]),
+        "aktuell": a, "vorjahr": v, "daten_bis": g.get("daten_bis"), "unterzaehler": unterzaehler,
+        # jede Nacht Durchfluss > 0 → Dauerlauf; nur bei Unterzählern gemeldet (Hauptzähler laufen nachts oft durch – Rico)
+        "dauerlauf": unterzaehler and bool(tage) and len(tage) >= 7 and all(x > 0 for _, x in tage[-7:]),
         "gestiegen": a is not None and v is not None and a > 0 and a > v * 1.5 and a - v > 0.005,
     }
 
@@ -91,10 +98,12 @@ def werte(gebaeude_id: int = Query(...)):
     except em.EmFehler as ex:
         raise HTTPException(502, str(ex)) from None
     out = {}
+    nach_id = {x["id"]: x for x in liste}
     for bid, m in treffer.items():
         k = [x["id"] for x in kinder.get(m["id"], [])]
+        ist_unter = ist_unterzaehler(m, nach_id, fluss.zaehler_von(gebaeude_id, bid))
         out[str(bid)] = {"em": _kurz(m), "unterzaehler_em": len(k), **em.kennzahlen(m["id"], monate, k),
-                         "grundlast": _grundlast_info(grund.get(m["id"]))}
+                         "grundlast": _grundlast_info(grund.get(m["id"]), ist_unter)}
     return {"zaehler": out, "ohne_treffer": {str(b): w for b, w in ohne.items()}, "stand": date.today().isoformat()}
 
 
@@ -138,8 +147,10 @@ def zaehler(bauteil_id: int):
         da = [w[x] for x in zwoelf if x in w]
         unter.append({**_kurz(k), "j12": round(sum(da), 3) if da else None, "bauteil_id": bauteil_von.get(k["id"])})
     g = grund.get(m["id"]) or {}
+    netz = fluss.zaehler_von(row["gebaeude_id"], bauteil_id)
+    ist_unter = ist_unterzaehler(m, {x["id"]: x for x in liste}, netz)
     return {
         "bauteil_id": bauteil_id, "em": _kurz(m), "monate": reihe, **kz, "unterzaehler": unter,
-        "grundlast": {**(_grundlast_info(g) or {}), "tage": g.get("tage", [])},
-        "netz": fluss.zaehler_von(row["gebaeude_id"], bauteil_id),
+        "grundlast": {**(_grundlast_info(g, ist_unter) or {}), "tage": g.get("tage", [])},
+        "netz": netz,
     }

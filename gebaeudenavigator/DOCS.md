@@ -209,8 +209,10 @@ In der Karte eines Zählers erscheint der Abschnitt **Energiemanager**:
 - **Unterzähler (EM)** und **Ungezählter Rest** = Zähler minus Summe seiner Unterzähler
   laut Zählerbaum im Energiemanager,
 - **Grundlast nachts**: kleinster Stundenwert je Tag der letzten 4 Wochen gegen dieselben
-  Tage im Vorjahr. Hinweise **Dauerlauf** (nachts an allen 7 letzten Tagen Verbrauch) und
-  **Grundlast gestiegen** (über das 1,5-Fache des Vorjahres).
+  Tage im Vorjahr. Hinweise **Dauerlauf** (nur bei Unterzählern: nachts an allen 7 letzten
+  Tagen Verbrauch – Hauptzähler laufen nachts oft durch) und **Grundlast gestiegen** (über
+  das 1,5-Fache des Vorjahres). Unterzähler = hängt im Zählerbaum des Energiemanagers unter
+  einem anderen Zähler oder im Leitungsnetz hinter einem Zähler.
 
 Die Werte werden eine Stunde zwischengespeichert. Beim ersten Öffnen der Zählerübersicht
 holt der Gebäudenavigator die Werte aller Zähler im Hintergrund – das kann ein bis zwei

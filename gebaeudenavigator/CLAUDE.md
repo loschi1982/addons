@@ -288,9 +288,11 @@ gebaeudenavigator/
     Geometrie je Geschoss base64 (`seg` <f4 ×6, `zaehler` <u2 Index), 16 Farben (wiederholen
     sich). Viewer `setzeZaehlerNetz` (LineSegments2 mit vertexColors im `netz`-Platz),
     `hebeZaehlerHervor` färbt die anderen grau. Overlay zeichnet dann keine Anlagen-Pfeile
-    (gab einen Fächer). EPH: KWZ066 → KWZ007 (3463 Teile) → KWZ076/077/078; viele Zähler
+    (gab einen Fächer). EPH: KWZ066 → Plan-Zähler …KWZ007 (3463 Teile) → KWZ076/077/078; viele Zähler
     haben nur **1 Teil** (im Plan am Leitungsende/neben dem Strang) – Plangeometrie, kein
-    Fehler. `KWZ007` sitzt **in Reihe** im Hauptstrang (Engstelle in den Plandaten).
+    Fehler. KWZ066 = Plan-AKS WSA002KWL001KWZ001; der Plan-Zähler WSA011KWL001KWZ007 (ohne
+    EM-Gegenstück) sitzt **in Reihe** im Hauptstrang dahinter. EM-Nummern (KWZ0xx im
+    EM-Namen) und Plan-AKS-Nummern sind **verschiedene** Zählungen.
 22. **Energiemanager** (0.10.0, `em.py`, `routers/em.py`): Optionen `em_url/em_benutzer/
     em_passwort` (password-Typ; run.sh gibt nur URL + Benutzer aus, Passwort nie in Log,
     Fehlermeldungen oder Browser). Login `POST /api/v1/auth/login` → Token bis
@@ -310,7 +312,11 @@ gebaeudenavigator/
     (`_je_zaehler`, Schlüssel (art, id, Tag)), Übersicht `/api/em/werte` → `em.vorladen`
     (Hintergrund-Thread) antwortet 202 `{zustand: laedt, fertig, gesamt}`, Client
     (`app.ladeEmWerte`) fragt alle 3 s nach und zeigt den Fortschritt. Die Karte eines Zählers
-    (`/api/em/zaehler/{id}`) bleibt synchron (ein Zähler + Unterzähler).
+    (`/api/em/zaehler/{id}`) bleibt synchron (ein Zähler + Unterzähler). Auf HA erstes Laden
+    61 s für 49 Reihen (22 Zähler-Bauteile + EM-Unterzähler).
+    **Dauerlauf** (0.10.2, Rico) nur bei Unterzählern (`routers/em.ist_unterzaehler`: EM-Eltern
+    nicht virtuell **oder** Zähler davor im Netz – bei EPH hängen die Unterzähler fast nur im
+    EM-Baum, im Netz nur KWZ049/076–078 hinter dem Plan-Zähler WSA011KWL001KWZ007).
     Tests mit Fake-EM (`tests/test_em.py`), nie echte EM-Daten im Repo.
 
 ## Entwicklung (lokal, Windows)
@@ -383,6 +389,7 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       lokal mit EPH-Wasser + Fake-EM geprüft (Schema, Karte, Bereich, Verwaltung, Handy)
 - [x] Auf HA nach 0.10.0 (2026-12-11): Ableitung 611 Verknüpfungen (lokal 612) + 7 aus dem EM-Zählerbaum,
       EM angebunden (295 Zähler, 18 Zähler-Bauteile mit EM-Feld); Übersicht lief in den Timeout → 0.10.1
-- [ ] Auf HA nach 0.10.1: Zählerübersicht mit EM-Werten prüfen (Dauer des ersten Ladens)
+- [x] 0.10.1 auf HA (2026-12-11, cdaebea): Zählerübersicht mit EM-Werten ok, 22 Zähler-Bauteile zugeordnet,
+      Folgeaufruf 0,02 s. EM-Daten mit Ausreißern (KWZ065 Apr–Jun 2026, KWZ009 Vorjahr) – liegt im EM, nicht hier
 - [ ] Weitere Gewerke (Heizung, Kälte, Strom)
 - [ ] Danach: HA-Live-Werte, Offline

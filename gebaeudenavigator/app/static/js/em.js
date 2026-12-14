@@ -52,7 +52,7 @@ export function hinweise(w) {
   const out = [];
   const g = w?.grundlast;
   if (g?.gestiegen) out.push(['fehler', 'Grundlast gestiegen', `Kleinster Stundenwert nachts jetzt ${zahl(g.aktuell, 3)}, vor einem Jahr ${zahl(g.vorjahr, 3)} je Stunde`]);
-  else if (g?.dauerlauf) out.push(['laeuft', 'Dauerlauf', 'Auch nachts in jeder Stunde Verbrauch (bei Hauptzählern oft normal)']);
+  else if (g?.dauerlauf) out.push(['laeuft', 'Dauerlauf', 'Unterzähler: an den letzten 7 Tagen auch nachts in jeder Stunde Verbrauch']);
   if (w?.rest_anteil !== null && w?.rest_anteil !== undefined && w.unterzaehler_em && Math.abs(w.rest_anteil) >= 20) {
     out.push(['', `${zahl(w.rest_anteil, 0)} % ungezählt`, 'Anteil, den keiner der Unterzähler im EM erfasst']);
   }
