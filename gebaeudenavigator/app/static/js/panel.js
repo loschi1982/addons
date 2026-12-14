@@ -14,7 +14,7 @@ const ART_TEXT = {
 };
 const ABSPERR_TYPEN = new Set(['schieber', 'sicherung', 'uv', 'hv']);
 const STATUS_TEXT = { in_betrieb: 'in Betrieb', ausser_betrieb: 'außer Betrieb', entfernt: 'entfernt' };
-const QUELLE_TEXT = { netz: 'aus dem Leitungsnetz', em: 'aus dem Zählerbaum im Energiemanager' };
+const QUELLE_TEXT = { netz: 'aus dem Leitungsnetz', em: 'aus dem Zählerbaum im Energiemanager', plan: 'aus der Zuleitung im Plan' };
 const GEWERK_QUELLE = { hand: 'von Hand', netz: 'aus dem Leitungsnetz', anlage: 'aus der Anlage', typ: 'aus dem Bauteiltyp' };
 const EM_FELD = 'EM-Zähler';
 const istZaehler = (typ) => typ?.schluessel === 'zaehler' || /zähler/i.test(typ?.name || '');

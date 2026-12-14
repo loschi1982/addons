@@ -13,6 +13,10 @@ Quelle sind die aktiven, umgewandelten TGA-Pläne (alle Arten außer Architektur
 - Komponenten nur als Kennzeichnung (kein Datenblock, Etikett neben dem Bauteil): Zähler aufs
   Zählersymbol (Datenblock ohne AKS), Lüftungsbauteile (BSK, Klappen, Ventilatoren …) aufs
   nächste CATS-Objekt passender Klasse aus ``netz.npz`` – mit dessen Höhe
+- Verteiler (Starkstrom, Teilanlage „…verteil…“ wie ``NSI001UNV001``) stehen im Plan nur zweistufig,
+  sind aber ein Schrank -> Bauteil; Name und Zuleitung aus der Beschriftung daneben („03-B1S SV-Allg.
+  Zul. aus 02-B1S-HV“ -> Felder „Verteiler“, „Einspeisung von“; daraus macht ``fluss.abgleichen``
+  die „versorgt“-Verknüpfungen). Beschriftete Verteiler ohne AKS werden ebenfalls Bauteile.
 
 Armaturen **ohne** AKS (Datenblöcke ohne STLBNUM) werden nur für die gewählten
 Produkte übernommen, Kennung ``<Kürzel>-0001`` fortlaufend, Herkunft in
@@ -45,7 +49,45 @@ _SCHIEBER = re.compile(r"absperr|kugelhahn|schieber|^klappe", re.IGNORECASE)
 _ZAEHLER = {"KWZ": "Kaltwasser", "WWZ": "Warmwasser", "WMZ": "Wärme", "KMZ": "Kälte", "GAZ": "Gas",
             "ELZ": "Strom", "DFZ": "Durchfluss"}
 #: Felder, die ein erneuter Import aktualisiert (alles andere pflegt man von Hand)
-PLAN_FELDER = ("Ort (AKS)", "Produkt", "DN", "Fabrikat", "Typ", "FM-relevant")
+PLAN_FELDER = ("Ort (AKS)", "Produkt", "DN", "Fabrikat", "Typ", "FM-relevant", "Verteiler", "Einspeisung von")
+#: Verteiler (Unterverteiler, NS-Hauptverteiler): Teilanlage einer Starkstromanlage (KG 44x), die ein
+#: Schrank ist. Ohne Katalog über das Kürzel.
+_VERTEILER_TEIL = re.compile(r"verteil", re.IGNORECASE)
+_VERTEILER_KUERZEL = frozenset({"UNV", "NHV"})
+#: Verteiler-Name in der Beschriftung: Etage-Kennung[-Zusatz] (03-B1S, U1-B1A-HV, UV-03-B1A). Danach
+#: Leerzeichen/Zeilenende – außer „02-B1S-HV-Allgemein“ (→ 02-B1S-HV), „05-C2S-SV-Saal“ (Beschreibung
+#: mit Bindestrich, → 05-C2S) und „02-X1A HV AV-Büro“ (→ 02-X1A-HV).
+_VNAME = (r"((?:\d{2}|[A-Z]\d|EG|DA|DG)-[A-Z]{1,3}\d{1,3}[A-Z]?"
+          r"(?:-HV(?=-[^\W\d_]{5})|-[A-Z]{2,4}(?![\w-])| HV(?![\w-])|(?![\w-])|(?=-(?:[ADS]V|SIBE)-[^\W\d_])))")
+_VERTEILER_NAME = re.compile(rf"^\s*(?:UV[- ]?)?{_VNAME}", re.IGNORECASE)
+_ZULEITUNG = re.compile(rf"\bZul(?:eitung)?\.?\s*(?:E\s?\d{{2,3}}\s*)?(?:aus|von)\s+(?:UV[- ]?)?{_VNAME}", re.IGNORECASE)
+_ANZEIGE_ENDE = re.compile(r"\s*(?:\bZul|\bHxB|\bBxH|\bversorgt\b|\bOK\s*=).*$", re.IGNORECASE)
+#: Beschriftungen von Strom-Verteilern (nicht Daten-/Antennen-/BSK-Verteiler); Hauptverteiler stehen
+#: teils nur auf einem Schaltanlagen-Layer
+_STROM_VERTEILER_LAYER = re.compile(r"(?:unter|haupt)verteil|nshv|schaltanlage|sicherheitsbel", re.IGNORECASE)
+VERTEILER_TEXT_M = (3.0, 10.0)   # Beschriftung so weit vom Verteiler; zweiter Durchgang weiter (mit Warnung)
+
+
+def _vname(m: re.Match | None) -> str | None:
+    return re.sub(r"\s+", "-", m.group(1).upper()) if m else None
+
+
+def verteiler_name(text: str) -> str | None:
+    return _vname(_VERTEILER_NAME.match(text or ""))
+
+
+def verteiler_schluessel(name: str | None) -> str:
+    """Vergleichsform eines Verteiler-Namens (``UV-03-B1A`` = ``03-b1a``, ``02-X1A HV`` = ``02-X1A-HV``)."""
+    return re.sub(r"\s*-\s*|\s+", "-", re.sub(r"^UV[-\s]+", "", (name or "").strip().upper()))
+
+
+def zuleitung(text: str) -> str | None:
+    return _vname(_ZULEITUNG.search(text or ""))
+
+
+def anzeige(text: str) -> str:
+    """Kurzname aus der Beschriftung (bis „Zul.“ bzw. zu den Maßen): „03-B1S SV-Allg.“."""
+    return " ".join(_ANZEIGE_ENDE.sub("", text or "").split())[:80].rstrip(" :;,")
 _TYP_FELDER = ["Produkt", "DN", "Fabrikat", "Typ"]
 _KG_FARBE = {  # erste zwei Ziffern der Kostengruppe -> Farbe neuer Anlagen/Typen (Gewerk: gewerke.aus_kg)
     "41": "#1f6fb4", "42": "#c0392b", "43": "#0f7c8c", "44": "#b8860b", "45": "#6d4c41", "46": "#5f6368",
@@ -123,6 +165,17 @@ class Katalog:
 
 
 @dataclass
+class Beschriftung:
+    plan: dict
+    x: float
+    y: float
+    h: str
+    text: str
+    layer: str
+    name: str
+
+
+@dataclass
 class Fund:
     aks: str
     plan: dict
@@ -186,12 +239,15 @@ class Import:
         self.anzahl_warnungen = 0
         self._gewarnt: set = set()
         self._gezaehlt: set[str] = set()
-        self.zahlen = {k: Counter() for k in ("anlagen", "teilanlagen", "bauteile", "armaturen")}
+        self.zahlen = {k: Counter() for k in ("anlagen", "teilanlagen", "bauteile", "armaturen", "verteiler")}
         self.typen_neu: list[str] = []
         self.hoehen = 0          # Bauteile, deren Höhe aus dem Plan kommt (neu oder nachgetragen)
         self.zaehler_symbol: dict[str, Fund] = {}   # AKS -> Lage des Zählersymbols daneben
         self.symbole_belegt: set[int] = set()       # Index in „ohne AKS“ – kein Armaturen-Bauteil
         self.am_bauteil: dict[str, Fund] = {}       # AKS -> Lage des CATS-Objekts neben dem Etikett
+        self.beschriftungen: list[Beschriftung] = []  # Verteiler-Beschriftungen (mit Namen)
+        self.verteiler_text: dict[str, Beschriftung] = {}   # AKS -> Beschriftung daneben
+        self.verteiler_belegt: set[int] = set()             # Index in ``beschriftungen``, schon zugeordnet
         self.produkte: Counter = Counter()
         self.plaene: list[dict] = []
         self.baum: dict[str, dict] = {}
@@ -260,8 +316,10 @@ class Import:
 
         self.zaehler_symbol = self._zaehler_symbole(nach_aks, ohne_aks)
         self.am_bauteil = self._kennz_am_bauteil(nach_aks)
+        self.verteiler_text = self._verteiler_beschriftungen(nach_aks)
         for aks in sorted(nach_aks):
             self._aks(aks, nach_aks[aks])
+        self._verteiler_ohne_aks()
         self._armaturen(ohne_aks)
         return self.bericht()
 
@@ -292,10 +350,12 @@ class Import:
             kennz, bloecke = daten.get("kennzeichnungen", []), daten.get("datenbloecke", [])
             info["kennzeichnungen"], info["datenbloecke"] = len(kennz), len(bloecke)
             alle = kennz + bloecke
-            if not alle:
-                continue
             t = Transformation(plan["einheit_faktor"] or 1.0, plan["drehung_grad"], plan["versatz_x"],
                                plan["versatz_y"], ox, oy)
+            texte = [b for b in daten.get("beschriftungen", []) if verteiler_name(b.get("t", ""))]
+            if not alle:
+                self._beschriftungen(plan, t, texte)
+                continue
             xy = t.punkte(np.array([[e["x"], e["y"]] for e in alle], dtype=np.float64))
             r = rahmen.get(plan["geschoss_id"])
             if r is not None and len(alle) >= 5:
@@ -306,6 +366,7 @@ class Import:
                                              "Maßstab/Versatz im Layer-Dialog prüfen")
                     self.warne(f"{plan['geschoss_kurz']} {plan['dateiname']}: {info['uebersprungen']}.")
                     continue
+            self._beschriftungen(plan, t, texte)
             unlesbar = 0
             for i, e in enumerate(alle):
                 x, y = float(xy[i, 0]), float(xy[i, 1])
@@ -325,6 +386,16 @@ class Import:
             if unlesbar:
                 self.warne(f"{plan['geschoss_kurz']}: {unlesbar} Kennzeichnungen ohne lesbare AKS übergangen.")
         return funde, ohne
+
+    def _beschriftungen(self, plan: dict, t: Transformation, texte: list[dict]) -> None:
+        if not texte:
+            return
+        xy = t.punkte(np.array([[b["x"], b["y"]] for b in texte], dtype=np.float64))
+        for i, b in enumerate(texte):
+            self.beschriftungen.append(Beschriftung(plan, float(xy[i, 0]), float(xy[i, 1]), b.get("h", ""),
+                                                    b["t"], b.get("layer", ""), verteiler_name(b["t"])))
+        info = self.plaene[-1]
+        info["beschriftungen"] = info.get("beschriftungen", 0) + len(texte)
 
     def _grundrisse(self, ox: float, oy: float) -> dict[int, tuple[float, float, float, float]]:
         """Ausdehnung des aktiven Architekturplans je Geschoss in Gebäude-m."""
@@ -483,6 +554,94 @@ class Import:
             belegt.add((pid, i))
         return out
 
+    # --- Verteiler (Starkstrom) ----------------------------------------------
+
+    def _ist_verteiler(self, a_code: str, t_code: str) -> bool:
+        """Teilanlage, die ein Verteiler-Schrank ist (Katalog: Starkstromanlage, Name „…verteil…“)."""
+        kat_a = self.kat.anlage(a_code)
+        if kat_a is not None and kat_a[1] and not kat_a[1].startswith("44"):
+            return False
+        name = self.kat.teilanlage(a_code, t_code)
+        return bool(_VERTEILER_TEIL.search(name)) if name else t_code in _VERTEILER_KUERZEL
+
+    def _verteiler_beschriftungen(self, nach_aks: dict[str, list[Fund]]) -> dict[str, Beschriftung]:
+        """Verteiler-AKS ↔ Beschriftung daneben (gleicher Plan): Paare global nach Abstand, je
+        Beschriftung und AKS einmal; zweiter Durchgang mit größerem Abstand meldet eine Warnung."""
+        kandidaten = {aks: liste for aks, liste in nach_aks.items()
+                      if len(st := stufen(aks)) == 2 and self._ist_verteiler(st[0][:3], st[1][:3])}
+        paare = []
+        for aks, liste in kandidaten.items():
+            for j, b in enumerate(self.beschriftungen):
+                d = min((math.hypot(f.x - b.x, f.y - b.y) for f in liste if f.plan["id"] == b.plan["id"]),
+                        default=None)
+                if d is not None and d <= VERTEILER_TEXT_M[-1]:
+                    paare.append((d, aks, j))
+        erg: dict[str, Beschriftung] = {}
+        belegt: set[int] = set()
+        for grenze in VERTEILER_TEXT_M:
+            for d, aks, j in sorted(paare):
+                if d > grenze or aks in erg or j in belegt:
+                    continue
+                erg[aks], b = self.beschriftungen[j], self.beschriftungen[j]
+                belegt.add(j)
+                if d > VERTEILER_TEXT_M[0]:
+                    self.warne(f"{aks}: Beschriftung „{anzeige(b.text)}“ steht {d:.1f} m daneben – "
+                               "als Name übernommen, bitte prüfen.")
+        self.verteiler_belegt = belegt
+        return erg
+
+    def _verteiler_felder(self, b: Beschriftung | None) -> dict:
+        if b is None:
+            return {}
+        felder = {"Verteiler": b.name, "Einspeisung von": zuleitung(b.text) or ""}
+        return {k: v for k, v in felder.items() if v}
+
+    def _verteiler_typ(self, name: str, haupt: bool) -> int:
+        if haupt:
+            return self._typ("hv", "Hauptverteilung", "elt", "HV", "#7f1d1d", ["Einspeisung von"])
+        return self._typ("uv", "Unterverteilung", "elt", "UV", "#c62828", ["Einspeisung von", "Absicherung"])
+
+    def _verteiler_ohne_aks(self) -> None:
+        """Beschriftete Strom-Verteiler ohne AKS (EPH: Hotel-/Gastro-UV) -> Bauteile, je Name einmal.
+        Wiedererkennen über ``quelle`` (Handle der Beschriftung), sonst über den Namen im Geschoss."""
+        rest = [b for j, b in enumerate(self.beschriftungen)
+                if j not in self.verteiler_belegt and _STROM_VERTEILER_LAYER.search(b.layer)]
+        if not rest:
+            return
+        vergeben: set[str] = set()
+        aus_plan: dict[tuple[int, str], dict] = {}
+        quellen: dict[str, dict] = {}
+        for r in self.conn.execute("SELECT * FROM bauteile WHERE gebaeude_id=?", (self.gid,)):
+            name = verteiler_schluessel(json.loads(r["felder"] or "{}").get("Verteiler"))
+            if (r["quelle"] or "").startswith("plan:"):
+                quellen[r["quelle"]] = dict(r)
+                if name:
+                    aus_plan[(r["geschoss_id"], name)] = dict(r)
+            elif name:
+                vergeben.add(name)
+        gesehen: set[str] = set()
+        for b in sorted(rest, key=lambda b: (b.plan["geschoss_sort"], -len(b.text))):
+            schluessel = verteiler_schluessel(b.name)
+            soll = etage_von_geschoss(b.plan["geschoss_kurz"])
+            etage = schluessel.split("-", 1)[0]
+            if schluessel in gesehen or (soll and etage != soll and not (soll == "00" and etage == "EG")):
+                continue            # schon da bzw. Beschriftung eines anderen Geschosses
+            gesehen.add(schluessel)
+            quelle = f"plan:{b.plan['geschoss_id']}:{b.h or f'@{b.x:.2f},{b.y:.2f}'}"
+            alt = quellen.get(quelle) or aus_plan.get((b.plan["geschoss_id"], schluessel))
+            felder = self._verteiler_felder(b)
+            if alt is not None:
+                if alt["quelle"] != quelle:
+                    self.conn.execute("UPDATE bauteile SET quelle=? WHERE id=?", (quelle, alt["id"]))
+                self._aktualisiere(alt, felder, "verteiler", b.plan)
+                continue
+            if schluessel in vergeben:
+                continue
+            typ_id = self._verteiler_typ(b.name, schluessel.endswith("-HV"))
+            raum = self.raeume.naechster(b.plan["geschoss_id"], b.x, b.y)
+            self._neu(kennung.naechste(self.conn, self.gid), anzeige(b.text) or b.name, typ_id, None, b.plan,
+                      b.x, b.y, raum, felder, quelle, "verteiler")
+
     def _aks(self, aks: str, liste: list[Fund]) -> None:
         teile = stufen(aks)
         if not teile:
@@ -497,7 +656,9 @@ class Import:
         # greift der globale Rückfall auf fremde Bedeutungen (ZAE fehlt im Katalog, LST = Leistungsschalter)
         abweichung = (len(teile) == 2 and aks not in self.teil_praefixe and self.kat.anlage(a_code) is not None
                       and self.kat.ist_komponente_statt_teilanlage(a_code, teile[1][:3]))
-        if len(teile) == 1 or (len(teile) == 2 and not mit_daten and not abweichung):
+        # Verteiler-Schrank – auch wenn Komponenten darunter hängen (GA: Leckage-Melder im UV)
+        verteiler = len(teile) == 2 and not mit_daten and not abweichung and self._ist_verteiler(a_code, teile[1][:3])
+        if len(teile) == 1 or (len(teile) == 2 and not mit_daten and not abweichung and not verteiler):
             self._anlagen_fuer(teile, len(teile))
             return
         if abweichung:
@@ -536,13 +697,20 @@ class Import:
         felder = {"Ort (AKS)": f.ort, "Produkt": produkt, "DN": _w(f.daten, "DN"),
                   "Fabrikat": _w(f.daten, "FABRIKAT"), "Typ": _w(f.daten, "TYP"), "FM-relevant": "ja" if fm else ""}
         felder = {k: v for k, v in felder.items() if v}
+        if verteiler:
+            b = self.verteiler_text.get(aks)
+            felder.update(self._verteiler_felder(b))
+            if b is not None:
+                name = anzeige(b.text) or name
 
         alt = self.conn.execute("SELECT * FROM bauteile WHERE kennung=?", (aks,)).fetchone()
         if alt is not None:
             self._aktualisiere(alt, felder, "bauteile", f.plan, f.z)
             return
         # Typ nach Komponenten-Kürzel
-        if k_code in _ZAEHLER or (k_code.endswith("Z") and "zähler" in (name or "").lower()):
+        if verteiler:
+            typ_id = self._verteiler_typ(name, k_code == "NHV" or "haupt" in (kat_name or "").lower())
+        elif k_code in _ZAEHLER or (k_code.endswith("Z") and "zähler" in (name or "").lower()):
             typ_id = self._typ("zaehler", "Zähler")
             if k_code in _ZAEHLER:
                 felder.setdefault("Medium", _ZAEHLER[k_code])
@@ -708,6 +876,7 @@ class Import:
             "hoehen": self.hoehen,
             "zaehler_am_symbol": len(self.zaehler_symbol),
             "am_bauteil": len(self.am_bauteil),
+            "verteiler_beschriftet": len(self.verteiler_text),
         }
 
 

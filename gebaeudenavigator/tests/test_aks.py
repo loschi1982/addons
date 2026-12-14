@@ -113,6 +113,57 @@ def test_lese_aks_aus_dxf(tmp_path):
     assert d["z"] == 2300 and erg["kennzeichnungen"][0]["z"] == 0
 
 
+def test_lese_aks_aus_eingebundenem_plan(tmp_path):
+    """Gebundene XREFs (Layer „<datei>$0$<layer>“): Kennzeichnungen und Verteiler-Beschriftungen eine
+    Ebene tief, mit der Lage der Einfügung (verschoben + gedreht); Architektur darin nicht."""
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    kb = doc.blocks.new("OBJEKTBLOCK")
+    for i, tag in enumerate(_KENNZ):
+        kb.add_attdef(tag, (0, -i))
+    xref = doc.blocks.new("Verteilerplan")
+    ref = xref.add_blockref("OBJEKTBLOCK", (10, 0), dxfattribs={"layer": "Verteilerplan$0$000_BLO_AKS"})
+    ref.add_auto_attribs(dict(zip(_KENNZ, ["-A-", "-00", "010", "NSI", "001", "UNV", "001", "---", "---"])))
+    fremd = xref.add_blockref("OBJEKTBLOCK", (20, 0), dxfattribs={"layer": "eigener_layer"})   # nicht eingebunden
+    fremd.add_auto_attribs(dict(zip(_KENNZ, ["A", "00", "011", "NSI", "001", "UNV", "002", "---", "---"])))
+    xref.add_mtext("00-A1A AV-Allg.\\PZul. aus 00-A1A-HV", dxfattribs={"layer": "Verteilerplan$0$K_444_UNTERVERTEILER-AV",
+                                                                  "insert": (10, 1)})
+    xref.add_text("Wand", dxfattribs={"layer": "Verteilerplan$0$A-WA-CONC", "insert": (0, 0)})
+    msp.add_blockref("Verteilerplan", (100, 200), dxfattribs={"rotation": 90})
+    msp.add_text("00-H1A AV-Hotel", dxfattribs={"layer": "H_444_UNTERVERTEILER-AV", "insert": (5, 5)})
+    erg = lese_aks(doc.modelspace())
+    assert len(erg["kennzeichnungen"]) == 1
+    k = erg["kennzeichnungen"][0]
+    assert (k["x"], k["y"]) == pytest.approx((100, 210)) and "/" in k["h"]
+    assert aus_kennzeichnung(k["a"]) == ("NSI001UNV001", "A-00-010")        # Striche aus dem Blockfeld weg
+    texte = sorted(b["t"] for b in erg["beschriftungen"])
+    assert texte == ["00-A1A AV-Allg. Zul. aus 00-A1A-HV", "00-H1A AV-Hotel"]
+    b = next(b for b in erg["beschriftungen"] if b["t"].startswith("00-A1A"))
+    assert (b["x"], b["y"]) == pytest.approx((99, 210))
+
+
+def test_verteiler_name_und_zuleitung():
+    from app.aks_import import anzeige, verteiler_name, verteiler_schluessel, zuleitung
+    assert verteiler_name("03-B1S SV-Allg. Zul. aus 02-B1S-HV versorgt auch 4.OG.") == "03-B1S"
+    assert verteiler_name("U1-B1A-HV") == "U1-B1A-HV" and verteiler_name("UV-03-B1A") == "03-B1A"
+    assert verteiler_name("U1-C1A-MSR Zul. aus U1-C1A HxBxT:1000x500x200") == "U1-C1A-MSR"
+    assert verteiler_name("Hinweis 03-B1A") is None and verteiler_name("03-B1A-402") is None   # Stromkreis
+    assert zuleitung("03-B3A AV-Allg. Zul. aus UV-03-B1A HxBxT:1000x500x200mm") == "03-B1A"
+    assert zuleitung("U1-B2S SiBe-Allg. Zul. E30 aus 02-B1S-HV HxBxT: 800x600x200") == "02-B1S-HV"
+    assert zuleitung("U1-B1D DV-Allg. Zul.aus 02-B1D-HV") == "02-B1D-HV" and zuleitung("03-C1A AV Saal") is None
+    assert anzeige("03-B1S SV-Allg. Zul. aus 02-B1S-HV") == "03-B1S SV-Allg."
+    assert anzeige("03-C1A AV Saal HxBxT:1000x500x200") == "03-C1A AV Saal"
+    assert verteiler_schluessel("UV 03-b1a") == verteiler_schluessel("03-B1A") == "03-B1A"
+    # Zusatz mit Bindestrich-Beschreibung, „HV“ mit Leerzeichen, Doppelpunkt am Ende
+    assert verteiler_name("02-B1S-HV-Allgemein HxBxT: 1000x500x200mm") == "02-B1S-HV"
+    assert verteiler_name("05-C2S-SV-Saal in FE-E30") == "05-C2S"
+    assert verteiler_name("02-X1A HV AV-Büro Zul. aus Zaehleranlage") == "02-X1A-HV"
+    assert verteiler_name("02-C1S-ZB") == "02-C1S-ZB" and verteiler_name("02-B1A AV-Allg.") == "02-B1A"
+    assert zuleitung("05-C2A AV Zul. aus 02-C1A-HV über 05-AK-1") == "02-C1A-HV"
+    assert verteiler_schluessel("02-X1A HV") == verteiler_schluessel("02-x1a-hv") == "02-X1A-HV"
+    assert anzeige("03-C3A AV-Saal: HxBxT:1000x500x200") == "03-C3A AV-Saal"
+
+
 def test_katalog_lesen():
     zeilen = lese_katalog(baue_katalog())
     assert ("anlage", "WSA", "WSA", "Wasseranlage", "412", 0) in zeilen
@@ -368,3 +419,59 @@ def test_lueftungsbauteil_nur_als_kennzeichnung_auf_das_objekt(client, eg_mit_tg
     zwei, drei = _bauteil(client, "RLT001ZUA001BSK002"), _bauteil(client, "RLT001ZUA001BSK003")
     assert abs(zwei["x"] - kwz["x"] - 16.0) < 0.01 and abs(drei["x"] - kwz["x"] - 55.5) < 0.01
     assert zwei["z"] == drei["z"] == 1.0
+
+
+def test_stromverteiler_aus_dem_verteilerplan(client, eg_mit_tga):
+    """Starkstrom: Unterverteiler stehen nur zweistufig (NSI…UNV…) im Plan → Bauteil mit Name und
+    Zuleitung aus der Beschriftung daneben; beschriftete Verteiler ohne AKS werden ebenfalls Bauteile."""
+    import json
+
+    from app import db, fluss
+    from app.jobs import plan_ordner
+    _, plan = eg_mit_tga
+    pfad = plan_ordner(plan["id"]) / "aks.json"
+    d = json.loads(pfad.read_text(encoding="utf-8"))
+
+    def p(x, y):
+        return {"x": UTM_X * 1000 + x * 1000, "y": UTM_Y * 1000 + y * 1000, "z": 0}
+
+    def kennz(x, y, anl, an, tei, tn):
+        return {**p(x, y), "h": f"X/{x}", "layer": "Plan$0$000_BLO_AKS",
+                "a": dict(zip(_KENNZ, ["A", "00", "020", anl, an, tei, tn, "---", "---"]))}
+
+    def text(x, y, s, layer="Plan$0$K_444_UNTERVERTEILER-AV"):
+        return {**p(x, y), "h": f"T/{x}/{y}", "layer": layer, "t": s}
+
+    d["kennzeichnungen"] += [kennz(20, 20, "NSI", "001", "UNV", "001"), kennz(30, 20, "NSA", "001", "NHV", "001"),
+                             kennz(40, 20, "NSI", "001", "UNV", "002")]           # ohne Beschriftung
+    d["beschriftungen"] = [
+        text(20.7, 20, "00-A1A AV-Allg. Zul. aus 00-A1A-HV HxBxT:1400x800x215mm"),
+        text(30.5, 20, "00-A1A-HV"),
+        text(21, 25, "00-A1A"),                                      # Name schon vergeben
+        text(10, 10, "00-H1A AV-Hotel Zul. aus 00-A1A-HV", "H_444_UNTERVERTEILER-AV"),   # ohne AKS
+        text(12, 10, "U2-A1D DV-Allg."),                             # anderes Geschoss
+        text(14, 10, "00-ISN1 Datenverteiler", "K_444_VERTEILER-ISN"),   # kein Stromverteiler
+    ]
+    pfad.write_text(json.dumps(d), encoding="utf-8")
+    v = client.post("/api/aks/vorschau", json={"gebaeude_id": 1}).json()
+    assert v["zahlen"]["verteiler"] == {"neu": 1} and v["verteiler_beschriftet"] == 2
+    client.post("/api/aks/import", json={"gebaeude_id": 1})
+    uv = _bauteil(client, "NSI001UNV001")
+    assert uv["name"] == "00-A1A AV-Allg." and uv["felder"]["Verteiler"] == "00-A1A"
+    assert uv["felder"]["Einspeisung von"] == "00-A1A-HV" and uv["felder"]["Ort (AKS)"] == "A-00-020"
+    hv = _bauteil(client, "NSA001NHV001")
+    assert hv["felder"]["Verteiler"] == "00-A1A-HV" and "Einspeisung von" not in hv["felder"]
+    typen = {t["id"]: t["schluessel"] for t in client.get("/api/typen").json()}
+    assert typen[uv["typ_id"]] == "uv" and typen[hv["typ_id"]] == "hv"
+    ohne = _bauteil(client, "NSI001UNV002")
+    assert ohne["name"] == "Unterverteiler" or ohne["name"].startswith("UNV")
+    with db.verbindung() as conn:
+        hotel = conn.execute("SELECT * FROM bauteile WHERE name LIKE '00-H1A%'").fetchone()
+        assert hotel is not None and hotel["quelle"].startswith("plan:")
+        assert json.loads(hotel["felder"])["Einspeisung von"] == "00-A1A-HV"
+        assert conn.execute("SELECT COUNT(*) FROM bauteile WHERE name LIKE 'U2-%' OR name LIKE '00-ISN%'").fetchone()[0] == 0
+        paare = fluss.zuleitungen(conn, 1)
+    assert set(paare) == {(hv["id"], uv["id"]), (hv["id"], hotel["id"])}
+    # erneuter Import: nichts doppelt
+    v = client.post("/api/aks/vorschau", json={"gebaeude_id": 1}).json()
+    assert v["zahlen"]["verteiler"] == {"unveraendert": 1} and v["zahlen"]["bauteile"].get("neu", 0) == 0

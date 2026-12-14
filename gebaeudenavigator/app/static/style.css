@@ -472,6 +472,7 @@ nav.pfad { color: var(--grau); font-size: 13px; margin: -4px 0 6px; }
 .schema-svg .kante.gehoert_zu, .schema-svg .kante.siehe_auch { stroke: #8796a8; stroke-width: 1.5; stroke-dasharray: 5 4; }
 .schema-svg .kante.auto-netz { stroke: #1e6fb8; }
 .schema-svg .kante.auto-em { stroke: #6a1b9a; }
+.schema-svg .kante.auto-plan { stroke: #b8860b; }
 .schema-svg .kante.unsicher { stroke-dasharray: 6 4; }
 .schema-svg .treffer { fill: none; stroke: transparent; stroke-width: 14; }
 .schema-svg.verbinden .treffer { cursor: pointer; }

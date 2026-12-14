@@ -71,6 +71,8 @@ const z = {
 
 // Bauteile bzw. Leitungen eines Gewerks zu sehen? (Gewerk ganz, nur dieser Teil, alle Gewerke)
 const bauteileAn = (g) => !['gew:' + g, 'bt:' + g, 'bt:*'].some((k) => z.ebenenAus.has(k));
+// Gewerke, deren Plan-Layer Ebenen je Kostengruppe sind (keine Medien/Leitungsnetze)
+const KG_GEWERKE = new Set(['elt', 'fm', 'msr']);
 const leitungenAn = (g) => !['gew:' + g, 'lt:' + g, 'lt:*'].some((k) => z.ebenenAus.has(k));
 
 const viewer = new Viewer($('#leinwand'), () => overlay?.aktualisiere());
@@ -995,6 +997,9 @@ function zeichneEbenen() {
     const medien = new Set(i.medien.map((m) => `med:${m.schluessel}`));
     const teil = [...aus].filter((k) => k.startsWith(`typ:${s}:`) || medien.has(k) || k === `bt:${s}` || k === `lt:${s}`);
     const offen = offeneGewerke.has(s);
+    // Starkstrom, Fernmelde, GA: Plan-Ebenen je Kostengruppe statt Leitungen je Medium
+    const nurKg = KG_GEWERKE.has(s);
+    const ltText = nurKg ? 'Plan-Ebenen' : 'Leitungen';
     const cb = el('input', { type: 'checkbox', checked: !ganzAus, 'aria-label': i.name });
     cb.indeterminate = !ganzAus && teil.length > 0;
     cb.addEventListener('change', () => {
@@ -1005,17 +1010,18 @@ function zeichneEbenen() {
     const teile = el('div', { class: 'gewerk-teile' },
       i.bauteile ? teilSchalter(`bt:${s}`, `${i.bauteile} ${i.bauteile === 1 ? 'Bauteil' : 'Bauteile'}`,
         { gesperrt: ganzAus || alleBtAus, titel: `Pins der Bauteile „${i.name}“` }) : null,
-      i.plaene ? teilSchalter(`lt:${s}`, 'Leitungen', { gesperrt: ganzAus || alleLtAus, titel: `Leitungen „${i.name}“` }) : null);
+      i.plaene ? teilSchalter(`lt:${s}`, ltText, { gesperrt: ganzAus || alleLtAus, titel: `${ltText} „${i.name}“` }) : null);
     let inhalt = null;
     if (offen) {
       const typen = [...i.typen.entries()].map(([id, n]) => [z.typen.get(id), n]).filter(([t]) => t).sort((a, b) => b[1] - a[1]);
       const leitungen = !i.plaene ? null : i.medien.length
-        ? el('div', { class: 'ebenen-liste' }, [...i.medien].sort((a, b) => b.segmente - a.segmente)
+        ? el('div', { class: 'ebenen-liste' }, [...i.medien]
+          .sort((a, b) => (nurKg ? a.name.localeCompare(b.name, 'de') : b.segmente - a.segmente))
           .map((m) => haken(`med:${m.schluessel}`, m.name, { farbe: m.farbe, gesperrt: ltAus, klasse: 'medium' })))
-        : el('p', { class: 'hinweistext', text: z.leitungenLaden ? 'Leitungen werden geladen …'
-          : 'Die Medien erscheinen, sobald ein Geschoss mit TGA-Plan dieses Gewerks zu sehen ist.' });
+        : el('p', { class: 'hinweistext', text: z.leitungenLaden ? `${ltText} werden geladen …`
+          : `Die ${nurKg ? 'Kostengruppen' : 'Medien'} erscheinen, sobald ein Geschoss mit TGA-Plan dieses Gewerks zu sehen ist.` });
       inhalt = el('div', { class: 'gewerk-inhalt' },
-        i.plaene ? el('h5', { text: 'Leitungen' }) : null, leitungen,
+        i.plaene ? el('h5', { text: nurKg ? 'Kostengruppen' : 'Leitungen' }) : null, leitungen,
         typen.length ? el('h5', { text: 'Bauteile' }) : null,
         typen.length ? el('div', { class: 'ebenen-liste' }, typen.map(([t, n]) => haken(`typ:${s}:${t.id}`, t.name, {
           punkt: el('span', { class: 'typ-punkt klein', style: { '--farbe': t.farbe }, 'aria-hidden': 'true' }), anzahl: n, gesperrt: btAus,

@@ -89,7 +89,7 @@ def _konvertiere(plan_id: int) -> None:
         if art.startswith("tga-"):
             # TGA-Plan: Leitungen farbig, Architektur-Hintergrund und Beschriftung aus
             for l in meta["layer"]:
-                l["vorschlag"] = schlage_vor_tga(l["name"], l["anzahl"], l["dreiecke"] > 0, l.get("status"))
+                l["vorschlag"] = schlage_vor_tga(l["name"], l["anzahl"], l["dreiecke"] > 0, l.get("status"), art)
             (ausgabe / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
         config = {l["name"]: l["vorschlag"] for l in meta["layer"]}
         with db.verbindung() as conn:

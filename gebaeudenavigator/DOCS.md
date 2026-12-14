@@ -120,6 +120,18 @@ Was dabei entsteht:
 - **Zugang** steht zunächst auf „noch nicht erfasst“ – beim Rundgang nachtragen.
 - Zähler haben das Feld **EM-Zähler** für die Nummer im Energiemanager (z. B. KWZ999);
   die Suche findet das Bauteil auch darüber.
+- **Stromverteiler** (Starkstrompläne, Art **TGA Elektro (Starkstrom)**): Unterverteiler und
+  NS-Hauptverteiler stehen im Plan nur als Teilanlage (z. B. `NSI001UNV001`), sind aber ein
+  Schrank – sie werden Bauteile (Typ Unterverteilung bzw. Hauptverteilung, Kennung = AKS).
+  Name und Zuleitung kommen aus der Beschriftung daneben („03-B1S SV-Allg. Zul. aus 02-B1S-HV“
+  → Name „03-B1S SV-Allg.“, Felder **Verteiler** „03-B1S“ und **Einspeisung von** „02-B1S-HV“).
+  Steht die Beschriftung mehr als 3 m entfernt (bis 10 m), meldet die Vorschau das zum Prüfen.
+  Beschriftete Verteiler **ohne AKS** (z. B. Hotel- oder Gastro-UV) werden ebenfalls Bauteile
+  („Stromverteiler ohne AKS“), je Name einmal; Beschriftungen eines anderen Geschosses und
+  Daten-/Antennenverteiler nicht. Die Kennzeichnungen stecken bei den EPH-Plänen im
+  eingebundenen Verteilerplan – dafür die Starkstrompläne mit Version 0.16 umwandeln.
+  Aus „Einspeisung von“ entstehen „versorgt“-Verknüpfungen (siehe *Schema und Fließrichtung*);
+  an die Verteiler kommt über das Feld **EM-Zähler** der Stromzähler aus dem Energiemanager.
 
 Erneut importieren (z. B. nach einer neuen Planrevision) legt nur Neues an und frischt die
 Plan-Felder auf. Lage, Name, Typ, Anlage, Zugang und eigene Felder bleiben, entfernte
@@ -156,6 +168,16 @@ echten Höhe; die Brandschutzbekleidung (`…PROMAT`) ist ausgeblendet.
 - Welche Layer Leitung, graue Linie (z. B. Sanitärobjekte) oder ausgeblendet sind
   (Beschriftung, Dämmung, eingebundene Fremdpläne), schlägt der Gebäudenavigator vor;
   ändern unter **Verwaltung → Geschosse & Pläne → Layer**.
+- **Starkstrom, Fernmelde, Gebäudeautomation** haben keine Leitungen nach Medium, sondern
+  **je Kostengruppe eine Ebene** (eigene Farbe, eigener Schalter), z. B. **443 NS-Schaltanlagen**,
+  **444 NS-Installation** (Steckdosen, Trassen, Unterverteiler), **445 Beleuchtung** und
+  **445 Sicherheitsbeleuchtung** (eigene Ebene), 446 Blitzschutz; 451 Telekommunikation …
+  457 Übertragungsnetze; 480 Gebäudeautomation. Die Kostengruppe kommt aus dem Layernamen
+  (`H_445_BELEUCHTUNG`, `K_444_INSTALLATIONSGERAETE`). Im Ebenen-Fenster heißen sie
+  **Plan-Ebenen** bzw. **Kostengruppen**. Steckt im Plan ein eingebundener Plan derselben
+  Kostengruppen (EPH: Verteilerplan mit NSHV, Unterverteilern, Trassen), bleiben dessen Layer
+  an; Architektur und fremde Kostengruppen darin bleiben aus. Ein Leitungsnetz („Bereich
+  dahinter“) gibt es für diese Ebenen nicht.
 - TGA-Pläne, die **vor Version 0.7** hochgeladen wurden, einmal **neu umwandeln** –
   vorher wurden die Rohre nicht gelesen. Ab **Version 0.8** kommt die Höhe dazu: Pläne
   von vorher zeigen die Rohre in 3D flach am Boden, bis sie neu umgewandelt sind.
@@ -273,7 +295,9 @@ Zeichnen ein Fließschema; im Plan erscheinen dieselben Verbindungen als Pfeile.
   der Gebäudenavigator die Bauteile, die an den Rohren sitzen, in Fließrichtung
   (Einspeisung → Zähler → Schieber …; bei Abwasser zur Grundleitung hin). Dazu kommen
   „versorgt“-Verbindungen aus dem Zählerbaum des Energiemanagers, wenn das Netz sie nicht
-  schon zeigt. Im Schema sind sie **blau** (Netz) bzw. **violett** (Energiemanager),
+  schon zeigt. **Stromverteiler** werden über ihre Zuleitung verknüpft: Feld **Einspeisung von**
+  (aus der Beschriftung im Starkstromplan) ↔ Feld **Verteiler** eines anderen Bauteils, nur bei
+  eindeutigem Namen. Im Schema sind sie **blau** (Netz), **gelbbraun** (Zuleitung) bzw. **violett** (Energiemanager),
   **gestrichelt** = nur über einen versetzt gezeichneten Schacht verbunden (unsicher);
   in der Karte tragen sie das Zeichen **automatisch**.
 - Sie werden nach jeder Netzberechnung und nach Änderungen an Bauteilen (Lage, Typ,
@@ -337,7 +361,8 @@ automatisch, in dieser Reihenfolge:
 1. von Hand im Bauteil gewählt (**Bearbeiten → Gewerk**),
 2. aus der **Anlage** (bzw. der übergeordneten Anlage); AKS-Anlagen bekommen es aus der
    Kostengruppe im Katalog (41x Sanitär, 42x Heizung, 43x Lüftung, 435 oder „Kälte…“/„Kühl…“
-   im Anlagennamen Kälte, 44x/45x Elektro …); Teilanlagen erben das Gewerk ihrer Anlage,
+   im Anlagennamen Kälte, 44x Elektro, 45x Fernmelde/IT, 48x Gebäudeautomation …); Teilanlagen
+   erben das Gewerk ihrer Anlage,
 3. aus dem **Leitungsnetz**: das Medium der Leitung, an der das Bauteil sitzt (Trinkwasser
    → Sanitär, Heizungsvorlauf → Heizung …); wird nach jeder Netzberechnung aufgefrischt.
    Seit 0.15 erst nach der Anlage – die nächste Leitung ist nicht immer die eigene (ein
@@ -346,7 +371,8 @@ automatisch, in dieser Reihenfolge:
 5. sonst *Sonstige*.
 In der Karte steht das Gewerk mit seiner Herkunft. Anlagen und Bauteiltypen haben eine feste
 Auswahl; alte Freitexte (z. B. „HLS“, „ELT“) wurden beim Update auf 0.11 umgestellt, Kälte-Anlagen
-aus „Lüftung / Kälte“ beim Update auf 0.14.
+aus „Lüftung / Kälte“ beim Update auf 0.14, Fernmelde-Anlagen (Katalog-KG 45x) aus „Elektro“
+beim Update auf 0.16.
 
 ## Daten
 Alles liegt im Add-on-Ordner `/data` (Datenbank, Pläne, Fotos) und ist damit im

@@ -343,8 +343,10 @@ def am_knoten_je_medium(andock: dict[int, list[Andock]], kennung: dict[int, str]
 # ---------------------------------------------------------------------------
 
 #: Kennzeichen automatisch angelegter Verknüpfungen (Spalte ``verknuepfungen.quelle``)
-QUELLE_NETZ, QUELLE_EM = "netz", "em"
-ERSTELLER = {QUELLE_NETZ: "Leitungsnetz", QUELLE_EM: "Energiemanager"}
+QUELLE_NETZ, QUELLE_EM, QUELLE_PLAN = "netz", "em", "plan"
+ERSTELLER = {QUELLE_NETZ: "Leitungsnetz", QUELLE_EM: "Energiemanager", QUELLE_PLAN: "Plan (Zuleitung)"}
+#: Felder der Verteiler (``aks_import``): eigener Name und Name des einspeisenden Verteilers
+FELD_VERTEILER, FELD_EINSPEISUNG = "Verteiler", "Einspeisung von"
 WARTEZEIT_S = 30.0       # nach Bauteil-Änderungen so lange warten, dann neu abgleichen
 FARBEN = ("#1e88e5", "#e53935", "#43a047", "#fb8c00", "#8e24aa", "#00897b", "#c0ca33", "#d81b60",
           "#3949ab", "#6d4c41", "#00acc1", "#fdd835", "#5e35b1", "#7cb342", "#f4511e", "#546e7a")
@@ -489,6 +491,26 @@ def gewuenschte(lage: Lage) -> dict[tuple[int, int], tuple[str, bool]]:
     return out
 
 
+def zuleitungen(conn, gebaeude_id: int) -> dict[tuple[int, int], str]:
+    """{(Einspeisender, Verteiler): Notiz} aus den Feldern „Einspeisung von“ ↔ „Verteiler“
+    (Starkstrom: „03-B1S … Zul. aus 02-B1S-HV“). Nur eindeutige Namen; ohne Treffer nichts."""
+    from .aks_import import verteiler_schluessel
+    namen: dict[str, list[int]] = defaultdict(list)
+    einspeisung: list[tuple[int, str]] = []
+    for r in conn.execute("SELECT id, felder FROM bauteile WHERE gebaeude_id=? AND status<>'entfernt'", (gebaeude_id,)):
+        f = json.loads(r["felder"] or "{}") or {}
+        if n := verteiler_schluessel(f.get(FELD_VERTEILER)):
+            namen[n].append(r["id"])
+        if e := verteiler_schluessel(f.get(FELD_EINSPEISUNG)):
+            einspeisung.append((r["id"], e))
+    out = {}
+    for zu, e in einspeisung:
+        von = namen.get(e, [])
+        if len(von) == 1 and von[0] != zu:
+            out[(von[0], zu)] = f"Zuleitung laut Plan aus {e}"
+    return out
+
+
 def _erreichbar(adj: dict[int, set[int]], von: int, zu: int, tiefe: int = 200) -> bool:
     rand, gesehen = [von], {von}
     for _ in range(tiefe):
@@ -507,7 +529,7 @@ def _erreichbar(adj: dict[int, set[int]], von: int, zu: int, tiefe: int = 200) -
 
 
 def abgleichen(gebaeude_id: int, em_paare: list[tuple[int, int]] | None = None) -> dict:
-    """Automatische Verknüpfungen (``quelle`` netz/em) an den aktuellen Stand anpassen.
+    """Automatische Verknüpfungen (``quelle`` netz/plan/em) an den aktuellen Stand anpassen.
 
     Von Hand angelegte Verknüpfungen (auch gegenläufige) bleiben unangetastet und
     verhindern eine automatische; gelöschte automatische stehen in
@@ -520,7 +542,7 @@ def abgleichen(gebaeude_id: int, em_paare: list[tuple[int, int]] | None = None) 
     soll = gewuenschte(lage)
     namen = {m: v.get("name", m) for m, v in lage.info.get("medien", {}).items()}
     zeit = db.jetzt()
-    neu = entfernt = geaendert = em_neu = em_weg = 0
+    neu = entfernt = geaendert = em_neu = em_weg = plan_neu = plan_weg = 0
     with netz_sperre(gebaeude_id), db.verbindung() as conn:
         conn.execute("BEGIN IMMEDIATE")
         ist = {(r["von_id"], r["zu_id"]): dict(r) for r in conn.execute(
@@ -553,6 +575,26 @@ def abgleichen(gebaeude_id: int, em_paare: list[tuple[int, int]] | None = None) 
                 "VALUES (?,?,?,?,?,?,?)", (von, zu, "versorgt", notiz, ERSTELLER[QUELLE_NETZ], zeit, QUELLE_NETZ))
             ist[(von, zu)] = {"quelle": QUELLE_NETZ}
             neu += 1
+        # Zuleitungen der Verteiler aus dem Plan (Starkstrom), vor dem EM: dessen Kanten nur, wo der Plan nichts sagt
+        plan_soll = zuleitungen(conn, gebaeude_id)
+        for paar, v in list(ist.items()):
+            if v["quelle"] == QUELLE_PLAN and (paar not in plan_soll or paar in aus or von_hand_gegenlaeufig(paar)):
+                conn.execute("DELETE FROM verknuepfungen WHERE id=?", (v["id"],))
+                del ist[paar]
+                plan_weg += 1
+        for (von, zu), notiz in sorted(plan_soll.items()):
+            v = ist.get((von, zu))
+            if v is not None:
+                if v["quelle"] == QUELLE_PLAN and v["notiz"] != notiz:
+                    conn.execute("UPDATE verknuepfungen SET notiz=? WHERE id=?", (notiz, v["id"]))
+                continue
+            if (von, zu) in aus or (zu, von) in ist:
+                continue
+            conn.execute(
+                "INSERT INTO verknuepfungen (von_id, zu_id, art, notiz, erstellt_von, erstellt_am, quelle) "
+                "VALUES (?,?,?,?,?,?,?)", (von, zu, "versorgt", notiz, ERSTELLER[QUELLE_PLAN], zeit, QUELLE_PLAN))
+            ist[(von, zu)] = {"quelle": QUELLE_PLAN}
+            plan_neu += 1
         if em_paare is not None:
             em_soll = {(a, b) for a, b in em_paare if a != b and a in lage.bauteile and b in lage.bauteile}
             for paar, v in list(ist.items()):
@@ -584,6 +626,8 @@ def abgleichen(gebaeude_id: int, em_paare: list[tuple[int, int]] | None = None) 
             "bauteile": len(lage.bauteile), "am_netz": len(lage.andock),
             "netz": sum(d["anzahl"] for d in je_medium.values()), "medien": je_medium,
             "em": sum(1 for v in ist.values() if v.get("quelle") == QUELLE_EM),
+            "plan": sum(1 for v in ist.values() if v.get("quelle") == QUELLE_PLAN),
+            "plan_neu": plan_neu, "plan_entfernt": plan_weg,
             "em_verfuegbar": em_paare is not None,
             "neu": neu, "entfernt": entfernt, "geaendert": geaendert, "em_neu": em_neu, "em_entfernt": em_weg,
             "ausnahmen": len(aus), "einspeisungen": lage.einspeisungen,

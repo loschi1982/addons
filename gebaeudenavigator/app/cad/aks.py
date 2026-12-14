@@ -12,6 +12,12 @@ Blocknamen (die heißen je Planer anders):
 
 Der Worker speichert nur die Rohattribute mit Lage und Handle (``aks.json``);
 zerlegt wird erst beim Import. So wirken Verbesserungen am Zerlegen ohne neue Umwandlung.
+
+**Eingebundene Pläne** (gebundene XREFs, Layer ``<datei>$0$<layer>``): Blöcke und Texte darin
+werden eine Ebene tief mitgelesen (EPH-Starkstrom: die Kennzeichnungen der Unterverteiler stehen
+im eingebundenen Verteilerplan). Handle = ``<Handle der Einfügung>/<Handle im Block>``.
+**Verteiler-Beschriftungen**: Texte auf Layern mit „Verteil…“/„NSHV“ (``beschriftungen``), daraus
+holt der Import Name und Zuleitung eines Verteilers („03-B1S SV-Allg. Zul. aus 02-B1S-HV“).
 """
 
 from __future__ import annotations
@@ -30,6 +36,9 @@ _STLB = re.compile(rf"^([A-Za-z])(\d{{2}}|U\d)(\d{{2,3}}[a-z]?)[-_ ]?((?:[A-Z]{{
 _LEER = {"", "-", "--", "---", "*"}
 _PRAEFIX = re.compile(r"^\d+-")
 MAX_BLOECKE = 50000
+MAX_TEXTE = 5000
+#: Layer mit Verteiler-Beschriftungen (Unterverteiler, Hauptverteiler, NSHV)
+_VERTEILER_LAYER = re.compile(r"verteil|nshv|schaltanlage", re.I)
 
 
 def tag_normal(tag: str) -> str:
@@ -45,39 +54,94 @@ def ist_datenblock(a: dict) -> bool:
     return "STLBNUM" in a or ("BAUTEIL" in a and "PRODUKT" in a)
 
 
-def lese_aks(msp) -> dict:
-    """Kennzeichnungen und Datenblöcke aus den INSERTs des Modellbereichs (oberste Ebene).
+def _attribute(e) -> dict[str, str]:
+    a: dict[str, str] = {}
+    for att in e.attribs:
+        tag = tag_normal(att.dxf.get("tag", ""))
+        if tag and tag not in a:
+            a[tag] = (att.dxf.get("text", "") or "").strip()[:200]
+    return a
 
-    Rückgabe ``{"kennzeichnungen": [...], "datenbloecke": [...]}``, je Eintrag
-    ``{"x", "y", "z", "h" (Handle), "layer", "a" (Attribute, Namen normalisiert)}``
-    in Planeinheiten (z = Höhe über FFB, bei EPH-Datenblöcken die Höhe der Armatur).
+
+def _text(e) -> str:
+    s = e.dxf.get("text", "") if e.dxftype() == "TEXT" else e.plain_text()
+    return " ".join((s or "").split())[:300]
+
+
+def _ist_beschriftung(e, layer: str) -> bool:
+    return e.dxftype() in ("TEXT", "MTEXT") and bool(_VERTEILER_LAYER.search(layer.rsplit("$0$", 1)[-1]))
+
+
+def _gebundene_bloecke(doc) -> set[str]:
+    """Blöcke eingebundener Pläne mit Kennzeichnungen/Datenblöcken oder Verteiler-Beschriftungen."""
+    namen: set[str] = set()
+    if doc is None:
+        return namen
+    for blk in doc.blocks:
+        if blk.name.startswith("*"):
+            continue
+        for e in blk:
+            layer = e.dxf.get("layer", "")
+            if "$0$" in layer and ((e.dxftype() == "INSERT" and e.attribs) or _ist_beschriftung(e, layer)):
+                namen.add(blk.name)
+                break
+    return namen
+
+
+def lese_aks(msp) -> dict:
+    """Kennzeichnungen, Datenblöcke und Verteiler-Beschriftungen aus dem Modellbereich.
+
+    Oberste Ebene plus eine Ebene tief in eingebundenen Plänen (nur Objekte auf ``…$0$…``-Layern).
+    Rückgabe ``{"kennzeichnungen": [...], "datenbloecke": [...], "beschriftungen": [...]}``, je Eintrag
+    ``{"x", "y", "z", "h" (Handle), "layer", "a" (Attribute, Namen normalisiert)}`` bzw. bei
+    Beschriftungen ``"t"`` (Text) statt ``"a"`` – in Planeinheiten (z = Höhe über FFB, bei
+    EPH-Datenblöcken die Höhe der Armatur).
     """
     kennz: list[dict] = []
     daten: list[dict] = []
-    for e in msp.query("INSERT"):
-        if len(kennz) + len(daten) >= MAX_BLOECKE:
-            break
+    texte: list[dict] = []
+
+    def lage(e, h: str, layer: str) -> dict:
+        p = e.dxf.insert
+        return {"x": float(p.x), "y": float(p.y), "z": float(p.z), "h": h, "layer": layer}
+
+    def block(e, h: str, layer: str) -> None:
+        if len(kennz) + len(daten) >= MAX_BLOECKE or not e.attribs:
+            return
+        a = _attribute(e)
+        if ist_kennzeichnung(a):
+            kennz.append({**lage(e, h, layer), "a": a})
+        elif ist_datenblock(a):
+            daten.append({**lage(e, h, layer), "a": a})
+
+    def beschriftung(e, h: str, layer: str) -> None:
+        if len(texte) < MAX_TEXTE and (s := _text(e)):
+            texte.append({**lage(e, h, layer), "t": s})
+
+    gebunden = _gebundene_bloecke(getattr(msp, "doc", None))
+    for e in msp:
         try:
-            attribs = e.attribs
-            if not attribs:
-                continue
-            a: dict[str, str] = {}
-            for att in attribs:
-                tag = tag_normal(att.dxf.get("tag", ""))
-                if tag and tag not in a:
-                    a[tag] = (att.dxf.get("text", "") or "").strip()[:200]
-            if ist_kennzeichnung(a):
-                ziel = kennz
-            elif ist_datenblock(a):
-                ziel = daten
-            else:
-                continue
-            p = e.dxf.insert
-            ziel.append({"x": float(p.x), "y": float(p.y), "z": float(p.z), "h": str(e.dxf.get("handle", "") or ""),
-                         "layer": e.dxf.get("layer", ""), "a": a})
+            layer, h = e.dxf.get("layer", ""), str(e.dxf.get("handle", "") or "")
+            if e.dxftype() == "INSERT":
+                block(e, h, layer)
+                if e.dxf.name in gebunden:
+                    m = e.matrix44()
+                    for k in msp.doc.blocks[e.dxf.name]:
+                        kl = k.dxf.get("layer", "")
+                        if "$0$" not in kl or not ((k.dxftype() == "INSERT" and k.attribs) or _ist_beschriftung(k, kl)):
+                            continue
+                        kopie = k.copy()
+                        kopie.transform(m)
+                        kh = f"{h}/{k.dxf.get('handle', '')}"
+                        if k.dxftype() == "INSERT":
+                            block(kopie, kh, kl)
+                        else:
+                            beschriftung(kopie, kh, kl)
+            elif _ist_beschriftung(e, layer):
+                beschriftung(e, h, layer)
         except Exception:  # einzelne kaputte Blöcke überspringen
             continue
-    return {"kennzeichnungen": kennz, "datenbloecke": daten}
+    return {"kennzeichnungen": kennz, "datenbloecke": daten, "beschriftungen": texte}
 
 
 # ---------------------------------------------------------------------------
@@ -100,7 +164,9 @@ def _stufe(code: str, nr: str) -> str:
 
 def ort_text(bereich: str, etage: str, raum: str) -> str:
     """Ort aus den drei Teilen, Etage vereinheitlicht (``001`` -> ``01``, ``u2`` -> ``U2``)."""
-    bereich, etage, raum = (bereich or "").strip().upper(), (etage or "").strip().upper(), (raum or "").strip()
+    # EPH-Starkstrom schreibt „-A-“ / „-07“ (Rahmen-Striche aus dem Blockfeld)
+    bereich, etage = (bereich or "").strip(" -").upper(), (etage or "").strip(" -").upper()
+    raum = (raum or "").strip(" -")
     if etage.isdigit():
         etage = f"{int(etage):02d}"
     if not (bereich and etage and raum):

@@ -41,7 +41,7 @@ import numpy as np
 
 from .aks import aus_stlb, stufen
 from .geometrie_format import Transformation, lade_netz
-from .medien import KANAL_KLASSE, beschreibung, medium as medium_von
+from .medien import KANAL_KLASSE, beschreibung, medium as medium_von, nur_ebene
 
 #: Stand der Verbindungsregeln – geht in die Prüfsumme des Netzes ein, damit ein Update mit neuen
 #: Regeln das berechnete Netz als veraltet meldet (2: Luftkanäle über die Decke, 0.15)
@@ -201,6 +201,8 @@ def lade_teile(auftrag: dict) -> tuple[Teile, list[dict], list[int]]:
                 rolle = rollen.get(layer)
                 geraet = bool(GERAET.search(layer)) and rolle != "aus"
                 med = (medium_von(layer) or "sonstige") if rolle == "leitung" else None
+                if nur_ebene(med):          # Ebene je Kostengruppe (Starkstrom …): kein Leitungsnetz
+                    med = None
                 if med is None and not geraet:
                     continue
                 p = netz["punkte"][netz["start"][k]:netz["start"][k + 1]]

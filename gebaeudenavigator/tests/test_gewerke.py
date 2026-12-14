@@ -151,6 +151,8 @@ def test_migration_v7_kaelte_eigenes_gewerk(daten):
     if not conn.execute("SELECT 1 FROM gebaeude").fetchone():
         conn.execute("INSERT INTO gebaeude (name, kurz, erstellt_am) VALUES ('Test', 'T', '2026-01-01')")
     conn.execute("INSERT INTO aks_katalog (art, anlage, kuerzel, name, kg) VALUES ('anlage', 'KVA', 'KVA', 'Kühlwasser', '435')")
+    conn.execute("INSERT INTO aks_katalog (art, anlage, kuerzel, name, kg) VALUES ('anlage', 'NET', 'NET', 'Datennetz', '457')")
+    conn.execute("INSERT INTO aks_katalog (art, anlage, kuerzel, name, kg) VALUES ('anlage', 'STR', 'STR', 'Strom', '444')")
     gid = conn.execute("SELECT id FROM gebaeude ORDER BY id").fetchone()[0]
     def anlage(name, gewerk, eltern=None, aks=None):
         return conn.execute("INSERT INTO anlagen (gebaeude_id, name, gewerk, eltern_id, aks) VALUES (?,?,?,?,?)",
@@ -162,12 +164,16 @@ def test_migration_v7_kaelte_eigenes_gewerk(daten):
     r = anlage("Zuluftanlage", "rlt")
     kuehler = anlage("Kühler", "rlt", r)
     w = anlage("Trinkwasser", "san")
+    net = anlage("NET001 Datennetz", "elt", aks="NET001")        # v8: KG 457 -> Fernmelde, Teilanlage zieht nach
+    net_t = anlage("Etagenverteiler", "elt", net)
+    strom = anlage("STR001 Strom", "elt", aks="STR001")
     conn.commit()
     conn.close()
-    assert db.init_db() == 7
+    assert db.init_db() == 8
     with db.verbindung() as c:
         g = dict(c.execute("SELECT id, gewerk FROM anlagen").fetchall())
     assert [g[i] for i in (k, kreis, pumpe, kva, r, kuehler, w)] == ["klt", "klt", "klt", "klt", "rlt", "rlt", "san"]
+    assert [g[i] for i in (net, net_t, strom)] == ["fm", "fm", "elt"]
 
 
 def test_aks_import_teilanlage_erbt_gewerk():
@@ -198,3 +204,16 @@ def test_luft_vorgabe_beim_andocken():
         {"id": 12, "typ_id": 2, "anlage_id": 3},                   # Anlagen im Kreis: endet trotzdem
     ], typen, anlagen)
     assert v == {10: (True, "abluft"), 11: (False, None), 12: (True, None)}
+
+
+def test_fernmelde_und_kostengruppen_ebenen():
+    from app import gewerke
+    assert gewerke.aus_kg("451") == "fm" and gewerke.aus_kg("444") == "elt" and gewerke.aus_kg("482") == "msr"
+    assert gewerke.normalisiere("Fernmelde") == "fm" and gewerke.normalisiere("450") == "fm"
+    assert gewerke.normalisiere("440") == "elt"
+    assert gewerke.MEDIUM_GEWERK["kg445s"] == "elt" and gewerke.MEDIUM_GEWERK["kg457"] == "fm"
+    assert gewerke.MEDIUM_GEWERK["kg480"] == "msr"
+    assert gewerke.ART_GEWERK["tga-fm"] == "fm" and gewerke.ART_GEWERK["tga-msr"] == "msr"
+    # Starkstromplan mit Fernmelde-Layer trägt beide Gewerke
+    assert gewerke.fuer_plan("tga-elt", {"H_445_BELEUCHTUNG": "leitung", "W_452_KLINGEL": "leitung",
+                                          "A-WA-CONC": "aus"}) == ["elt", "fm"]

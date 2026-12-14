@@ -14,6 +14,12 @@ in Kälteplänen auch Saug-/Flüssigkeits-/Druckleitung ``SL``/``FL``/``DL`` neb
 
 Lüftung nach Luftart (EPH: ``K_432_ZULUFT``, ``H_431_AUSSENLUFT``, ``A_431_ABLUFT-FORTLUFT``,
 ``K_431_ENTRAUCHUNG``); Entrauchungszonen (``…ENTRAUCHUNGSZONEN``) sind Umrisse, kein Kanal.
+
+Starkstrom, Fernmelde und Gebäudeautomation (KG 44x, 45x, 48x) haben keine Medien, sondern
+**je Kostengruppe eine Ebene** (``kg444``, ``kg445`` …; EPH: ``H_445_BELEUCHTUNG``,
+``K_444_INSTALLATIONSGERAETE``, ``A_444_VERLEGESYSTEME``). Die Kostengruppe geht vor allen
+Namensgliedern; Sicherheitsbeleuchtung (``…_445_SICHERHEITSBEL``) ist eine eigene Ebene.
+Diese Ebenen sind nur Anzeige – kein Leitungsnetz (``nur_ebene``).
 """
 
 from __future__ import annotations
@@ -52,6 +58,41 @@ MEDIEN: dict[str, tuple[str, str, frozenset[str]]] = {
 }
 SONSTIGE = ("sonstige", "Sonstige Leitung", "#546e7a")
 
+#: Ebenen je Kostengruppe (DIN 276) für Starkstrom, Fernmelde, Gebäudeautomation: KG -> (Name, Farbe).
+#: Fehlt eine KG, gilt „…9 sonstiges“ der Gruppe; „445s“ = Sicherheitsbeleuchtung.
+KG_EBENEN: dict[str, tuple[str, str]] = {
+    "440": ("440 Starkstrom allgemein", "#8d6e63"),
+    "441": ("441 Hoch-/Mittelspannung", "#c62828"),
+    "442": ("442 Eigenstromversorgung", "#ef6c00"),
+    "443": ("443 NS-Schaltanlagen", "#6a1b9a"),
+    "444": ("444 NS-Installation", "#1565c0"),
+    "445": ("445 Beleuchtung", "#f9a825"),
+    "445s": ("445 Sicherheitsbeleuchtung", "#2e7d32"),
+    "446": ("446 Blitzschutz/Erdung", "#5d4037"),
+    "449": ("449 Starkstrom sonstiges", "#78909c"),
+    "450": ("450 Fernmelde allgemein", "#8d6e63"),
+    "451": ("451 Telekommunikation", "#00838f"),
+    "452": ("452 Such-/Signalanlagen", "#ad1457"),
+    "453": ("453 Zeitdienst", "#795548"),
+    "454": ("454 Elektroakustik", "#3949ab"),
+    "455": ("455 Antennen/AV", "#00897b"),
+    "456": ("456 Gefahrenmelde/Alarm", "#d32f2f"),
+    "457": ("457 Übertragungsnetze", "#455a64"),
+    "459": ("459 Fernmelde sonstiges", "#78909c"),
+    "480": ("480 Gebäudeautomation", "#6a3fa0"),
+    "481": ("481 Automationssysteme", "#5e35b1"),
+    "482": ("482 Schaltschränke/Leistungsteile", "#8e24aa"),
+    "483": ("483 Zentrale Einrichtungen", "#3949ab"),
+    "484": ("484 Raumautomation", "#00897b"),
+    "485": ("485 Übertragungsnetze", "#455a64"),
+    "489": ("489 Gebäudeautomation sonstiges", "#78909c"),
+}
+for _kg, (_name, _farbe) in KG_EBENEN.items():
+    MEDIEN[f"kg{_kg}"] = (_name, _farbe, frozenset())
+#: Kostengruppen mit Ebene statt Medium (Starkstrom, Fernmelde, Gebäudeautomation)
+_EBENEN_KG = re.compile(r"^4[458]\d$")
+_SICHERHEITSBEL = ("SICHERHEITSBEL", "NOTBEL", "NOTLICHT")
+
 #: CATS-Klassen der Lüftung (Kanäle, Formstücke, Klappen). Anzeige: immer Umriss/Kasten
 #: (``dxf_lesen``); Netz: Geschossübergang über den Querschnitt (``rohrnetz``)
 KANAL_KLASSE = re.compile(r"^(CATS_LUFT_|CTS_AIR_|CTS_CLLUFT_)", re.I)
@@ -70,9 +111,29 @@ _KAELTEMITTEL_LTG = frozenset({"SL", "FL", "DL"})   # Saug-, Flüssigkeits-, Dru
 _VL, _RL = MEDIEN["hzg_vl"][2], MEDIEN["hzg_rl"][2]
 
 
+def kg_ebene(liste: list[str]) -> str | None:
+    """Ebene je Kostengruppe (``kg445`` …) aus den Namensgliedern; None ohne KG 44x/45x/48x."""
+    for g in liste:
+        if _EBENEN_KG.match(g):
+            if g == "445" and any(x.startswith(_SICHERHEITSBEL) or x in ("SIBE", "SIBEL") for x in liste):
+                return "kg445s"
+            return f"kg{g}" if g in KG_EBENEN else f"kg{g[:2]}9"
+    return None
+
+
+def nur_ebene(schluessel: str | None) -> bool:
+    """Ebene je Kostengruppe: nur Anzeige, kein Leitungsnetz."""
+    return bool(schluessel) and schluessel.startswith("kg")
+
+
 def medium(layer: str) -> str | None:
-    """Schlüssel des Mediums oder None, wenn der Name keins verrät."""
-    liste = glieder(layer)
+    """Schlüssel des Mediums (bzw. der KG-Ebene) oder None, wenn der Name keins verrät.
+
+    Bei eingebundenen Plänen (``<datei>$0$<layer>``) zählt nur der Layer.
+    """
+    liste = glieder((layer or "").rsplit("$0$", 1)[-1])
+    if (kg := kg_ebene(liste)) is not None:
+        return kg
     teile = set(liste)
     if any(g.startswith("BEGLEIT") for g in teile):
         return None                                  # Begleitheizung = elektrisches Heizband

@@ -18,7 +18,8 @@ from ..config import get_settings
 router = APIRouter(prefix="/api")
 
 MAX_PLAN_BYTES = 150 * 1024 * 1024
-_ARTEN = {"architektur", "tga-san", "tga-hzg", "tga-klt", "tga-hls", "tga-elt", "tga-rlt", "sonstiges"}
+_ARTEN = {"architektur", "tga-san", "tga-hzg", "tga-klt", "tga-hls", "tga-elt", "tga-fm", "tga-msr", "tga-rlt",
+          "sonstiges"}
 
 
 def _plan_dict(row, mit_meta: bool = False) -> dict:

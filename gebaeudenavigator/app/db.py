@@ -304,9 +304,29 @@ UPDATE anlagen SET gewerk = 'klt'
 """
 
 
+def _v8() -> str:
+    """v8: Fernmelde/IT ist ein eigenes Gewerk (``fm``, KG 450), vorher Teil von „Elektro“.
+
+    Oberste Anlagen mit Katalog-KG 45x werden ``fm``, ihre Teilanlagen mit ``elt`` ziehen nach.
+    Bauteiltypen bleiben (der Typ ist nur Rückfall nach Anlage und Netz).
+    """
+    return """
+UPDATE anlagen SET gewerk = 'fm'
+ WHERE gewerk = 'elt' AND eltern_id IS NULL AND EXISTS (
+    SELECT 1 FROM aks_katalog k WHERE k.art = 'anlage' AND k.kuerzel = substr(anlagen.aks, 1, 3)
+       AND k.kg LIKE '45%');
+UPDATE anlagen SET gewerk = 'fm'
+ WHERE gewerk = 'elt' AND id IN (
+    WITH RECURSIVE fm(id) AS (
+        SELECT id FROM anlagen WHERE gewerk = 'fm'
+        UNION SELECT a.id FROM anlagen a JOIN fm ON a.eltern_id = fm.id)
+    SELECT id FROM fm);
+"""
+
+
 def migrationen() -> list[str]:
     """Liste der Migrationsskripte; Index i hebt von Version i auf i+1."""
-    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5, _v6(), _v7()]
+    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5, _v6(), _v7(), _v8()]
 
 
 def jetzt() -> str:

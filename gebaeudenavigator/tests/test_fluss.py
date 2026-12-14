@@ -80,6 +80,46 @@ def test_verknuepfungen_aus_dem_netz(client, ohne_timer):
     assert (vor, zaehler) not in _netz_paare(client, gid)
 
 
+def test_zuleitungen_der_verteiler_aus_dem_plan(client, ohne_timer):
+    """Starkstrom: Feld „Einspeisung von“ ↔ „Verteiler“ (aus der Beschriftung im Plan) →
+    automatische „versorgt“-Verknüpfungen mit Quelle „plan“; Hand hat Vorrang, gelöschte kommen nicht wieder."""
+    gid, gs, zaehler = _anlegen(client, None)
+    typ = next(t["id"] for t in client.get("/api/typen").json() if t["schluessel"] == "uv")
+
+    def uv(name, felder, x):
+        r = client.post("/api/bauteile", json={"name": name, "typ_id": typ, "geschoss_id": gs[1], "x": x, "y": 9.0,
+                                               "z": 1.0, "zugang": "frei", "felder": felder})
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    hv = uv("HV", {"Verteiler": "00-A1A-HV"}, 1)
+    a1 = uv("UV A1", {"Verteiler": "00-A1A", "Einspeisung von": "00-a1a-hv"}, 2)
+    a2 = uv("UV A2", {"Verteiler": "UV-00-A2A", "Einspeisung von": "UV 00-A1A"}, 3)
+    uv("UV fremd", {"Verteiler": "00-B1A", "Einspeisung von": "00-X9X"}, 4)          # Einspeisung unbekannt
+    d1 = uv("doppelt 1", {"Verteiler": "00-D1A"}, 5)
+    uv("doppelt 2", {"Verteiler": "00-D1A"}, 6)
+    uv("hinter doppelt", {"Einspeisung von": "00-D1A"}, 7)                           # Name nicht eindeutig
+    client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": zaehler})
+    assert _warte_netz(client, gid)["zustand"] == "aktuell"
+
+    erg = client.post("/api/netz/verknuepfungen", json={"gebaeude_id": gid}).json()
+    assert erg["plan"] == 2 and erg["plan_neu"] == 2
+    paare = {k: v for k, v in _netz_paare(client, gid).items() if v["quelle"] == "plan"}
+    assert set(paare) == {(hv, a1), (a1, a2)} and "00-A1A-HV" in paare[(hv, a1)]["notiz"]
+    erg = client.post("/api/netz/verknuepfungen", json={"gebaeude_id": gid}).json()
+    assert (erg["plan_neu"], erg["plan_entfernt"]) == (0, 0)
+
+    # gelöscht → Ausnahme; von Hand gegenläufig → automatische fällt weg; Feld geändert → nachgeführt
+    assert client.delete(f"/api/verknuepfungen/{paare[(hv, a1)]['id']}").status_code == 200
+    assert client.post("/api/verknuepfungen", json={"von_id": a2, "zu_id": a1, "art": "versorgt"}).status_code == 201
+    v = client.get(f"/api/bauteile/{d1}").json()["version"]
+    assert client.patch(f"/api/bauteile/{d1}", json={"version": v, "felder": {"Verteiler": "00-D9A"}}).status_code == 200
+    erg = client.post("/api/netz/verknuepfungen", json={"gebaeude_id": gid}).json()
+    paare = _netz_paare(client, gid)
+    assert (hv, a1) not in paare and (a1, a2) not in paare and paare[(a2, a1)]["quelle"] is None
+    assert erg["plan"] == 1                               # „hinter doppelt“ hängt jetzt eindeutig an 00-D1A
+
+
 def test_einspeisung_dreht_die_fliessrichtung(client, ohne_timer):
     gid, gs, zaehler = _anlegen(client, None)
     hinter = _schieber(client, gs[1], 4.5, 0.0, "Schieber EG")

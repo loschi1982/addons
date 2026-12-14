@@ -56,6 +56,18 @@ from conftest import warte_auf_plan
     ("X_431_UMLUFT", "umluft"),
     ("K_431_ENTRAUCHUNG_5mm", "entrauchung"),
     ("K_431_ENTRAUCHUNGSZONEN", None),         # Zonen-Umrisse, kein Kanal
+    # Starkstrom/Fernmelde/GA: Ebene je Kostengruppe, KG vor allen Namensgliedern
+    ("H_445_BELEUCHTUNG", "kg445"),
+    ("A_445_SICHERHEITSBEL", "kg445s"),
+    ("G_445_SICHERHEITSBEL-VERTEILER", "kg445s"),
+    ("K_444_INSTALLATIONSGERAETE", "kg444"),
+    ("K_444_FUSSBODENTANK-TW", "kg444"),      # „TW“ wäre sonst Trinkwasser
+    ("A_443_NSHV-STARKSTROM-allgemein", "kg443"),
+    ("X_447_IRGENDWAS", "kg449"),             # unbekannte KG -> sonstiges der Gruppe
+    ("A_456_BRANDMELDE", "kg456"),
+    ("H_480_Feldgeraete", "kg480"),
+    ("Verteilerplan$0$K_444_UNTERVERTEILER-AV", "kg444"),   # eingebundener Plan: nur der Layer zählt
+    ("439_LUD_Beleuchtung", None),
     ("SWP-Raumstempel", None),        # „SW“ nur als eigenes Namensglied
     ("A-WA-CONC", None),
     ("000_CAFM", None),
@@ -65,7 +77,10 @@ def test_medium_aus_layername(layer, erwartet):
 
 
 def test_tga_layer_und_beschreibung():
+    from app.cad.medien import nur_ebene
     assert ist_tga_layer("A_411_OBJEKT") and ist_tga_layer("K_412_TWK")
+    assert beschreibung("kg445s") == {"name": "445 Sicherheitsbeleuchtung", "farbe": "#2e7d32"}
+    assert nur_ebene("kg444") and not nur_ebene("twk") and not nur_ebene(None)
     assert not ist_tga_layer("000_BLO_AKS_KN_S") and not ist_tga_layer("A-WA-CONC")
     assert beschreibung("twk") == {"name": "Trinkwasser kalt", "farbe": "#2e7d32"}
     assert beschreibung("gibtsnicht")["name"] == "Sonstige Leitung"
@@ -94,6 +109,28 @@ def test_tga_layer_und_beschreibung():
 ])
 def test_layer_vorschlag_tga(layer, anzahl, erwartet):
     assert schlage_vor_tga(layer, anzahl, False) == erwartet
+
+
+@pytest.mark.parametrize("layer, art, erwartet", [
+    ("H_445_BELEUCHTUNG", "tga-elt", "leitung"),
+    ("K_444_INSTALLATIONSGERAETE", "tga-elt", "leitung"),       # Geräte sind hier die Ebene, nicht grau
+    ("A_444_INSTALLATIONSGERAETE-TEXT", "tga-elt", "aus"),
+    ("G_440_Kommentare und Fragen", "tga-elt", "aus"),
+    ("W_444_INSTALLATION-BEM", "tga-elt", "aus"),
+    ("A_431_RWA-INSTALLATION", "tga-elt", "linie"),             # fremde KG ohne Medium bleibt grau
+    # eingebundener Verteilerplan: eigene KG an, fremde KG und Architektur aus
+    ("XY-07-Verteilerplan$0$K_444_UNTERVERTEILER-AV", "tga-elt", "leitung"),
+    ("XY-07-Verteilerplan$0$A_443_NSHV-STARKSTROM-allgemein", "tga-elt", "leitung"),
+    ("XY-07-Verteilerplan$0$A_444_VERLEGESYSTEME-TEXT", "tga-elt", "aus"),
+    ("XY-07-Verteilerplan$0$A_451_TELEKOMMUNIKATION", "tga-elt", "aus"),
+    ("XY-07-Verteilerplan$0$A_451_TELEKOMMUNIKATION", "tga-fm", "leitung"),
+    ("XY-07-Verteilerplan$0$A-WA-CONC", "tga-elt", "aus"),
+    ("XY-07-Verteilerplan$0$412_inv-h-mrlv-Wasser Saniobjekte", "tga-san", "aus"),   # Architekt, kein Planer-Layer
+    ("XY-07-Verteilerplan$0$K_444_UNTERVERTEILER-AV", "tga-san", "aus"),
+    ("XY-07-Verteilerplan$0$K_444_UNTERVERTEILER-AV", None, "aus"),
+])
+def test_layer_vorschlag_kostengruppen(layer, art, erwartet):
+    assert schlage_vor_tga(layer, {"LINE": 10, "INSERT": 3}, False, None, art) == erwartet
 
 
 def test_layer_vorschlag_tga_ausgeschaltet():

@@ -8,10 +8,10 @@ import { anlagenBaum, anlageFormular, gewerkWahl, gewerkName } from './anlagen.j
 
 const ROLLEN = [['wand', 'Wand (3D hochziehen)'], ['linie', 'Linie'], ['detail', 'Detail (nur aktives Geschoss)'], ['aus', 'ausblenden']];
 // TGA-Pläne: keine Wände (die kommen aus dem Architekturplan), dafür Leitungen farbig nach Medium
-const ROLLEN_TGA = [['leitung', 'Leitung (farbig)'], ['linie', 'Linie (grau)'], ['detail', 'Detail (blass)'], ['aus', 'ausblenden']];
+const ROLLEN_TGA = [['leitung', 'Leitung/Ebene (farbig)'], ['linie', 'Linie (grau)'], ['detail', 'Detail (blass)'], ['aus', 'ausblenden']];
 const ARTEN = [['architektur', 'Architektur'], ['tga-san', 'TGA Sanitär (Wasser/Gas)'], ['tga-hzg', 'TGA Heizung'],
-  ['tga-klt', 'TGA Kälte'], ['tga-rlt', 'TGA Lüftung'], ['tga-elt', 'TGA Elektro'], ['tga-hls', 'TGA Heizung/Lüftung/Sanitär'],
-  ['sonstiges', 'Sonstiges']];
+  ['tga-klt', 'TGA Kälte'], ['tga-rlt', 'TGA Lüftung'], ['tga-elt', 'TGA Elektro (Starkstrom)'], ['tga-fm', 'TGA Fernmelde/IT'],
+  ['tga-msr', 'TGA Gebäudeautomation'], ['tga-hls', 'TGA Heizung/Lüftung/Sanitär'], ['sonstiges', 'Sonstiges']];
 const STATUS = { neu: ['wartet', 'laeuft'], laeuft: ['wird umgewandelt …', 'laeuft'], fertig: ['fertig', 'ok'], fehler: ['Fehler', 'fehler'] };
 // Plansatz Laeiszhalle (Übersichtsgrundrisse UG 3 … DG); Höhen nur geschätzt
 const VORLAGE = [
@@ -318,7 +318,7 @@ function verknuepfungsAbschnitt(st, em, ziel) {
   const ableiten = knopf('Jetzt ableiten', async () => mitSperre(ableiten, async () => {
     try {
       const erg = await api.post('/api/netz/verknuepfungen', { gebaeude_id: app.z.gebaeude.id });
-      toast(`Verknüpfungen: ${erg.neu} neu, ${erg.entfernt} entfernt${erg.em_neu ? `, ${erg.em_neu} aus dem EM` : ''}.`);
+      toast(`Verknüpfungen: ${erg.neu} neu, ${erg.entfernt} entfernt${erg.plan_neu ? `, ${erg.plan_neu} Zuleitungen` : ''}${erg.em_neu ? `, ${erg.em_neu} aus dem EM` : ''}.`);
       await app.ladeVerknuepfungen();
       zeigePlaene(ziel);
     } catch (e) { fehler(e); }
@@ -328,7 +328,8 @@ function verknuepfungsAbschnitt(st, em, ziel) {
     : em.erreichbar ? `verbunden, ${em.zaehler} Zähler` : `nicht erreichbar – ${em.fehler || ''}`;
   return abschnitt('Verknüpfungen aus dem Netz',
     el('p', { class: 'hinweistext', text: 'Aus der Fließrichtung im Leitungsnetz entstehen „versorgt“-Verknüpfungen zwischen den Bauteilen '
-      + '(Schema, „Was sperrt das ab?“, „Was hängt dran?“), dazu die Unter-/Hauptzähler aus dem Energiemanager. Sie werden nach '
+      + '(Schema, „Was sperrt das ab?“, „Was hängt dran?“), dazu die Zuleitungen der Stromverteiler aus dem Plan '
+      + '(Feld „Einspeisung von“) und die Unter-/Hauptzähler aus dem Energiemanager. Sie werden nach '
       + 'jeder Netzberechnung und nach Änderungen an Bauteilen automatisch nachgeführt. Von Hand angelegte Verknüpfungen bleiben '
       + 'unberührt; gelöschte automatische kommen nicht wieder. Die Fließrichtung beginnt am Verteiler (bzw. tiefsten Punkt) – '
       + 'oder an einem Bauteil, das im „Bereich dahinter“ als Einspeisung festgelegt ist.' }),
@@ -336,6 +337,7 @@ function verknuepfungsAbschnitt(st, em, ziel) {
       el('dt', { text: 'Stand' }), el('dd', { text: v ? `${datum(v.zeit)}${st.abgleich_geplant ? ' (Abgleich geplant)' : ''}` : (st.abgleich_geplant ? 'Abgleich geplant' : 'noch nicht abgeleitet') }),
       v ? [el('dt', { text: 'Bauteile am Netz' }), el('dd', { text: `${v.am_netz} von ${v.bauteile}` }),
         el('dt', { text: 'Aus dem Netz' }), el('dd', { text: `${v.netz}${medien.length ? ` (${medien.map((m) => `${m.name} ${m.anzahl}${m.unsicher ? `, davon ${m.unsicher} unsicher` : ''}`).join(' · ')})` : ''}` }),
+        v.plan ? [el('dt', { text: 'Zuleitungen (Plan)' }), el('dd', { text: String(v.plan) })] : null,
         el('dt', { text: 'Aus dem EM' }), el('dd', { text: v.em_verfuegbar ? String(v.em) : `${v.em} (EM beim letzten Abgleich nicht verfügbar)` }),
         v.ausnahmen ? [el('dt', { text: 'Gelöscht' }), el('dd', { text: `${v.ausnahmen} automatische Verknüpfungen von Hand gelöscht` })] : null] : null,
       st.einspeisungen?.length ? [el('dt', { text: 'Einspeisungen' }), el('dd', {}, st.einspeisungen.map((b, i) => [i ? ', ' : '',
@@ -613,7 +615,9 @@ async function zeigeAks(ziel) {
       : el('p', { class: 'warnung', text: 'Keine aktiven TGA-Pläne. Unter „Geschosse & Pläne“ je Geschoss den TGA-Plan mit passender Art (z. B. „TGA Sanitär“) hochladen.' });
 
     const zahlen = el('table', { class: 'tabelle' }, el('tbody', {},
-      [['anlagen', 'Anlagen'], ['teilanlagen', 'Teilanlagen'], ['bauteile', 'Bauteile mit AKS'], ['armaturen', 'Armaturen ohne AKS']]
+      [['anlagen', 'Anlagen'], ['teilanlagen', 'Teilanlagen'], ['bauteile', 'Bauteile mit AKS'], ['armaturen', 'Armaturen ohne AKS'],
+        ['verteiler', 'Stromverteiler ohne AKS']]
+        .filter(([k]) => k !== 'verteiler' || Object.keys(v.zahlen[k] || {}).length)
         .map(([k, t]) => el('tr', {}, el('th', { text: t }), el('td', { text: zahlText(v.zahlen[k]) })))));
 
     const produktListe = el('ul', { class: 'liste' }, v.produkte.length ? v.produkte.map((p) => {
@@ -636,7 +640,8 @@ async function zeigeAks(ziel) {
       const z = v.zahlen;
       const n = (k) => (z[k]?.neu || 0);
       if (!confirm(`Import ausführen?\n\n${n('anlagen')} Anlagen, ${n('teilanlagen')} Teilanlagen, ${n('bauteile')} Bauteile mit AKS `
-        + `und ${n('armaturen')} Armaturen werden neu angelegt; vorhandene behalten Lage und eigene Angaben.`)) return;
+        + `und ${n('armaturen')} Armaturen${n('verteiler') ? ` sowie ${n('verteiler')} Stromverteiler ohne AKS` : ''} werden neu angelegt; `
+        + 'vorhandene behalten Lage und eigene Angaben.')) return;
       lauf(true, ev.currentTarget);
     }, 'primaer');
 
@@ -647,6 +652,7 @@ async function zeigeAks(ziel) {
         v.typen_neu.length ? el('p', { class: 'hinweistext', text: `Neue Bauteiltypen: ${v.typen_neu.join(', ')}` }) : null,
         v.hoehen ? el('p', { class: 'hinweistext', text: `Höhe aus dem Plan: ${zahl(v.hoehen, 0)} Bauteile (von Hand gesetzte Höhen bleiben).` }) : null,
         v.zaehler_am_symbol ? el('p', { class: 'hinweistext', text: `Zähler am Symbol: ${zahl(v.zaehler_am_symbol, 0)} Zähler standen nur als Kennzeichnung im Plan und sitzen jetzt auf dem Zählersymbol daneben.` }) : null,
+        v.verteiler_beschriftet ? el('p', { class: 'hinweistext', text: `Stromverteiler: ${zahl(v.verteiler_beschriftet, 0)} Verteiler mit AKS haben Namen und Zuleitung aus der Beschriftung daneben (Felder „Verteiler“, „Einspeisung von“ → „versorgt“-Verknüpfungen).` }) : null,
         v.am_bauteil ? el('p', { class: 'hinweistext', text: `Bauteile am Plan-Objekt: ${zahl(v.am_bauteil, 0)} Bauteile (Klappen, Ventilatoren …) standen nur als Kennzeichnung im Plan und sitzen jetzt auf dem Objekt daneben, mit dessen Höhe.` }) : null,
         el('h4', { text: 'Pläne' }), plaene,
         anlagen ? el('h4', { text: 'Anlagen' }) : null, anlagen,

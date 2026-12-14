@@ -196,7 +196,8 @@ gebaeudenavigator/
     (in `jobs._konvertiere` nach der Umwandlung, überschreibt `vorschlag` in meta.json):
     TGA-Layer = Namensglied KG `41x…48x` oder Medium (`cad/medien.py`, Reihenfolge =
     Vorrang, `FETT` allein zählt nicht – „fette Linie“); `_ISO`, Text/Bemaßung,
-    Strangbezeichnung, `…$0$…` (gebundene Fremd-XREFs) → aus; Objekt/Gerät/NovaObj → linie.
+    Strangbezeichnung, `…$0$…` (gebundene Fremd-XREFs) → aus (seit 0.16 außer Planer-Layern der
+    eigenen KG, s. 29); Objekt/Gerät/NovaObj → linie.
     **EPH-Proxys**: Ersatzgrafik je Rohrstück ist ein **Polyface-Netz** (Zylindermantel,
     z = Höhe über FFB in mm), kein Linienzug. `netz_draufsicht` (nur innerhalb von Proxys,
     `_Leser.im_proxy`; andere Netze bleiben ignoriert): SVD-Hauptachse, Radien gleich →
@@ -323,8 +324,8 @@ gebaeudenavigator/
 23. **Gewerke + Ebenen** (0.11.0, Migration v6): Rico – mit weiteren Gewerken war in 3D
     nichts mehr zu erkennen (Pin-Wald über allen Etagen, alle Leitungen, Geschoss-Chips).
     `gewerke.py` ist die einzige Quelle (Szene liefert `gewerke`, `medien_gewerk`,
-    `art_gewerk` an den Browser): Schlüssel `san hzg rlt klt elt foer nutz msr bau sonst`
-    (DIN-276-KG 41…48). Freitexte wurden per `sql_normalisiere` (dieselben Regeln wie
+    `art_gewerk` an den Browser): Schlüssel `san hzg rlt klt elt fm foer nutz msr bau sonst`
+    (DIN-276-KG 41…48; `fm` Fernmelde/IT seit 0.16, s. 29). Freitexte wurden per `sql_normalisiere` (dieselben Regeln wie
     `normalisiere`, Test vergleicht beide) umgestellt, **HLS → san** (Bestand war Wasser);
     AKS-Anlagen bekommen das Gewerk aus `aks_katalog.kg`. Wirksames Gewerk je Bauteil
     (`fuer_bauteil`, `Zuordnung`): `bauteile.gewerk` (Hand) > Anlage (geerbt, zyklensicher) >
@@ -459,6 +460,40 @@ gebaeudenavigator/
     Offen: Heizung hat keinen Hauptzähler-Bereich (72 WMZ alle Wurzeln, an RLT-Erhitzern); Kälte-Hauptzähler
     erreicht 8272 von 8633 Teilen nur über einen unsicheren Schachtübergang (Stelle nicht gesucht).
 
+29. **Starkstrom: Ebenen je Kostengruppe, Verteiler, Zuleitungen** (0.16.0, Migration v8, Rico: „jede
+    Kostengruppe sollte auf einem eigenen Layer liegen“). EPH-Plansatz `440 Starkstrom/DWG` (29 DWG, ~20–35 s
+    je Plan lokal): Layer `<Bereich>_<KG>_<Thema>` (`H_445_BELEUCHTUNG`, `A_445_SICHERHEITSBEL`,
+    `K_444_INSTALLATIONSGERAETE`, `…_EIB-INSTALLATION`), **keine Proxys** → kein Netz, keine Höhen.
+    **Ebenen je KG** (`medien.KG_EBENEN`, Schlüssel `kg441`…`kg489`, `kg445s` = Sicherheitsbeleuchtung
+    – Rico wollte sie getrennt): `medien.medium` prüft KG 44x/45x/48x **vor** den Medium-Gliedern (sonst
+    machte „TW“ in einem Elektro-Layer Trinkwasser), unbekannte KG → „…9 sonstiges“. Rolle `leitung` auch
+    für Geräte-Layer (Leuchten, Steckdosen sind dort die Ebene); `nur_ebene` → `rohrnetz` nimmt sie nicht.
+    Gewerk aus der KG (`MEDIUM_GEWERK`), Client: `KG_GEWERKE` → „Plan-Ebenen“/„Kostengruppen“ statt
+    „Leitungen“, Reihenfolge nach Name. **Fernmelde/IT** eigenes Gewerk `fm` (KG 45x, Rico), v8 stellt
+    Anlagen mit Katalog-KG 45x (+ Teilanlagen) von `elt` um; Planarten `tga-fm`, `tga-msr` neu.
+    **Eingebundener Verteilerplan**: jeder Geschossplan enthält den gebundenen XREF `HTS-…-Verteilerplan`
+    (NSHV 443, Unterverteiler/Trassen 444, 45x-Verteiler). `schlage_vor_tga(…, art)`: `$0$`-Layer der Form
+    `<Bereich>_<KG>_…` mit KG im Gewerk der Planart bleiben an (Architektur `A-WA-…`, `412_inv-…` und
+    fremde KG aus). `medium()` nimmt bei `$0$` nur den Layer hinter dem Präfix.
+    **AKS im XREF**: `lese_aks` liest eine Ebene tief in Blöcken mit `$0$`-Objekten (Kopie + `matrix44`,
+    nur passende Objekte, EPH-OG07 0,14 s), Handle `<Einfügung>/<im Block>`; dazu `beschriftungen` = Texte
+    auf `verteil|nshv|schaltanlage`-Layern (EPH: Konzert-HV stehen nur auf `K_443_SCHALTANLAGEN-KONZERT`;
+    ohne sie bekam NSA001NHV003 die 8,5 m entfernte „06-A1D-GV“). `ort_text` streift „-A-“/„-07“ ab.
+    **Verteiler als Bauteile** (`aks_import`): zweistufige AKS, deren Teilanlage im Katalog „…verteil…“
+    heißt (Anlage KG 44x; ohne Katalog UNV/NHV), werden Bauteile (Typ `uv`/`hv`, Kennung = AKS) – auch mit
+    Komponenten darunter (GA: Leckage im UV). Beschriftung ↔ AKS global nach Abstand ≤ 3 m, Rest ≤ 10 m mit
+    Warnung; Name „07-A1S SV-Allg.“, Felder `Verteiler` = 07-A1S, `Einspeisung von` = 06-A1S-HV (aus
+    „Zul. [E30] aus [UV-]…“; beide in `PLAN_FELDER`). Namensregeln (`_VNAME`): „06-A1S-HV-Allgemein“ → 06-A1S-HV,
+    „13-K2S-SV-Konzert“ → 13-K2S, „06-W1A HV“ → 06-W1A-HV (sonst zwei Bauteile für einen HV). Die Abstands-
+    paarung bleibt bei 10 m: EPH-OG07 UNV018…021 = 07-A1A…A4A fortlaufend, 018 steht 9,7 m neben „07-A1A“. Beschriftungen ohne AKS auf Strom-Verteiler-Layern
+    (`(unter|haupt)verteil|nshv|schaltanlage|sicherheitsbel`, nicht ISN/Daten/Antenne/BSK) mit passender Etage → Bauteil
+    je Name (`quelle plan:<geschoss>:<handle>`, Zähler `verteiler`). **Zuleitungen**: `fluss.zuleitungen`
+    (eindeutige Namen, `verteiler_schluessel`: „UV 07-a1a“ = „07-A1A“) → `abgleichen` mit Quelle `plan`
+    (nach Netz, vor EM; Ausnahmen/Hand-Vorrang wie beim Netz). Stromzähler stehen **nicht** in den Plänen
+    (Katalog: ELZ nur bei NSHV/NEA/HMA; Grundrisse und GA-Stichprobe ohne Zähler) → EM-Zähler ans UV-Bauteil.
+    GA-Pläne (480): nur KG 480 mit Themen-Layern (Feldgeräte, Schaltschrank, Einzelraumregelung) – je KG
+    eine Ebene reicht dort nicht, Themen-Aufteilung im GA-Schritt.
+
 ## Entwicklung (lokal, Windows)
 ```bash
 PY=/c/Users/rico.loschwitz/tools/gn-venv/Scripts/python.exe
@@ -548,6 +583,14 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] Auf HA nach 0.14.1 (2026-12-14): 28 Lüftungspläne neu umgewandelt (21 min), Netz 522 s, Gewerke Kälte 4294 /
       Lüftung 3966 / Heizung 2465 Bauteile; Netzprüfung HLK (s. 28)
 - [x] 0.15.0 Kanal über die Decke, Gewerk Anlage vor Netz, Andocken Luft/Wasser getrennt; lokal mit EPH-Netz geprüft
-- [ ] Auf HA nach 0.15.0: Netz neu berechnen (Prüfsumme meldet veraltet), Ableitung, Gewerke/VEN-Bereiche prüfen
-- [ ] Weitere Gewerke (Strom)
+- [x] Auf HA nach 0.15.0 (2026-12-14, 8af7317): Netz 527 s (= lokal: Zuluft unsicher 30, Abluft 22), Ableitung 63 s
+      (8504 von 12 497 Bauteilen am Netz, 5617 Verknüpfungen), Gewerk-Quelle Anlage 8979 / Netz 3130 / Typ 386;
+      266 Ventilatoren: Abluft 148, Zuluft 44, Entrauchung 12, kein Netz 51, keiner mehr am Trinkwasser
+- [x] 0.16.0 Starkstrom: Ebenen je Kostengruppe (+ Sicherheitsbeleuchtung), Fernmelde eigenes Gewerk (v8),
+      Verteilerplan im XREF, Stromverteiler als Bauteile mit Zuleitung → „versorgt“; lokal mit EPH-Starkstrom geprüft
+      (UG01, EG, OG06–08, OG13, je 30–60 s: 124 Verteiler, 102 mit Name, 17 ohne AKS; 44 von 63 Einspeisungen
+      aufgelöst – offen 06-A1D-HV/06-K1S-HV (im OG06-Plan nicht beschriftet) und HV in nicht geladenen Geschossen).
+      Ohne Rohrnetz läuft der Abgleich nach dem (leeren) Netzaufbau
+- [ ] Auf HA nach 0.16.0: Starkstrompläne hochladen (Art „TGA Elektro (Starkstrom)“), AKS-Import, EM-Stromzähler an die UV
+- [ ] Gebäudeautomation (480): Themen-Ebenen, Zähler
 - [ ] Danach: HA-Live-Werte, Offline

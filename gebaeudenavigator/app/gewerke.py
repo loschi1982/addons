@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 
-from .cad.medien import MEDIEN, medium
+from .cad.medien import KG_EBENEN, MEDIEN, medium
 
 #: (Schlüssel, Name, Kostengruppe, Farbe) – Reihenfolge = Anzeige
 GEWERKE: list[tuple[str, str, str, str]] = [
@@ -29,7 +29,8 @@ GEWERKE: list[tuple[str, str, str, str]] = [
     ("hzg", "Heizung", "420", "#c0392b"),
     ("rlt", "Lüftung", "431–434", "#0f7c8c"),
     ("klt", "Kälte", "435", "#039be5"),
-    ("elt", "Elektro", "440/450", "#b8860b"),
+    ("elt", "Elektro", "440", "#b8860b"),
+    ("fm", "Fernmelde/IT", "450", "#00838f"),
     ("foer", "Förderanlagen", "460", "#6d4c41"),
     ("nutz", "Nutzungsspezifisch", "470", "#2a8a2a"),
     ("msr", "Gebäudeautomation", "480", "#6a3fa0"),
@@ -53,10 +54,13 @@ _MEDIEN_RANG = {m: i for i, m in enumerate(MEDIEN)}
 #: Art eines TGA-Plans -> Gewerk (Leitungen ohne erkanntes Medium)
 ART_GEWERK: dict[str, str] = {
     "tga-san": "san", "tga-hls": "san", "tga-hzg": "hzg", "tga-klt": "klt", "tga-rlt": "rlt", "tga-elt": "elt",
+    "tga-fm": "fm", "tga-msr": "msr",
 }
 
 #: erste zwei Ziffern der Kostengruppe -> Gewerk (430 genauer: ``aus_kg``)
-_KG = {"41": "san", "42": "hzg", "43": "rlt", "44": "elt", "45": "elt", "46": "foer", "47": "nutz", "48": "msr"}
+_KG = {"41": "san", "42": "hzg", "43": "rlt", "44": "elt", "45": "fm", "46": "foer", "47": "nutz", "48": "msr"}
+#: Ebenen je Kostengruppe (Starkstrom, Fernmelde, Gebäudeautomation) gehören zum Gewerk ihrer KG
+MEDIUM_GEWERK.update({f"kg{kg}": _KG[kg[:2]] for kg in KG_EBENEN})
 
 #: alte Freitexte (vor 0.11.0) -> Schlüssel; verglichen wird klein geschrieben und getrimmt
 _ALIASE: dict[str, tuple[str, ...]] = {
@@ -64,7 +68,8 @@ _ALIASE: dict[str, tuple[str, ...]] = {
     "hzg": ("heizung", "wärme", "waerme", "420"),
     "rlt": ("lüftung", "lueftung", "klima", "raumlufttechnik", "lüftung / kälte", "430"),
     "klt": ("kälte", "kaelte", "kühlung", "kuehlung", "435"),
-    "elt": ("elektro", "strom", "440", "450"),
+    "elt": ("elektro", "strom", "starkstrom", "440"),
+    "fm": ("fernmelde", "fernmeldetechnik", "informationstechnik", "fernmelde/it", "450"),
     "foer": ("för", "förderanlagen", "foerderanlagen", "aufzug", "460"),
     "nutz": ("470",),
     "msr": ("ga", "glt", "gebäudeautomation", "gebaeudeautomation", "480"),
