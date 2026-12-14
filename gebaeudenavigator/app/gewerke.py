@@ -41,6 +41,7 @@ MEDIUM_GEWERK: dict[str, str] = {
     "entlueftung": "san", "gas": "san", "loeschwasser": "san",
     "hzg_vl": "hzg", "hzg_rl": "hzg", "heizung": "hzg",
     "kaeltemittel": "rlt", "kaelte_vl": "rlt", "kaelte_rl": "rlt", "kaelte": "rlt", "luft": "rlt",
+    "zuluft": "rlt", "abluft": "rlt", "aussenluft": "rlt", "fortluft": "rlt", "umluft": "rlt", "entrauchung": "rlt",
 }
 _MEDIEN_RANG = {m: i for i, m in enumerate(MEDIEN)}
 

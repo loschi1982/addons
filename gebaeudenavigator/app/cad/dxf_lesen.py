@@ -56,6 +56,10 @@ MAX_TIEFE = 12          # Verschachtelungstiefe von Blöcken
 MAX_TEXTE = 20000
 #: Rohrnetz-Teile (Proxys mit 3D-Netz) je Plan – EPH-Wassergeschosse haben bis ~15 000
 MAX_NETZTEILE = 200000
+#: CATS-Klassen der Lüftung (Kanäle, Formstücke, Klappen): von oben als Umriss wie im Plan.
+#: Rechteckkanäle mit Flanschrahmen sind oft fast würfelig – aus den Punkten allein ist die
+#: Strömungsrichtung nicht sicher, die Rohr-Regel traf nur die Hälfte (Achse und Umriss gemischt).
+_UMRISS_KLASSE = re.compile(r"^(CATS_LUFT_|CTS_AIR_|CTS_CLLUFT_)", re.I)
 
 _NUMMER_SCHLUESSEL = ("ROOMNUMBER", "RAUMNUMMER", "RAUMNR")
 _NAME_SCHLUESSEL = ("ROOMNAME", "RAUMNAME", "RAUMBEZEICHNUNG", "BEZEICHNUNG")
@@ -210,7 +214,7 @@ def _mit_hoehe(seg: np.ndarray, z1: float, z2: float | None = None) -> np.ndarra
     return np.hstack([seg, z])
 
 
-def netz_draufsicht(punkte: np.ndarray) -> np.ndarray | None:
+def netz_draufsicht(punkte: np.ndarray, umriss: bool = False) -> np.ndarray | None:
     """Linienstücke (k, 6) = x1, y1, x2, y2, z1, z2 für ein 3D-Netz aus der
     Proxy-Ersatzgrafik (EPH-Wasserpläne: jedes Rohrstück ist ein Zylindermantel als
     Polyface-Netz, z = Höhe über Fertigfußboden). Spalten 0–3 sind die Draufsicht.
@@ -220,6 +224,7 @@ def netz_draufsicht(punkte: np.ndarray) -> np.ndarray | None:
     - senkrechtes Rohr (Fallleitung, Steigleitung) → senkrechte Achse + Kreis mit dem
       Rohrradius am oberen Ende (von oben bleibt der Kreis)
     - sonst (Bogen, T-Stück, Armatur) → Umriss von oben (konvexe Hülle) auf mittlerer Höhe
+    - ``umriss`` (Lüftungskanäle) → immer der Umriss
     """
     p = np.asarray(punkte, dtype=np.float64).reshape(-1, 3)
     p = p[np.isfinite(p).all(axis=1)]
@@ -228,7 +233,7 @@ def netz_draufsicht(punkte: np.ndarray) -> np.ndarray | None:
     c = p.mean(axis=0)
     q = p - c
     try:
-        _, _, vt = np.linalg.svd(q, full_matrices=False)
+        _, _, vt = (None, None, None) if umriss else np.linalg.svd(q, full_matrices=False)
     except np.linalg.LinAlgError:      # entartetes Netz (EPH OG07: 2×) → nur Umriss
         vt = None
     if vt is not None:
@@ -560,6 +565,7 @@ class _Leser:
         self.im_proxy = 0      # > 0: gerade in der Ersatzgrafik eines Proxys
         self.netz_teile: list[tuple[str, str, np.ndarray]] = []
         self._netz_punkte: list | None = None   # sammelt die Netzpunkte des äußersten Proxys
+        self._umriss = False                    # äußerster Proxy ist ein Lüftungsteil → Umriss
         try:
             self._klassen = [c.dxf.name for c in doc.classes.classes.values()]
         except Exception:
@@ -606,14 +612,17 @@ class _Leser:
             aussen = self._netz_punkte is None
             if aussen:
                 self._netz_punkte = []
+                klasse = self.proxy_klasse(e)
+                self._umriss = bool(_UMRISS_KLASSE.match(klasse))
             try:
                 self.entities(ersatz, layer, tiefe + 1)
             finally:
                 self.im_proxy -= 1
                 if aussen:
                     punkte, self._netz_punkte = self._netz_punkte, None
+                    self._umriss = False
                     if punkte and len(self.netz_teile) < MAX_NETZTEILE:
-                        self.netz_teile.append((layer, self.proxy_klasse(e), np.vstack(punkte)))
+                        self.netz_teile.append((layer, klasse, np.vstack(punkte)))
             return
         if typ == "INSERT":
             self.einfuegung(e, layer, tiefe)
@@ -623,7 +632,7 @@ class _Leser:
             d.anzahl["POLYLINE"] += 1
             if self._netz_punkte is not None and len(e.punkte):
                 self._netz_punkte.append(e.punkte)
-            seg = netz_draufsicht(e.punkte)
+            seg = netz_draufsicht(e.punkte, self._umriss)
             if seg is not None and len(seg):
                 d.neu_mit_hoehe(seg)
             return
@@ -639,7 +648,7 @@ class _Leser:
                     punkte = _netz_punkte(e)
                     if self._netz_punkte is not None and len(punkte):
                         self._netz_punkte.append(punkte)
-                    seg = netz_draufsicht(punkte)
+                    seg = netz_draufsicht(punkte, self._umriss)
                     if seg is not None and len(seg):
                         d.neu_mit_hoehe(seg)
                 return

@@ -3,4 +3,4 @@
 Die Version muss mit ``config.yaml`` übereinstimmen (wird per Test geprüft).
 """
 
-__version__ = "0.12.0"
+__version__ = "0.13.0"

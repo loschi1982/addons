@@ -111,6 +111,10 @@ Was dabei entsteht:
   liegt neben dem Rohr, das Zählersymbol selbst hat keine AKS), sitzt er auf dem passenden
   Zählersymbol bis 5 m daneben (Wärme-/Kältemengenzähler bzw. Wasserzähler, jedes Symbol
   nur einmal). Die Vorschau zählt diese Fälle unter „Zähler am Symbol“.
+  Ebenso **Lüftungsbauteile** (die Lüftungspläne haben keine Datenblöcke, nur Etiketten):
+  Brandschutz-, Entrauchungs- und Jalousieklappen, Ventilatoren, Volumenstromregler, Filter,
+  Erhitzer und Kühler sitzen auf dem passenden Bauteil im Plan bis 2,5 m neben dem Etikett –
+  mit dessen Höhe („Bauteile am Plan-Objekt“). Andere Kürzel bleiben am Etikett.
   **Höhe** über dem Fußboden ebenfalls aus dem Datenblock (so sitzt der Pin in 3D an
   seinem Rohr); ohne Höhe im Plan 1,0 m.
 - **Zugang** steht zunächst auf „noch nicht erfasst“ – beim Rundgang nachtragen.
@@ -133,6 +137,10 @@ entscheidet die Kostengruppe: `K_422_VL_STATISCH` ist **Heizung Vorlauf**, `K_43
 **Kälte Vorlauf** (43x = Kälte). Kältemittelleitungen (`…KAELTEMITTEL`, Saug-/
 Flüssigkeits-/Druckleitung `SL`/`FL`/`DL` der Kühlräume) sind ein eigenes Medium, die
 Begleitheizung (Heizband) bleibt eine graue Linie.
+Lüftungskanäle nach Luftart: **Zuluft**, **Abluft** (auch Fett- und Spülabluft), **Außenluft**,
+**Fortluft** (auch „Abluft-Fortluft“), Umluft und **Entrauchung**; sie gehören zum Gewerk
+Lüftung / Kälte. Kanäle erscheinen von oben als **Umriss** wie im Lüftungsplan, die
+Brandschutzbekleidung (`…PROMAT`) ist ausgeblendet.
 
 - Ein- und ausblenden über **Ebenen** (siehe *Ansicht*): je Gewerk, aufgeklappt je
   Medium – die Liste ist zugleich die Legende. In 2D sieht man die Leitungen des gewählten

@@ -18,6 +18,7 @@ def test_normalisiere_kg_medien():
     assert gewerke.aus_medien(["heizung", "tww"]) == "san"
     assert gewerke.aus_medien(["hzg_vl"]) == "hzg" and gewerke.aus_medien(["luft"]) == "rlt"
     assert gewerke.aus_medien(["kaelte_rl"]) == "rlt" and gewerke.aus_medien(["kaeltemittel"]) == "rlt"
+    assert {gewerke.aus_medien([m]) for m in ("zuluft", "abluft", "aussenluft", "fortluft", "umluft", "entrauchung")} == {"rlt"}
     assert gewerke.aus_medien(["sonstige"]) is None and gewerke.aus_medien([]) is None
     assert set(gewerke.MEDIUM_GEWERK.values()) <= gewerke.SCHLUESSEL
     assert set(gewerke.ART_GEWERK.values()) <= gewerke.SCHLUESSEL

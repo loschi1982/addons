@@ -37,7 +37,8 @@ _DETAIL = re.compile(
     r"vorh(ä|ae)ng|k(ü|ue)che|seat|lighting|leuchte)",
     re.I,
 )
-_DAEMMUNG = re.compile(r"(insul|d(ä|ae)mm)", re.I)
+#: Dämmung und Brandschutzbekleidung (Promat-Platten um Lüftungskanäle) doppeln die Leitung
+_DAEMMUNG = re.compile(r"(insul|d(ä|ae)mm|promat)", re.I)
 
 
 def schlage_vor(name: str, anzahl: dict[str, int], hat_flaechen: bool, status: dict | None = None) -> str:

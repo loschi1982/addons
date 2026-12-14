@@ -11,6 +11,9 @@ Heizung und Kälte stehen oft in denselben Plänen und heißen beide nur ``VL``/
 über die Kostengruppe (43x = Kälte) oder ein Kälte-Namensglied. Kältemittel (``KAELTEMITTEL``,
 in Kälteplänen auch Saug-/Flüssigkeits-/Druckleitung ``SL``/``FL``/``DL`` neben einem
 …KÜHLUNG-Glied) ist ein eigenes Medium; Begleitheizung ist ein Heizband, keine Leitung.
+
+Lüftung nach Luftart (EPH: ``K_432_ZULUFT``, ``H_431_AUSSENLUFT``, ``A_431_ABLUFT-FORTLUFT``,
+``K_431_ENTRAUCHUNG``); Entrauchungszonen (``…ENTRAUCHUNGSZONEN``) sind Umrisse, kein Kanal.
 """
 
 from __future__ import annotations
@@ -37,7 +40,15 @@ MEDIEN: dict[str, tuple[str, str, frozenset[str]]] = {
     "hzg_vl": ("Heizung Vorlauf", "#e53935", frozenset({"VL", "HVL", "VORLAUF"})),
     "hzg_rl": ("Heizung Rücklauf", "#1e88e5", frozenset({"RL", "HRL", "RUECKLAUF", "RÜCKLAUF"})),
     "heizung": ("Heizung", "#ef6c00", frozenset({"HZG", "HEIZUNG", "HZ", "FBH"})),
-    "luft": ("Luft", "#5c6bc0", frozenset({"ZUL", "ABL", "AUL", "FOL", "ZULUFT", "ABLUFT", "AUSSENLUFT", "FORTLUFT"})),
+    # Lüftung (KG 431–434) nach Luftart, Farben angelehnt an die übliche RLT-Darstellung;
+    # „ABLUFT-FORTLUFT“ (Abluft direkt ins Freie) zählt als Fortluft
+    "zuluft": ("Zuluft", "#3949ab", frozenset({"ZUL", "ZULUFT"})),
+    "fortluft": ("Fortluft", "#8d6e63", frozenset({"FOL", "FORTLUFT", "FOLUFT"})),
+    "abluft": ("Abluft", "#ffb300", frozenset({"ABL", "ABLUFT", "FETTABLUFT", "SPUELLUFT", "SPÜLLUFT"})),
+    "aussenluft": ("Außenluft", "#66bb6a", frozenset({"AUL", "AUSSENLUFT", "AUẞENLUFT"})),
+    "umluft": ("Umluft", "#ab47bc", frozenset({"UML", "UMLUFT", "MIL", "MISCHLUFT"})),
+    "entrauchung": ("Entrauchung", "#616161", frozenset({"ENTRAUCHUNG", "RAUCHABZUG"})),
+    "luft": ("Luft", "#5c6bc0", frozenset({"LUFT", "LUEFTUNG", "LÜFTUNG"})),
 }
 SONSTIGE = ("sonstige", "Sonstige Leitung", "#546e7a")
 

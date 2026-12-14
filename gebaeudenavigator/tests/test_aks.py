@@ -91,6 +91,9 @@ def test_aks_zerlegen():
     assert aus_stlb("*") == ("", "")
     assert aus_stlb("K1307gWSA002DWE4.1DLE002") == ("WSA002DWE4.1DLE002", "K-13-07g")
     assert stufen("WSA002DWE4.1DLE002") == ["WSA002", "DWE4.1", "DLE002"]
+    # zwei Ziffern + Buchstabe (Rauchdruckanlage je Treppenhaus)
+    assert stufen("RLT012RDA07CERK004") == ["RLT012", "RDA07C", "ERK004"] and stufen("RLT31DABA002") == ["RLT31D", "ABA002"]
+    assert aus_kennzeichnung(dict(zip(_KENNZ, ["B", "03", "017", "RLT", "012", "RDA", "07C", "ERK", "004"]))) == ("RLT012RDA07CERK004", "B-03-017")
     assert [etage_von_geschoss(k) for k in ("UG02", "EG", "EG00", "OG07", "1OG", "DG")] == ["U2", "00", "00", "07", None, None]
     assert stufen("WSA005KWL002KWZ003") == ["WSA005", "KWL002", "KWZ003"]
     assert stufen("WSA02") == []
@@ -325,3 +328,43 @@ def test_zaehler_nur_als_kennzeichnung_auf_das_symbol(client, eg_mit_tga):
     assert abs(weit["x"] - kwz["x"] - 35.5) < 0.01
     produkte = {x["produkt"] for x in erg["produkte"]}
     assert "Wohnungswasserzähler" in produkte and "Kompakt-Wärmemengenzähler" not in produkte
+
+
+def test_lueftungsbauteil_nur_als_kennzeichnung_auf_das_objekt(client, eg_mit_tga):
+    """Lüftungspläne: Brandschutzklappen haben nur ein Etikett ~1 m neben dem Bauteil, das Bauteil
+    selbst ist ein CATS-Objekt (netz.npz) → Lage und Höhe des Objekts passender Klasse."""
+    import json
+
+    import numpy as np
+
+    from app.cad.geometrie_format import schreibe_netz
+    from app.jobs import plan_ordner
+    _, plan = eg_mit_tga
+    ordner = plan_ordner(plan["id"])
+    d = json.loads((ordner / "aks.json").read_text(encoding="utf-8"))
+
+    def etikett(x, y, knr):
+        return {"x": UTM_X * 1000 + x * 1000, "y": UTM_Y * 1000 + y * 1000, "z": 0, "h": f"E{x}",
+                "layer": "000_BLO_AKS_BA_L", "a": dict(zip(_KENNZ, ["A", "00", "016", "RLT", "001", "ZUA", "001", "BSK", knr]))}
+
+    def kasten(x, y, z0=2800.0, z1=3200.0, b=400.0):
+        cx, cy = UTM_X * 1000 + x * 1000, UTM_Y * 1000 + y * 1000
+        return np.array([[cx + dx, cy + dy, z] for dx in (-b / 2, b / 2) for dy in (-b / 2, b / 2) for z in (z0, z1)])
+
+    d["kennzeichnungen"] += [etikett(20, 10, "001"), etikett(20.5, 11.5, "002"), etikett(60, 40, "003")]
+    (ordner / "aks.json").write_text(json.dumps(d), encoding="utf-8")
+    schreibe_netz(ordner, [
+        ("K_432_OBJEKT", "CATS_LUFT_BRANDSCHUTZKLAPPE", kasten(20.8, 10.5)),
+        ("K_432_ZULUFT", "CATS_LUFT_KT", kasten(20.2, 10.0)),                 # näher, aber Kanal
+        ("K_432_OBJEKT", "CATS_LUFT_RUNDBSK", kasten(63, 40)),               # 3 m weg → zu weit
+    ])
+    erg = client.post("/api/aks/import", json={"gebaeude_id": 1}).json()
+    assert erg["am_bauteil"] == 1
+    kwz = _bauteil(client, "WSA005KWL002KWZ003")               # Datenblock bei (4,5 | 4)
+    bsk = _bauteil(client, "RLT001ZUA001BSK001")
+    assert abs(bsk["x"] - kwz["x"] - 16.3) < 0.01 and abs(bsk["y"] - kwz["y"] - 6.5) < 0.01
+    assert bsk["z"] == 3.0
+    # dasselbe Objekt nur für die nächste Kennzeichnung; die anderen bleiben am Etikett
+    zwei, drei = _bauteil(client, "RLT001ZUA001BSK002"), _bauteil(client, "RLT001ZUA001BSK003")
+    assert abs(zwei["x"] - kwz["x"] - 16.0) < 0.01 and abs(drei["x"] - kwz["x"] - 55.5) < 0.01
+    assert zwei["z"] == drei["z"] == 1.0

@@ -46,6 +46,16 @@ from conftest import warte_auf_plan
     ("A_435_BEGLEIT-HZG", None),          # Heizband, keine Leitung
     ("H_422_BEGLEITHEIZUNG", None),
     ("A_435_KONDENSAT", "kondensat"),
+    # Lüftung nach Luftart
+    ("K_432_ZULUFT", "zuluft"),
+    ("H_432_ABLUFT_FETT", "abluft"),
+    ("G_431_SPUELLUFT", "abluft"),
+    ("A_431_ABLUFT-FORTLUFT", "fortluft"),     # Abluft direkt ins Freie
+    ("A_431_FOLUFT", "fortluft"),
+    ("K_434_AUL", "aussenluft"),
+    ("X_431_UMLUFT", "umluft"),
+    ("K_431_ENTRAUCHUNG_5mm", "entrauchung"),
+    ("K_431_ENTRAUCHUNGSZONEN", None),         # Zonen-Umrisse, kein Kanal
     ("SWP-Raumstempel", None),        # „SW“ nur als eigenes Namensglied
     ("A-WA-CONC", None),
     ("000_CAFM", None),
@@ -78,6 +88,9 @@ def test_tga_layer_und_beschreibung():
     ("A_412_TWK_UFH_OJEKT", {"LINE": 3}, "linie"),
     ("H_435_FL_TIEFKUEHLUNGISO", {"PROXY": 5}, "aus"),             # Dämmung ohne Trenner
     ("A_435_BEGLEIT-HZG", {"LINE": 4}, "linie"),                # Heizband: TGA, aber kein Rohr
+    ("K_432_ZULUFT", {"PROXY": 5, "POLYLINE": 5}, "leitung"),
+    ("K_432_PROMAT", {"PROXY": 5}, "aus"),                       # Brandschutzbekleidung doppelt den Kanal
+    ("A_431_SUELA_BRANDSCHUTZ", {"PROXY": 5}, "linie"),          # Klappen
 ])
 def test_layer_vorschlag_tga(layer, anzahl, erwartet):
     assert schlage_vor_tga(layer, anzahl, False) == erwartet
@@ -128,6 +141,21 @@ def test_netz_draufsicht_rohr_fallleitung_formstueck():
     seg = netz_draufsicht(_netz_punkte(_rohr_netz(msp, (0, 0, 1000), (40, 0, 1000), radius=50)))
     assert len(seg) >= 4 and np.allclose(seg[0, :2], seg[-1, 2:4])
     assert np.allclose(seg[:, 4:], 1000, atol=1)
+
+
+def test_lueftungs_proxy_als_umriss():
+    """Lüftungsteile (CATS_LUFT_…) immer als Umriss von oben – auch ein langes gerades Stück,
+    das sonst als Achse käme; Rohre anderer Klassen bleiben Achse."""
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    seg = netz_draufsicht(_netz_punkte(_rohr_netz(msp, (0, 0, 3000), (5000, 0, 3000), radius=200)), umriss=True)
+    assert len(seg) >= 4 and np.allclose(seg[0, :2], seg[-1, 2:4]) and np.allclose(seg[:, 4:], 3000, atol=1)
+    for klasse, erwartet in (("CATS_LUFT_KT", 4), ("CATSSANROHR1", 1)):
+        leser = _Leser(doc)
+        leser.proxy_klasse = lambda e, k=klasse: k
+        leser.entity(_proxy("K_432_ZULUFT", [_rohr_netz(msp, (0, 0, 3000), (5000, 0, 3000), radius=200)]), None, 0)
+        assert (len(leser.layer["K_432_ZULUFT"].seg_array()) >= 4) == (erwartet == 4)
+        assert leser.netz_teile[0][1] == klasse and not leser._umriss
 
 
 def test_netz_draufsicht_entartet(monkeypatch):

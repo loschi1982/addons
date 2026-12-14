@@ -19,8 +19,9 @@ from __future__ import annotations
 import re
 
 #: Nummer einer AKS-Stufe: drei Ziffern; manche Planer schreiben Platzhalter wie „4.1“
-#: (EPH OG13/OG16: DWE4.1) – die werden so übernommen und beim Import gemeldet
-_NR = r"(?:\d{3}|\d{1,2}\.\d{1,2})"
+#: (EPH OG13/OG16: DWE4.1) oder zwei Ziffern + Buchstabe (EPH-Lüftung: Rauchdruckanlage je
+#: Treppenhaus wie RDA07C) – die werden so übernommen und beim Import gemeldet
+_NR = r"(?:\d{3}|\d{1,2}\.\d{1,2}|\d{2}[A-Z])"
 #: eine AKS-Stufe: drei Buchstaben + Nummer (WSA001)
 STUFE = re.compile(rf"([A-Z]{{3}})({_NR})")
 _AKS = re.compile(rf"^(?:[A-Z]{{3}}{_NR}){{1,3}}$")

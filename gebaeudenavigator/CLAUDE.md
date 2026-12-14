@@ -390,6 +390,28 @@ gebaeudenavigator/
     nur die Punkte (`shell_punkte`: je Fläche ≤ 4 Ecken, auf 6 Stellen zusammengefasst, Reihenfolge wie
     ezdxf; Test vergleicht mit ezdxf). Alt gegen neu an EPH-Heizung OG07/OG08, Wasser EG, Architektur OG07:
     Layer, Höhen, Netzteile identisch; OG07 788 → 59 s, Wasser EG 93 → 28 s. `GN_KONV_TIMEOUT` 1800 s.
+26. **Lüftung** (0.13.0, keine Migration): EPH-Plansatz `430 Lüftung/DWG` (28 DWG UG02…OG25, 8–51 s
+    je Plan lokal). Layer `<Bereich>_43[1-4]_<Luftart>` → Medien `zuluft`, `abluft` (auch FETTABLUFT,
+    SPUELLUFT), `aussenluft`, `fortluft` (vor `abluft`: `ABLUFT-FORTLUFT`, auch Tippfehler `FOLUFT`),
+    `umluft`, `entrauchung` (nicht `…ENTRAUCHUNGSZONEN`); alle Gewerk `rlt`. `luft` bleibt Rückfall.
+    `…PROMAT` (Brandschutzbekleidung) → aus wie Dämmung. Fluss: Zu-/Fortluft Versorgung, Ab-/Außen-/
+    Umluft/Entrauchung Rücklauf; Wurzel über `ERZEUGER` + „ventilator“ (Typname aus dem Katalog).
+    **Kanäle als Umriss**: CATS-Rechteckkanäle haben Flanschrahmen und sind oft fast würfelig – die
+    Rohr-Regel (Länge > 3 r) traf nur ~50 %, Achse und Umriss gemischt. Proxys der Klassen
+    `CATS_LUFT_|CTS_AIR_|CTS_CLLUFT_` (`_UMRISS_KLASSE`, Klasse des äußersten Proxys) → immer konvexe
+    Hülle (`netz_draufsicht(umriss=True)`); nur Anzeige, das Netz nimmt die Rohpunkte.
+    **Netz**: 93 % der Kanalstücke berühren ein Nachbarstück auf 2 cm (gemeinsame Punkte reichen);
+    Zuluft 28 000 Kanalteile in ~1200 Teilnetzen, 82 % in Teilnetzen ≥ 20 Teile (viele getrennte
+    Anlagen). Die vielen „Wurzeln“ sind Geräte anderer Luftarten (OBJEKT gehört zu jedem Medium der KG).
+    `rohrnetz.GERAET` + `BRANDSCHUTZ` (Klappen auf `…_SUELA_BRANDSCHUTZ`).
+    **Nur Kennzeichnungen**, kein einziger Datenblock (EPH-Lüftung), Etikett 0,5–2 m neben dem Bauteil:
+    `aks_import._kennz_am_bauteil` setzt dreistufige AKS mit Kürzel aus `KENNZ_KLASSE` (BSK, ERK, JSK,
+    VEN, VVS, FIL, ERH, KUH → Regex auf die CATS-Klasse) auf die Mitte des nächsten passenden Objekts
+    aus `netz.npz` ≤ `KENNZ_BAUTEIL_M` = 2,5 m (global nach Abstand, je Objekt eine AKS), Höhe = mittleres
+    z (`plan_hoehe`). Der Fund trägt `daten = {"KLASSE": …}`, damit er vor den Etiketten gewinnt.
+    Bericht `am_bauteil`. EPH lokal: 3774 Bauteile (1775 BSK, 574 ERK), 2727 am Objekt.
+    **AKS-Nummer** auch zwei Ziffern + Buchstabe (Form `RDA07C`, auch Heizungs-Regelventile): vorher fielen
+    709 Lüftungs-Etiketten und ~100 Heizungs-Regelventile als „unlesbar“ weg.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -470,6 +492,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       76 Knoten unter der EVU-Einspeisung (EM liefert für sie keine Monatswerte)
 - [x] 0.11.1 viele Plan-Zähler ohne EM im Zählerschema eingeklappt (auf HA: unter KWZ065 Gruppe mit 41)
 - [x] 0.11.2 ohne EM ringsum: die 5 größten Bereiche zeigen, Rest eingeklappt (Warmwasser)
-- [ ] 0.12.0 Heizung + Kälte (Medien nach KG, Zählerbereiche im Rücklauf, Zähler am Symbol)
+- [x] 0.12.0 Heizung + Kälte (Medien nach KG, Zählerbereiche im Rücklauf, Zähler am Symbol), gepusht a4d4367
+- [ ] EPH-Heizungspläne auf HA hochladen + AKS-Import (VPN brach beim Kopieren ab)
+- [x] 0.13.0 Lüftung (Luftarten, Kanäle als Umriss, Etiketten aufs CATS-Objekt, Nummern mit Buchstabe), lokal mit EPH-Lüftung geprüft
 - [ ] Weitere Gewerke (Strom)
 - [ ] Danach: HA-Live-Werte, Offline

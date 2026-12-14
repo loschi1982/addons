@@ -58,7 +58,7 @@ NAH_BLOCK = 0.3        # Datenblock (AKS) gehört zum Teil
 ENDE_TOL = 0.005       # Ring-Punkte am Ende
 GUETE_GUT = 0.05       # Achse gilt als Rohrachse, wenn der Abstand der Punkte so wenig streut
 
-GERAET = re.compile(r"OBJEKT|GER(?:AE|Ä)T|ARMATUR", re.I)
+GERAET = re.compile(r"OBJEKT|GER(?:AE|Ä)T|ARMATUR|BRANDSCHUTZ", re.I)   # BRANDSCHUTZ: Klappen in Lüftungsplänen
 _KG = re.compile(r"(?:^|[^0-9])(4[1-8]\d)(?=[^0-9]|$)")
 
 ART_SICHER, ART_UNSICHER = 0, 1

@@ -10,6 +10,9 @@ Quelle sind die aktiven, umgewandelten TGA-Pläne (alle Arten außer Architektur
 - zweistufige AKS mit Datenblock (oder Komponenten-Kürzel auf Teilanlagen-Stufe,
   z. B. ``WSA001DLE001``) -> ebenfalls Bauteil
 - Kennzeichnungen nur auf Anlagen-/Teilanlagen-Stufe -> Ort in der Beschreibung
+- Komponenten nur als Kennzeichnung (kein Datenblock, Etikett neben dem Bauteil): Zähler aufs
+  Zählersymbol (Datenblock ohne AKS), Lüftungsbauteile (BSK, Klappen, Ventilatoren …) aufs
+  nächste CATS-Objekt passender Klasse aus ``netz.npz`` – mit dessen Höhe
 
 Armaturen **ohne** AKS (Datenblöcke ohne STLBNUM) werden nur für die gewählten
 Produkte übernommen, Kennung ``<Kürzel>-0001`` fortlaufend, Herkunft in
@@ -32,7 +35,7 @@ import numpy as np
 
 from . import db, gewerke, kennung
 from .cad.aks import aus_kennzeichnung, aus_stlb, etage_von_geschoss, normgerecht, ort_schluessel, stufen
-from .cad.geometrie_format import Transformation, lade_meta
+from .cad.geometrie_format import Transformation, lade_meta, lade_netz
 from .jobs import plan_ordner
 
 ZUGANG = "noch nicht erfasst (aus TGA-Plan übernommen)"
@@ -56,6 +59,19 @@ RAND_M = 15.0               # Plausibilität: Lage höchstens so weit außerhalb
 ZAEHLER_SYMBOL_M = 5.0      # Zähler nur als Kennzeichnung: Zählersymbol höchstens so weit daneben
 _ZAEHLER_PRODUKT = re.compile(r"z(?:ä|ae)hler", re.IGNORECASE)
 _MENGENZAEHLER = re.compile(r"mengenz(?:ä|ae)hler", re.IGNORECASE)
+#: Komponenten, die im Plan nur als Kennzeichnung stehen (EPH-Lüftung: kein einziger Datenblock,
+#: Etikett meist 0,5–1 m, selten 2 m neben dem Bauteil) -> CATS-Klasse des Bauteils im Plan
+KENNZ_KLASSE: dict[str, re.Pattern] = {
+    "BSK": re.compile(r"BRANDSCHUTZKLAPPE|RUNDBSK|FIRESMOKEPROTECTION|FIREDAMPER", re.I),
+    "ERK": re.compile(r"SMOKEPROTECTIONVALVE|SMOKEDAMPER|ENTRAUCHUNGSKLAPPE", re.I),
+    "JSK": re.compile(r"JALOUSIEKLAPPE", re.I),
+    "VEN": re.compile(r"FAN|VENTILATOR", re.I),
+    "VVS": re.compile(r"VARVFC|NETVVF|VOLUMENSTROMREGLER", re.I),
+    "FIL": re.compile(r"FILTER", re.I),
+    "ERH": re.compile(r"ERHITZER|HEATER", re.I),
+    "KUH": re.compile(r"COOLER|K(?:UE|Ü)HLER", re.I),
+}
+KENNZ_BAUTEIL_M = 2.5       # Etikett höchstens so weit vom Bauteil (Draufsicht)
 #: Höhe neuer Bauteile ohne Angabe (wie DB-Vorgabe); nur diese wird beim erneuten Import
 #: durch die Höhe aus dem Plan ersetzt – nie eine von Hand gesetzte
 STANDARD_Z = 1.0
@@ -175,6 +191,7 @@ class Import:
         self.hoehen = 0          # Bauteile, deren Höhe aus dem Plan kommt (neu oder nachgetragen)
         self.zaehler_symbol: dict[str, Fund] = {}   # AKS -> Lage des Zählersymbols daneben
         self.symbole_belegt: set[int] = set()       # Index in „ohne AKS“ – kein Armaturen-Bauteil
+        self.am_bauteil: dict[str, Fund] = {}       # AKS -> Lage des CATS-Objekts neben dem Etikett
         self.produkte: Counter = Counter()
         self.plaene: list[dict] = []
         self.baum: dict[str, dict] = {}
@@ -242,6 +259,7 @@ class Import:
                         self.orte[aks].append(o)
 
         self.zaehler_symbol = self._zaehler_symbole(nach_aks, ohne_aks)
+        self.am_bauteil = self._kennz_am_bauteil(nach_aks)
         for aks in sorted(nach_aks):
             self._aks(aks, nach_aks[aks])
         self._armaturen(ohne_aks)
@@ -417,12 +435,62 @@ class Import:
             self.symbole_belegt.add(i)
         return out
 
+    def _kennz_am_bauteil(self, nach_aks: dict[str, list[Fund]]) -> dict[str, Fund]:
+        """Komponenten ohne Datenblock, deren Kürzel in ``KENNZ_KLASSE`` steht → Mitte und Höhe
+        des nächsten CATS-Objekts passender Klasse im selben Plan (≤ ``KENNZ_BAUTEIL_M``).
+        Paare global nach Abstand, je Objekt eine AKS. Ohne ``netz.npz`` bleibt das Etikett."""
+        gesucht: dict[int, list[tuple[str, int, Fund]]] = defaultdict(list)
+        for aks, liste in nach_aks.items():
+            t = stufen(aks)
+            if len(t) != 3 or t[2][:3] not in KENNZ_KLASSE or aks in self.zaehler_symbol or any(f.daten for f in liste):
+                continue
+            for j, f in enumerate(liste):
+                gesucht[f.plan["id"]].append((aks, j, f))
+        paare = []
+        objekte: dict[int, tuple] = {}
+        for pid, eintraege in gesucht.items():
+            plan = eintraege[0][2].plan
+            try:
+                n = lade_netz(plan_ordner(pid))
+            except (OSError, ValueError, KeyError):
+                n = None
+            if n is None or not len(n["start"]) > 1:
+                continue
+            p, st = n["punkte"], n["start"]
+            ok = np.isfinite(p).all(axis=1)
+            q = np.where(ok[:, None], p, 0.0)
+            anz = np.add.reduceat(ok.astype(np.float64), st[:-1])
+            mitte = np.add.reduceat(q, st[:-1], axis=0) / np.maximum(anz, 1)[:, None]
+            klassen = [n["klassen"][k] if k >= 0 else "" for k in n["klasse_idx"]]
+            t = Transformation(plan["einheit_faktor"] or 1.0, plan["drehung_grad"], plan["versatz_x"],
+                               plan["versatz_y"], self.geb["origin_x"], self.geb["origin_y"])
+            xy = t.punkte(mitte[:, :2])
+            objekte[pid] = (xy, mitte[:, 2], klassen, plan)
+            for aks, j, f in eintraege:
+                muster = KENNZ_KLASSE[stufen(aks)[2][:3]]
+                d = np.hypot(xy[:, 0] - f.x, xy[:, 1] - f.y)
+                for i in np.flatnonzero((d <= KENNZ_BAUTEIL_M) & (anz > 0)):
+                    if muster.search(klassen[i]):
+                        paare.append((float(d[i]), aks, pid, int(i), j))
+        out: dict[str, Fund] = {}
+        belegt: set[tuple[int, int]] = set()
+        for _, aks, pid, i, j in sorted(paare):
+            if aks in out or (pid, i) in belegt:
+                continue
+            xy, z, klassen, plan = objekte[pid]
+            out[aks] = Fund(aks, plan, float(xy[i, 0]), float(xy[i, 1]), nach_aks[aks][j].h, nach_aks[aks][j].ort,
+                            {"KLASSE": klassen[i]}, plan_hoehe({"z": float(z[i])}, plan["einheit_faktor"] or 1.0))
+            belegt.add((pid, i))
+        return out
+
     def _aks(self, aks: str, liste: list[Fund]) -> None:
         teile = stufen(aks)
         if not teile:
             return
         if aks in self.zaehler_symbol:
             liste = [self.zaehler_symbol[aks], *liste]
+        elif aks in self.am_bauteil:
+            liste = [self.am_bauteil[aks], *liste]
         a_code = teile[0][:3]
         mit_daten = [f for f in liste if f.daten]
         # Komponente auf Teilanlagen-Stufe (WSA001DLE001) – nur bei bekannter Anlage, sonst
@@ -639,6 +707,7 @@ class Import:
             "warnungen_gesamt": self.anzahl_warnungen,
             "hoehen": self.hoehen,
             "zaehler_am_symbol": len(self.zaehler_symbol),
+            "am_bauteil": len(self.am_bauteil),
         }
 
 

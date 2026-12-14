@@ -46,7 +46,10 @@ log = logging.getLogger("gebaeudenavigator.fluss")
 
 VERSORGUNG, RUECKLAUF, ABLAUF = "versorgung", "ruecklauf", "ablauf"
 _RICHTUNG = {"twz": RUECKLAUF, "hzg_rl": RUECKLAUF, "kaelte_rl": RUECKLAUF,
-             "sw": ABLAUF, "rw": ABLAUF, "kondensat": ABLAUF, "entlueftung": ABLAUF}
+             "sw": ABLAUF, "rw": ABLAUF, "kondensat": ABLAUF, "entlueftung": ABLAUF,
+             # Lüftung: Wurzel = Ventilator/Gerät; Zu- und Fortluft strömen von ihm weg, Ab-, Außen-,
+             # Umluft und Entrauchung zu ihm hin
+             "abluft": RUECKLAUF, "aussenluft": RUECKLAUF, "umluft": RUECKLAUF, "entrauchung": RUECKLAUF}
 #: Rücklauf -> Vorlauf desselben Kreises: Wärme-/Kältezähler sitzen an beiden (EPH etwa
 #: je zur Hälfte), im Zählerschema sind beide ein Medium unter dem Schlüssel des Vorlaufs
 PAAR = {"hzg_rl": "hzg_vl", "kaelte_rl": "kaelte_vl"}
@@ -59,7 +62,7 @@ TIEFE_GERAET = 3        # Rohre hinter höchstens so vielen Geräten zählen als
 KOSTEN_GERAET = 4.0     # Weg durch ein Gerät „kostet“ so viele Rohrstücke mehr (Baum)
 KOSTEN_UNSICHER = 1000.0  # unsichere Schachtübergänge nur, wenn es nicht anders geht
 ERZEUGER = re.compile(r"durchlauferhitzer|w(?:ä|ae)rmetauscher|trinkwassererw|warmwasserbereit|"
-                      r"speicher|boiler|kessel|w(?:ä|ae)rmeerzeuger", re.I)
+                      r"speicher|boiler|kessel|w(?:ä|ae)rmeerzeuger|ventilator", re.I)
 
 
 def richtung(medium: str) -> str:
