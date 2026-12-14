@@ -362,6 +362,34 @@ gebaeudenavigator/
     (PC min(820 px, 60 vw), `panel.zeige` setzt es zurück). Aus der Karte
     (`app.zeigeZaehlerschema({bauteilId})`): Zähler ohne Netz → 404 von
     `/api/netz/zaehler` → erstes Medium (der 404 steht dann in der Browser-Konsole, harmlos).
+25. **Heizung + Kälte** (0.12.0, keine Migration): EPH-Plansatz `420 Heizung - Wärme/DWG` (28 DWG
+    UG02…OG25) enthält KG 422/423 **und** 435 (Kälte) sowie 471 (Kühlräume); Layer
+    `<Bereich>_<KG>_<VL|RL>_<System>` (STATISCH, DYNAMISCH, FUSSBODENHZG, FERNWAERME; 6-12, 16-19_KUEHLDECKEN,
+    KVS, ELBWASSER …), auch mit „-“ statt „_“. `medien.medium`: VL/RL + KG 43x oder Kälte-Glied →
+    `kaelte_vl`/`kaelte_rl` (Einträge ohne eigene Namensglieder, nur über die Regel; vorher wurde alles
+    435 zu Heizung VL/RL), `KAELTEMITTEL` oder `SL`/`FL`/`DL` neben einem …KUEHL…-Glied → `kaeltemittel`,
+    `BEGLEIT*` (Heizband) → kein Medium. Dämmung auch ohne Trenner (`…TIEFKUEHLUNGISO`) → aus.
+    `fluss.PAAR` (hzg_rl → hzg_vl, kaelte_rl → kaelte_vl): Zählerbereiche auch im **Rücklauf** (Teilbaum
+    von der Wurzel aus = dieselben Verbraucher), `zaehler_bereiche`/`zaehler_von`/Schema führen beide
+    unter dem Vorlauf-Schlüssel („Heizung“/„Kälte“, ein Index-Raum für die Farben); Netz-Eltern nur
+    innerhalb desselben Netzes. EPH: WMZ/KMZ etwa je zur Hälfte an VL und RL.
+    **Ein Plan, mehrere Gewerke**: Szene liefert je TGA-Plan `gewerke` (`gewerke.fuer_plan`: Gewerke der
+    `leitung`-Layer, ohne Medium = Planart). Client lädt einen Plan, solange **eines** davon an ist
+    (`main.js planAn`), und zählt ihn bei jedem dieser Gewerke (sonst stand „Lüftung / Kälte“ ohne
+    Leitungen da und Heizung aus nahm die Kälte mit).
+    **Zähler nur als Kennzeichnung** (EPH-Heizung: kein einziger WMZ/KMZ hat einen AKS-Datenblock, das
+    Etikett liegt 0,7–4 m neben dem Rohr – außer Reichweite von `NAH`): `aks_import._zaehler_symbole`
+    setzt sie auf das nächste Zählersymbol (Datenblock ohne AKS, Produkt „…zähler“, Mengenzähler ↔
+    WMZ/KMZ) ≤ `ZAEHLER_SYMBOL_M` = 5 m, Paare global nach Abstand, je Symbol einmal; belegte Symbole
+    werden keine Armaturen. Bericht `zaehler_am_symbol`. Viele Zähler haben gar kein Symbol (EPH UG01/EG:
+    CATS-Proxy ohne Datenblock) → bleiben am Etikett, docken oft nicht an.
+    **Lesezeit**: EPH-Heizung OG07 (18 000 Proxys, die Hälfte Dämmung) brauchte lokal 488 s – auf HA
+    über dem alten Timeout 600 s. Profil: ~50 % `ezbbox.extents(msp)` (zerlegt jede Proxy-Ersatzgrafik
+    ein zweites Mal, nur für die Abflach-Toleranz) → jetzt ohne Proxys; Rest fast nur ezdxf, das je
+    SHELL ein POLYLINE-Polyface mit VERTEX-Objekten baut und `optimize()` → `_Ersatzgrafik.shell` liefert
+    nur die Punkte (`shell_punkte`: je Fläche ≤ 4 Ecken, auf 6 Stellen zusammengefasst, Reihenfolge wie
+    ezdxf; Test vergleicht mit ezdxf). Alt gegen neu an EPH-Heizung OG07/OG08, Wasser EG, Architektur OG07:
+    Layer, Höhen, Netzteile identisch; OG07 788 → 59 s, Wasser EG 93 → 28 s. `GN_KONV_TIMEOUT` 1800 s.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -442,5 +470,6 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       76 Knoten unter der EVU-Einspeisung (EM liefert für sie keine Monatswerte)
 - [x] 0.11.1 viele Plan-Zähler ohne EM im Zählerschema eingeklappt (auf HA: unter KWZ065 Gruppe mit 41)
 - [x] 0.11.2 ohne EM ringsum: die 5 größten Bereiche zeigen, Rest eingeklappt (Warmwasser)
-- [ ] Weitere Gewerke (Heizung, Kälte, Strom)
+- [ ] 0.12.0 Heizung + Kälte (Medien nach KG, Zählerbereiche im Rücklauf, Zähler am Symbol)
+- [ ] Weitere Gewerke (Strom)
 - [ ] Danach: HA-Live-Werte, Offline

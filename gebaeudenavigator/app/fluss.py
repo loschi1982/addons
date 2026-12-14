@@ -45,8 +45,12 @@ from .cad.rohrnetz import ART_UNSICHER, GERAET, punkt_strecke
 log = logging.getLogger("gebaeudenavigator.fluss")
 
 VERSORGUNG, RUECKLAUF, ABLAUF = "versorgung", "ruecklauf", "ablauf"
-_RICHTUNG = {"twz": RUECKLAUF, "hzg_rl": RUECKLAUF,
+_RICHTUNG = {"twz": RUECKLAUF, "hzg_rl": RUECKLAUF, "kaelte_rl": RUECKLAUF,
              "sw": ABLAUF, "rw": ABLAUF, "kondensat": ABLAUF, "entlueftung": ABLAUF}
+#: Rücklauf -> Vorlauf desselben Kreises: Wärme-/Kältezähler sitzen an beiden (EPH etwa
+#: je zur Hälfte), im Zählerschema sind beide ein Medium unter dem Schlüssel des Vorlaufs
+PAAR = {"hzg_rl": "hzg_vl", "kaelte_rl": "kaelte_vl"}
+PAAR_NAME = {"hzg_vl": "Heizung", "kaelte_vl": "Kälte"}
 NAH = 0.5               # m: Netzteil so nah (Draufsicht) am Bauteil
 GEWICHT_Z = 0.3         # Höhe zählt gedämpft (Bauteile ohne Plan-Höhe stehen auf 1,0 m)
 FAST_GLEICH = 0.05      # m: Kandidaten so nah am besten Teil zählen beim Anschluss-Vergleich mit
@@ -60,6 +64,16 @@ ERZEUGER = re.compile(r"durchlauferhitzer|w(?:ä|ae)rmetauscher|trinkwassererw|w
 
 def richtung(medium: str) -> str:
     return _RICHTUNG.get(medium, VERSORGUNG)
+
+
+def _mit_zaehlern(medium: str) -> bool:
+    """Zählerbereiche gibt es in Versorgungsnetzen und im Rücklauf eines Heiz-/Kältekreises."""
+    return richtung(medium) == VERSORGUNG or medium in PAAR
+
+
+def schema_medium(medium: str | None) -> str | None:
+    """Schlüssel, unter dem das Zählerschema ein Medium führt (Rücklauf → Vorlauf)."""
+    return PAAR.get(medium, medium) if medium else medium
 
 
 def ist_zaehler(typ: dict | None) -> bool:
@@ -298,7 +312,9 @@ def ableiten(n, medium: str, baum: Baum, am_knoten: dict[int, list[int]], zaehle
                     z_eltern[bid] = zoben if zoben >= 0 else None
                     zoben = bid
         rep[k], rep_knoten[k], zrep[k] = oben, oben_k, zoben
-    return Ergebnis(medium, art, baum, am_knoten, kanten, zrep if art == VERSORGUNG else None, z_eltern)
+    # Bereich = Teilbaum hinter dem Zähler, von der Wurzel (Verteiler/Einspeisung) aus gesehen –
+    # im Rücklauf dieselben Verbraucher wie im Vorlauf
+    return Ergebnis(medium, art, baum, am_knoten, kanten, zrep if _mit_zaehlern(medium) else None, z_eltern)
 
 
 def am_knoten_je_medium(andock: dict[int, list[Andock]], kennung: dict[int, str]) -> dict[str, dict[int, list[int]]]:
@@ -692,75 +708,100 @@ def _b64(a: np.ndarray, typ: str) -> str:
 def zaehler_bereiche(gebaeude_id: int, medium: str | None = None, geometrie: bool = True) -> dict:
     """Zähler eines Versorgungsmediums mit ihrem Bereich (bis zum nächsten Zähler) und Geometrie.
 
-    Ohne ``medium``: das Versorgungsmedium mit den meisten Zählern. ``geometrie=False``: nur
-    die Zählerliste (Zählerschema)."""
+    Ohne ``medium``: das Medium mit den meisten Zählern. Heiz-/Kältekreise sind **ein**
+    Medium (Schlüssel des Vorlaufs, ``PAAR``): Zähler aus Vor- und Rücklauf, Eltern nur
+    innerhalb ihres Netzes. ``geometrie=False``: nur die Zählerliste (Zählerschema)."""
     lage = ermittle(gebaeude_id)
-    medien = []
+    ist_z = lambda b: ist_zaehler(lage.typen.get(lage.bauteile[b]["typ_id"]))  # noqa: E731
+    je: dict[str, dict] = {}
     for m, e in lage.ergebnisse.items():
-        if e.art != VERSORGUNG:
+        if not _mit_zaehlern(m):
             continue
-        anz = sum(1 for liste in e.am_knoten.values() for b in liste if ist_zaehler(lage.typen.get(lage.bauteile[b]["typ_id"])))
-        medien.append({"medium": m, "name": lage.info["medien"][m]["name"], "farbe": lage.info["medien"][m]["farbe"],
-                       "zaehler": anz})
-    medien.sort(key=lambda x: (-x["zaehler"], x["medium"]))
+        sm = schema_medium(m)
+        info = lage.info["medien"].get(sm) or lage.info["medien"][m]
+        x = je.setdefault(sm, {"medium": sm, "name": PAAR_NAME.get(sm) or info["name"], "farbe": info["farbe"],
+                               "zaehler": 0})
+        x["zaehler"] += sum(1 for liste in e.am_knoten.values() for b in liste if ist_z(b))
+    medien = sorted(je.values(), key=lambda x: (-x["zaehler"], x["medium"]))
+    medium = schema_medium(medium)
     if medium is None:
         medium = medien[0]["medium"] if medien and medien[0]["zaehler"] else None
     antwort = {"medium": medium, "medien": medien, "zaehler": [], "geometrie": {}, "box": None,
                "netz_erstellt": lage.info.get("erstellt")}
-    e = lage.ergebnisse.get(medium) if medium else None
-    if e is None or e.zaehler is None:
+    teile = [(m, e) for m, e in lage.ergebnisse.items()
+             if medium and schema_medium(m) == medium and e.zaehler is not None]
+    if not teile:
         return antwort
-    n = lage.netze[medium]
-    zrep = e.zaehler
-    knoten_von = {b: k for k, liste in e.am_knoten.items() for b in liste}
-    ids = sorted(e.zaehler_eltern, key=lambda b: lage.bauteile[b]["kennung"])
+    ids = sorted({b for _, e in teile for b in e.zaehler_eltern}, key=lambda b: lage.bauteile[b]["kennung"])
     pos = {b: j for j, b in enumerate(ids)}
-    s = n.seg.astype(np.float64)
-    l_seg = np.sqrt((s[:, 2] - s[:, 0]) ** 2 + (s[:, 3] - s[:, 1]) ** 2 + (s[:, 5] - s[:, 4]) ** 2)
-    laenge = np.zeros(n.n)
-    np.add.at(laenge, n.seg_knoten, np.where(n.rohr[n.seg_knoten], l_seg, 0.0))
     gkurz = {g["id"]: g["kurz"] for g in lage.geschosse}
     grang = {g["id"]: j for j, g in enumerate(lage.geschosse)}
     kinder: dict[int, list[int]] = defaultdict(list)
-    for b, el in e.zaehler_eltern.items():
-        if el is not None:
-            kinder[el].append(b)
-    # Bauteile je Bereich: am Knoten angedockt (nur Bauteile dieses Mediums)
-    bauteile_je: dict[int, int] = defaultdict(int)
-    for k, liste in e.am_knoten.items():
-        z = int(zrep[k])
-        if z >= 0:
-            bauteile_je[z] += sum(1 for b in liste if b != z)
+    eltern: dict[int, int | None] = {}
+    for _, e in teile:
+        for b, el in e.zaehler_eltern.items():
+            eltern.setdefault(b, el)
+            if el is not None:
+                kinder[el].append(b)
+    werte: dict[int, dict] = {}
+    geo: dict[int, list[tuple[np.ndarray, np.ndarray]]] = defaultdict(list)
+    ungezaehlt = 0
+    for m, e in teile:
+        n = lage.netze[m]
+        zrep = e.zaehler
+        knoten_von = {b: k for k, liste in e.am_knoten.items() for b in liste}
+        s = n.seg.astype(np.float64)
+        l_seg = np.sqrt((s[:, 2] - s[:, 0]) ** 2 + (s[:, 3] - s[:, 1]) ** 2 + (s[:, 5] - s[:, 4]) ** 2)
+        laenge = np.zeros(n.n)
+        np.add.at(laenge, n.seg_knoten, np.where(n.rohr[n.seg_knoten], l_seg, 0.0))
+        # Bauteile je Bereich: am Knoten angedockt (nur Bauteile dieses Netzes)
+        bauteile_je: dict[int, int] = defaultdict(int)
+        for k, liste in e.am_knoten.items():
+            z = int(zrep[k])
+            if z >= 0:
+                bauteile_je[z] += sum(1 for b in liste if b != z)
+        for b in e.zaehler_eltern:
+            if b in werte:
+                continue
+            im = zrep == b
+            k0 = knoten_von.get(b)
+            werte[b] = {
+                "teile": int(im.sum()),
+                "unsicher": int((im & (e.baum.unsicher > (e.baum.unsicher[k0] if k0 is not None else 0))).sum()),
+                "laenge_m": round(float(laenge[im].sum()), 1),
+                "geschosse": [gkurz.get(g, "?") for g in sorted({int(g) for g in np.unique(n.geschoss_id[im])},
+                                                                 key=lambda g: grang.get(g, 0))],
+                "bauteile": bauteile_je.get(b, 0),
+            }
+        ungezaehlt += int((zrep < 0).sum())
+        if geometrie:
+            seg_z = zrep[n.seg_knoten]
+            mit = seg_z >= 0
+            for g in lage.geschosse:
+                sel = mit & (n.geschoss_id[n.seg_knoten] == g["id"])
+                if sel.any():
+                    geo[g["id"]].append((n.seg[sel], np.array([pos[int(z)] for z in seg_z[sel]], dtype=np.uint16)))
     for j, b in enumerate(ids):
         bt = lage.bauteile[b]
-        im = zrep == b
-        k0 = knoten_von.get(b)
-        uns = int((im & (e.baum.unsicher > (e.baum.unsicher[k0] if k0 is not None else 0))).sum())
-        g_ids = sorted({int(g) for g in np.unique(n.geschoss_id[im])}, key=lambda g: grang.get(g, 0))
         antwort["zaehler"].append({
             "bauteil_id": b, "kennung": bt["kennung"], "name": bt["name"], "geschoss_id": bt["geschoss_id"],
             "em_feld": (json.loads(bt["felder"] or "{}") or {}).get("EM-Zähler"),
             "farbe": FARBEN[j % len(FARBEN)], "index": j,
-            "eltern": e.zaehler_eltern.get(b), "kinder": sorted(kinder.get(b, []), key=lambda x: lage.bauteile[x]["kennung"]),
-            "teile": int(im.sum()), "unsicher": uns, "laenge_m": round(float(laenge[im].sum()), 1),
-            "geschosse": [gkurz.get(g, "?") for g in g_ids], "bauteile": bauteile_je.get(b, 0),
+            "eltern": eltern.get(b), "kinder": sorted(kinder.get(b, []), key=lambda x: lage.bauteile[x]["kennung"]),
+            **werte[b],
         })
     # Geometrie: je Geschoss alle Linien mit Zähler, dazu der Index des Zählers je Linie
-    seg_z = zrep[n.seg_knoten]
-    mit = seg_z >= 0
     box = None
-    for g in (lage.geschosse if geometrie else []):
-        m = mit & (n.geschoss_id[n.seg_knoten] == g["id"])
-        if not m.any():
-            continue
-        idx = np.array([pos[int(z)] for z in seg_z[m]], dtype=np.uint16)
-        antwort["geometrie"][str(g["id"])] = {"seg": _b64(n.seg[m], "<f4"), "zaehler": _b64(idx, "<u2")}
-        sg = s[m]
+    for gid, stuecke in geo.items():
+        seg = np.concatenate([a for a, _ in stuecke])
+        idx = np.concatenate([b for _, b in stuecke])
+        antwort["geometrie"][str(gid)] = {"seg": _b64(seg, "<f4"), "zaehler": _b64(idx, "<u2")}
+        sg = seg.astype(np.float64)
         xy = np.concatenate([sg[:, 0:2], sg[:, 2:4]])
         lo, hi = xy.min(axis=0), xy.max(axis=0)
         box = [min(box[0], lo[0]), min(box[1], lo[1]), max(box[2], hi[0]), max(box[3], hi[1])] if box else [*lo, *hi]
     antwort["box"] = [round(float(v), 2) for v in box] if box else None
-    antwort["ungezaehlt"] = int((zrep < 0).sum())
+    antwort["ungezaehlt"] = ungezaehlt
     return antwort
 
 
@@ -771,10 +812,10 @@ def zaehler_von(gebaeude_id: int, bauteil_id: int) -> dict | None:
     except Exception:
         return None
     for m, e in lage.ergebnisse.items():
-        if e.art == VERSORGUNG and bauteil_id in e.zaehler_eltern:
+        if _mit_zaehlern(m) and bauteil_id in e.zaehler_eltern:
             kinder = [b for b, el in e.zaehler_eltern.items() if el == bauteil_id]
             kurz = lambda b: {"id": b, "kennung": lage.bauteile[b]["kennung"], "name": lage.bauteile[b]["name"]}  # noqa: E731
             el = e.zaehler_eltern[bauteil_id]
-            return {"medium": m, "eltern": kurz(el) if el is not None else None,
+            return {"medium": schema_medium(m), "eltern": kurz(el) if el is not None else None,
                     "kinder": [kurz(b) for b in sorted(kinder, key=lambda b: lage.bauteile[b]["kennung"])]}
     return None

@@ -107,6 +107,10 @@ Was dabei entsteht:
 - Bauteil mit **Kennung = AKS**, Typ nach Komponente (Zähler, Pumpe, sonst ein eigener
   Typ je Kürzel, z. B. „DLE Durchlauferhitzer“), Raum aus der AKS, Felder Ort, Produkt,
   DN, Fabrikat, Typ, FM-relevant. Lage aus dem Datenblock, sonst aus der Kennzeichnung.
+  Steht ein **Zähler nur als Kennzeichnung** im Plan (Heizungspläne: das Etikett „WMZ“
+  liegt neben dem Rohr, das Zählersymbol selbst hat keine AKS), sitzt er auf dem passenden
+  Zählersymbol bis 5 m daneben (Wärme-/Kältemengenzähler bzw. Wasserzähler, jedes Symbol
+  nur einmal). Die Vorschau zählt diese Fälle unter „Zähler am Symbol“.
   **Höhe** über dem Fußboden ebenfalls aus dem Datenblock (so sitzt der Pin in 3D an
   seinem Rohr); ohne Höhe im Plan 1,0 m.
 - **Zugang** steht zunächst auf „noch nicht erfasst“ – beim Rundgang nachtragen.
@@ -124,6 +128,11 @@ stehen und deren Höhe nie von Hand geändert wurde, bekommen die Höhe aus dem 
 Die Rohre der TGA-Pläne liegen als eigene Ebene über dem Grundriss – farbig nach Medium
 (Trinkwasser kalt grün, warm rot, Zirkulation violett, Schmutzwasser braun, Regenwasser
 blau …). Das Medium kommt aus dem Layernamen (z. B. `K_412_TWK`, `A_411_SW_HOCH`).
+Heizung und Kälte stehen oft in denselben Plänen und heißen beide nur VL/RL – dann
+entscheidet die Kostengruppe: `K_422_VL_STATISCH` ist **Heizung Vorlauf**, `K_435_VL_6-12`
+**Kälte Vorlauf** (43x = Kälte). Kältemittelleitungen (`…KAELTEMITTEL`, Saug-/
+Flüssigkeits-/Druckleitung `SL`/`FL`/`DL` der Kühlräume) sind ein eigenes Medium, die
+Begleitheizung (Heizband) bleibt eine graue Linie.
 
 - Ein- und ausblenden über **Ebenen** (siehe *Ansicht*): je Gewerk, aufgeklappt je
   Medium – die Liste ist zugleich die Legende. In 2D sieht man die Leitungen des gewählten
@@ -208,6 +217,10 @@ nächsten Zähler – in einer eigenen Farbe, über alle Geschosse.
   die fünf Zähler mit den größten Bereichen stehen, der Rest steht unter **„+ n weitere
   Plan-Zähler“**.
 - Bei mehreren Medien (Trinkwasser kalt, warm …) oben umschalten; **− / +** zoomt.
+- **Heizung und Kälte** sind je ein Medium im Schema: Wärme- und Kältemengenzähler sitzen
+  mal im Vorlauf, mal im Rücklauf – beide zählen mit, der Bereich ist der Kreis dahinter
+  (vom Verteiler aus gesehen). Wer unter wem hängt, ergibt sich ohne Energiemanager nur
+  innerhalb von Vor- bzw. Rücklauf.
 - Netzteile vor dem ersten Zähler (oder in Netzen ohne Zähler) bleiben ungefärbt.
 
 ## Energiemanager

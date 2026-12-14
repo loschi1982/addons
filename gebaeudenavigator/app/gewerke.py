@@ -17,7 +17,7 @@ filtert deshalb je Paar (Gewerk, Typ).
 
 from __future__ import annotations
 
-from .cad.medien import MEDIEN
+from .cad.medien import MEDIEN, medium
 
 #: (Schlüssel, Name, Kostengruppe, Farbe) – Reihenfolge = Anzeige
 GEWERKE: list[tuple[str, str, str, str]] = [
@@ -40,7 +40,7 @@ MEDIUM_GEWERK: dict[str, str] = {
     "tww": "san", "twz": "san", "twk": "san", "sw": "san", "rw": "san", "kondensat": "san",
     "entlueftung": "san", "gas": "san", "loeschwasser": "san",
     "hzg_vl": "hzg", "hzg_rl": "hzg", "heizung": "hzg",
-    "kaelte": "rlt", "luft": "rlt",
+    "kaeltemittel": "rlt", "kaelte_vl": "rlt", "kaelte_rl": "rlt", "kaelte": "rlt", "luft": "rlt",
 }
 _MEDIEN_RANG = {m: i for i, m in enumerate(MEDIEN)}
 
@@ -84,6 +84,18 @@ def aus_medien(medien) -> str | None:
         if g:
             return g
     return None
+
+
+def fuer_plan(art: str, rollen: dict[str, str] | None) -> list[str]:
+    """Gewerke der Leitungen eines TGA-Plans (Reihenfolge wie ``GEWERKE``).
+
+    Ein Plan kann mehrere Gewerke tragen (EPH: Kälte steckt in den Heizungsplänen);
+    Leitungen ohne erkanntes Gewerk zählen zur Planart.
+    """
+    eigen = ART_GEWERK.get(art, SONST)
+    gefunden = {MEDIUM_GEWERK.get(medium(name) or "", eigen)
+                for name, rolle in (rollen or {}).items() if rolle == "leitung"}
+    return [g[0] for g in GEWERKE if g[0] in (gefunden or {eigen})]
 
 
 def anlagen_gewerke(anlagen: dict[int, dict]) -> dict[int, str]:

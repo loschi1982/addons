@@ -669,7 +669,9 @@ function wendeEbenenAn() {
   ladeLeitungen();
 }
 
-const planAn = (p) => !z.ebenenAus.has(`gew:${p.gewerk || 'sonst'}`);
+// Gewerke der Leitungen eines TGA-Plans (ein Heizungsplan kann auch Kälte tragen)
+const planGewerke = (p) => (p.gewerke?.length ? p.gewerke : [p.gewerk || 'sonst']);
+const planAn = (p) => planGewerke(p).some((k) => !z.ebenenAus.has(`gew:${k}`));
 
 // Geschosse, deren Leitungen gerade zu sehen sind (gewähltes zuerst)
 function leitungsGeschosse() {
@@ -942,7 +944,7 @@ function gewerkUebersicht() {
     i.bauteile++;
     i.typen.set(b.typ_id, (i.typen.get(b.typ_id) || 0) + 1);
   }
-  for (const g of z.geschosse) for (const p of g.tga || []) { const i = von(p.gewerk); if (i) i.plaene++; }
+  for (const g of z.geschosse) for (const p of g.tga || []) for (const k of planGewerke(p)) { const i = von(k); if (i) i.plaene++; }
   for (const [k, m] of Object.entries(viewer.leitungsMedien(z.geschosse.map((g) => g.id)))) {
     const i = von(m.gewerk);
     if (i) i.medien.push({ schluessel: k, ...m });

@@ -37,10 +37,15 @@ def szene(gebaeude_id: int | None = None):
                 (g["id"],),
             ).fetchone()
             d["plan"] = dict(plan) if plan else None
-            # TGA-Pläne (je Art der aktive) – Leitungen als zuschaltbare Ebene
-            d["tga"] = [{**dict(r), "gewerk": gewerke.ART_GEWERK.get(r["art"], gewerke.SONST)} for r in conn.execute(
-                "SELECT id, art, ansicht_hash, dateiname FROM plaene WHERE geschoss_id=? AND art LIKE 'tga-%' "
-                "AND aktiv=1 AND status='fertig' AND ansicht_hash IS NOT NULL ORDER BY art, id",
+            # TGA-Pläne (je Art der aktive) – Leitungen als zuschaltbare Ebene; `gewerke` = alle
+            # Gewerke seiner Leitungen (Kälte steckt bei EPH in den Heizungsplänen)
+            d["tga"] = [{
+                "id": r["id"], "art": r["art"], "ansicht_hash": r["ansicht_hash"], "dateiname": r["dateiname"],
+                "gewerk": gewerke.ART_GEWERK.get(r["art"], gewerke.SONST),
+                "gewerke": gewerke.fuer_plan(r["art"], json.loads(r["layer_config"] or "{}")),
+            } for r in conn.execute(
+                "SELECT id, art, ansicht_hash, dateiname, layer_config FROM plaene WHERE geschoss_id=? "
+                "AND art LIKE 'tga-%' AND aktiv=1 AND status='fertig' AND ansicht_hash IS NOT NULL ORDER BY art, id",
                 (g["id"],),
             )]
             d["laeuft"] = bool(conn.execute(

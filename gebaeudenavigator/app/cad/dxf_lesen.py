@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import math
 import re
+import struct
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Iterable, Iterator
@@ -32,6 +33,7 @@ from ezdxf import path as ezpath
 from ezdxf.math import Vec2
 from ezdxf.math.triangulation import mapbox_earcut_2d
 from ezdxf.path import nesting
+from ezdxf.proxygraphic import ProxyGraphic
 
 from .aks import lese_aks
 from .layer_vorschlag import schlage_vor
@@ -250,6 +252,65 @@ def netz_draufsicht(punkte: np.ndarray) -> np.ndarray | None:
     if len(h) == 2:
         return _mit_hoehe(np.array([[h[0][0], h[0][1], h[1][0], h[1][1]]], dtype=np.float64), zm)
     return _mit_hoehe(np.column_stack([h, np.roll(h, -1, axis=0)]), zm)
+
+
+class _NetzPunkte:
+    """Leichter Ersatz für das Polyface-Netz (SHELL) einer Proxy-Ersatzgrafik: nur die Punkte.
+
+    ezdxf baut für jede SHELL ein vollständiges POLYLINE-Objekt mit VERTEX-Einträgen und
+    verschmilzt danach doppelte Punkte – bei EPH-Heizung OG07 (18 000 Rohrstücke samt Dämmung)
+    waren das ~70 % der Lesezeit. Gebraucht werden nur die Punkte, in derselben Reihenfolge wie
+    ezdxf sie liefert (je Fläche die ersten vier Ecken, gleiche Lage auf 6 Stellen = ein Punkt).
+    """
+
+    def __init__(self, punkte: np.ndarray, attribute: dict):
+        self.punkte = punkte
+        self.dxf = attribute
+
+    def dxftype(self) -> str:
+        return "GN_NETZ"
+
+    def transform(self, m) -> "_NetzPunkte":
+        a = np.array(list(m), dtype=np.float64).reshape(4, 4)   # Zeilenvektor · M (wie ezdxf)
+        self.punkte = self.punkte @ a[:3, :3] + a[3, :3]
+        return self
+
+
+def shell_punkte(data: bytes) -> np.ndarray:
+    """Punkte einer SHELL aus der Proxy-Ersatzgrafik (Aufbau wie ``ezdxf.ProxyGraphic.shell``)."""
+    n = struct.unpack_from("<L", data, 0)[0]
+    ecken = np.frombuffer(data, dtype="<f8", count=3 * n, offset=4).reshape(n, 3)
+    pos = 4 + 24 * n
+    eintraege = struct.unpack_from("<L", data, pos)[0]
+    werte = np.frombuffer(data, dtype="<i4", count=eintraege, offset=pos + 4)
+    idx: list[int] = []
+    i = 0
+    while i < eintraege:
+        k = abs(int(werte[i]))
+        idx.extend(werte[i + 1:i + 1 + min(k, 4)].tolist())
+        i += 1 + k
+    if not idx:
+        return np.zeros((0, 3))
+    p = ecken[np.asarray(idx, dtype=np.int64)]
+    _, erste = np.unique(np.round(p, 6), axis=0, return_index=True)
+    return p[np.sort(erste)]
+
+
+class _Ersatzgrafik(ProxyGraphic):
+    """Proxy-Ersatzgrafik wie ezdxf, aber SHELLs nur als Punkte (``_NetzPunkte``)."""
+
+    def shell(self, data: bytes):
+        return _NetzPunkte(shell_punkte(data), self._build_dxf_attribs())
+
+
+def ersatzgrafik(e) -> list:
+    """Ersatzgrafik eines ACAD_PROXY_ENTITY (Linien, Kreise … wie ezdxf, Netze als Punkte)."""
+    daten = getattr(e, "proxy_graphic", None)
+    if daten is None and not hasattr(e, "proxy_graphic"):
+        return list(e.virtual_entities())      # Ersatzobjekt ohne Rohdaten (Tests)
+    if not daten:
+        return []
+    return list(_Ersatzgrafik(daten, doc=e.doc).virtual_entities())
 
 
 def _netz_punkte(e) -> np.ndarray:
@@ -534,7 +595,7 @@ class _Leser:
             # AutoCAD-Architecture-Wände bringen eine Ersatzgrafik mit – die zählt wie Linien
             # auf dem Layer des Proxys (die Ersatzgrafik selbst liegt auf „0“).
             try:
-                ersatz = list(e.virtual_entities())
+                ersatz = ersatzgrafik(e)
             except Exception:
                 ersatz = []
             if not ersatz:
@@ -558,6 +619,14 @@ class _Leser:
             self.einfuegung(e, layer, tiefe)
             return
         d = self.daten(layer)
+        if typ == "GN_NETZ":                     # Netz aus der Ersatzgrafik (nur im Proxy)
+            d.anzahl["POLYLINE"] += 1
+            if self._netz_punkte is not None and len(e.punkte):
+                self._netz_punkte.append(e.punkte)
+            seg = netz_draufsicht(e.punkte)
+            if seg is not None and len(seg):
+                d.neu_mit_hoehe(seg)
+            return
         d.anzahl[typ] += 1
         if typ == "LINE":
             s, t = e.dxf.start, e.dxf.end
@@ -712,9 +781,11 @@ def lese_dxf(pfad: str) -> Ergebnis:
     msp = doc.modelspace()
     leser = _Leser(doc)
 
-    # Abflach-Toleranz relativ zur Plangröße (einheitenunabhängig): ~1/20000 der Kante
+    # Abflach-Toleranz relativ zur Plangröße (einheitenunabhängig): ~1/20000 der Kante.
+    # Ohne Proxys: deren Ersatzgrafik zu zerlegen kostete bei EPH-Heizung OG07 die Hälfte der
+    # Lesezeit, und die Rohre liegen ohnehin im Grundriss.
     try:
-        ext = ezbbox.extents(msp, fast=True)
+        ext = ezbbox.extents((e for e in msp if e.dxftype() != "ACAD_PROXY_ENTITY"), fast=True)
         kante = max(ext.size.x, ext.size.y) if ext.has_data else 0.0
     except Exception:
         kante = 0.0

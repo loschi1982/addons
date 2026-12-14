@@ -646,6 +646,7 @@ async function zeigeAks(ziel) {
         zahlen,
         v.typen_neu.length ? el('p', { class: 'hinweistext', text: `Neue Bauteiltypen: ${v.typen_neu.join(', ')}` }) : null,
         v.hoehen ? el('p', { class: 'hinweistext', text: `Höhe aus dem Plan: ${zahl(v.hoehen, 0)} Bauteile (von Hand gesetzte Höhen bleiben).` }) : null,
+        v.zaehler_am_symbol ? el('p', { class: 'hinweistext', text: `Zähler am Symbol: ${zahl(v.zaehler_am_symbol, 0)} Zähler standen nur als Kennzeichnung im Plan und sitzen jetzt auf dem Zählersymbol daneben.` }) : null,
         el('h4', { text: 'Pläne' }), plaene,
         anlagen ? el('h4', { text: 'Anlagen' }) : null, anlagen,
         v.warnungen_gesamt ? el('details', {},

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 
 import pytest
@@ -16,6 +17,7 @@ def test_normalisiere_kg_medien():
     # erstes Medium nach der Reihenfolge in MEDIEN; „sonstige“ verrät nichts
     assert gewerke.aus_medien(["heizung", "tww"]) == "san"
     assert gewerke.aus_medien(["hzg_vl"]) == "hzg" and gewerke.aus_medien(["luft"]) == "rlt"
+    assert gewerke.aus_medien(["kaelte_rl"]) == "rlt" and gewerke.aus_medien(["kaeltemittel"]) == "rlt"
     assert gewerke.aus_medien(["sonstige"]) is None and gewerke.aus_medien([]) is None
     assert set(gewerke.MEDIUM_GEWERK.values()) <= gewerke.SCHLUESSEL
     assert set(gewerke.ART_GEWERK.values()) <= gewerke.SCHLUESSEL
@@ -94,14 +96,30 @@ def test_szene_liefert_gewerke_und_tga_gewerk(client):
     from app import db
     gid = _gid(client)
     g = client.post("/api/geschosse", json={"gebaeude_id": gid, "name": "EG", "kurz": "EG"}).json()["id"]
+    # Heizungsplan mit Kälte-Leitungen (KG 435) und einem Leitungs-Layer ohne Medium
+    rollen = {"H_422_VL_STATISCH": "leitung", "K_435_RL_6-12": "leitung", "X_ROHR": "leitung",
+              "A_435_OBJEKT": "linie", "TEXT": "aus"}
     with db.verbindung() as conn:
-        conn.execute("INSERT INTO plaene (geschoss_id, art, dateiname, sha256, aktiv, status, ansicht_hash, hochgeladen_am) "
-                     "VALUES (?, 'tga-hzg', 'h.dwg', 'x', 1, 'fertig', 'abc', ?)", (g, db.jetzt()))
+        conn.execute("INSERT INTO plaene (geschoss_id, art, dateiname, sha256, aktiv, status, ansicht_hash, layer_config, "
+                     "hochgeladen_am) VALUES (?, 'tga-hzg', 'h.dwg', 'x', 1, 'fertig', 'abc', ?, ?)",
+                     (g, json.dumps(rollen), db.jetzt()))
     s = client.get("/api/szene").json()
     assert [x["schluessel"] for x in s["gewerke"]][:2] == ["san", "hzg"] and s["gewerke"][-1]["schluessel"] == "sonst"
     assert s["medien_gewerk"]["twk"] == "san" and s["art_gewerk"]["tga-elt"] == "elt"
     (geschoss,) = [x for x in s["geschosse"] if x["id"] == g]
-    assert geschoss["tga"][0]["gewerk"] == "hzg"
+    assert geschoss["tga"][0]["gewerk"] == "hzg" and geschoss["tga"][0]["gewerke"] == ["hzg", "rlt"]
+    assert "layer_config" not in geschoss["tga"][0]
+
+
+def test_gewerke_eines_plans():
+    from app import gewerke
+    assert gewerke.fuer_plan("tga-san", {"K_412_TWK": "leitung", "A_435_VL_KVS": "leitung"}) == ["san", "rlt"]
+    assert gewerke.fuer_plan("tga-hzg", {"K_435_SL_PLUSKUEHLUNG": "leitung"}) == ["rlt"]
+    # ohne Leitungs-Layer oder ohne erkanntes Medium: Planart
+    assert gewerke.fuer_plan("tga-hzg", {"K_435_VL_6-12": "aus"}) == ["hzg"]
+    assert gewerke.fuer_plan("tga-hzg", None) == ["hzg"]
+    assert gewerke.fuer_plan("tga-elt", {"X_ROHR": "leitung"}) == ["elt"]
+    assert gewerke.fuer_plan("tga-xyz", {}) == ["sonst"]
 
 
 @pytest.mark.parametrize("kg, erwartet", [("412", "san"), ("421", "hzg"), ("434", "rlt"), ("", "")])

@@ -53,6 +53,9 @@ RAUM_RADIUS_M = 12.0
 GLEICHE_STELLE_M = 0.02     # Armatur ohne Handle-Treffer: gleiche Stelle = gleiches Bauteil
 MEHRFACH_M = 5.0            # gleiche AKS weiter auseinander -> Warnung
 RAND_M = 15.0               # Plausibilität: Lage höchstens so weit außerhalb des Grundrisses
+ZAEHLER_SYMBOL_M = 5.0      # Zähler nur als Kennzeichnung: Zählersymbol höchstens so weit daneben
+_ZAEHLER_PRODUKT = re.compile(r"z(?:ä|ae)hler", re.IGNORECASE)
+_MENGENZAEHLER = re.compile(r"mengenz(?:ä|ae)hler", re.IGNORECASE)
 #: Höhe neuer Bauteile ohne Angabe (wie DB-Vorgabe); nur diese wird beim erneuten Import
 #: durch die Höhe aus dem Plan ersetzt – nie eine von Hand gesetzte
 STANDARD_Z = 1.0
@@ -170,6 +173,8 @@ class Import:
         self.zahlen = {k: Counter() for k in ("anlagen", "teilanlagen", "bauteile", "armaturen")}
         self.typen_neu: list[str] = []
         self.hoehen = 0          # Bauteile, deren Höhe aus dem Plan kommt (neu oder nachgetragen)
+        self.zaehler_symbol: dict[str, Fund] = {}   # AKS -> Lage des Zählersymbols daneben
+        self.symbole_belegt: set[int] = set()       # Index in „ohne AKS“ – kein Armaturen-Bauteil
         self.produkte: Counter = Counter()
         self.plaene: list[dict] = []
         self.baum: dict[str, dict] = {}
@@ -236,6 +241,7 @@ class Import:
                     if o not in self.orte[aks]:
                         self.orte[aks].append(o)
 
+        self.zaehler_symbol = self._zaehler_symbole(nach_aks, ohne_aks)
         for aks in sorted(nach_aks):
             self._aks(aks, nach_aks[aks])
         self._armaturen(ohne_aks)
@@ -378,10 +384,45 @@ class Import:
 
     # --- Bauteile mit AKS ----------------------------------------------------
 
+    def _zaehler_symbole(self, nach_aks: dict[str, list[Fund]],
+                         ohne: list[tuple[dict, dict, float, float]]) -> dict[str, Fund]:
+        """Zähler, die im Plan nur als Kennzeichnung stehen (EPH-Heizung: WMZ/KMZ-Etikett 0,7–4 m
+        neben dem Symbol, das Symbol selbst trägt keine AKS) → Lage und Daten des Zählersymbols
+        (Datenblock ohne AKS, Produkt „…zähler“). Paare nach Abstand, je Symbol ein Zähler,
+        gleicher Plan, Art passend (Wärme-/Kältemengenzähler ↔ WMZ/KMZ, sonst Wasserzähler …)."""
+        symbole = [(i, plan, e, x, y) for i, (plan, e, x, y) in enumerate(ohne)
+                   if _ZAEHLER_PRODUKT.search(_w(e["a"], "PRODUKT"))]
+        if not symbole:
+            return {}
+        paare = []
+        for aks, liste in nach_aks.items():
+            t = stufen(aks)
+            if len(t) != 3 or t[2][:3] not in _ZAEHLER or any(f.daten for f in liste):
+                continue
+            menge = t[2][:3] in ("WMZ", "KMZ")
+            for j, f in enumerate(liste):
+                for i, plan, e, x, y in symbole:
+                    if plan["id"] != f.plan["id"] or bool(_MENGENZAEHLER.search(_w(e["a"], "PRODUKT"))) != menge:
+                        continue
+                    d = math.hypot(x - f.x, y - f.y)
+                    if d <= ZAEHLER_SYMBOL_M:
+                        paare.append((d, aks, i, j))
+        out: dict[str, Fund] = {}
+        for _, aks, i, j in sorted(paare):
+            if aks in out or i in self.symbole_belegt:
+                continue
+            plan, e, x, y = ohne[i]
+            out[aks] = Fund(aks, plan, x, y, e.get("h", ""), nach_aks[aks][j].ort, e["a"],
+                            plan_hoehe(e, plan["einheit_faktor"] or 1.0))
+            self.symbole_belegt.add(i)
+        return out
+
     def _aks(self, aks: str, liste: list[Fund]) -> None:
         teile = stufen(aks)
         if not teile:
             return
+        if aks in self.zaehler_symbol:
+            liste = [self.zaehler_symbol[aks], *liste]
         a_code = teile[0][:3]
         mit_daten = [f for f in liste if f.daten]
         # Komponente auf Teilanlagen-Stufe (WSA001DLE001) – nur bei bekannter Anlage, sonst
@@ -522,6 +563,8 @@ class Import:
     # --- Armaturen ohne AKS --------------------------------------------------
 
     def _armaturen(self, ohne: list[tuple[dict, dict, float, float]]) -> None:
+        # Zählersymbole, auf denen schon ein AKS-Zähler sitzt, sind keine eigenen Armaturen
+        ohne = [o for i, o in enumerate(ohne) if i not in self.symbole_belegt]
         for _, e, _, _ in ohne:
             self.produkte[_w(e["a"], "PRODUKT") or "(ohne Produkt)"] += 1
         wahl = self.produkte_wahl
@@ -595,6 +638,7 @@ class Import:
             "warnungen": self.warnungen,
             "warnungen_gesamt": self.anzahl_warnungen,
             "hoehen": self.hoehen,
+            "zaehler_am_symbol": len(self.zaehler_symbol),
         }
 
 

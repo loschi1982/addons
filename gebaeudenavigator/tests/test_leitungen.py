@@ -30,7 +30,22 @@ from conftest import warte_auf_plan
     ("H_411_ENTLUEFTUNG", "entlueftung"),
     ("A_412_TWK_UFH", "twk"),
     ("HZG-VL", "hzg_vl"),
-    ("KLT_RL", "kaelte"),
+    ("KLT_RL", "kaelte_rl"),
+    ("KLT", "kaelte"),
+    # Heizung und Kälte in denselben Plänen: Kostengruppe entscheidet
+    ("K_422_VL_STATISCH", "hzg_vl"),
+    ("A_422_RL-STATISCH", "hzg_rl"),
+    ("H_423_FUSSBODENHEIZKREIS_VL", "hzg_vl"),
+    ("K_435_VL_6-12", "kaelte_vl"),
+    ("K_435_VL-6-12", "kaelte_vl"),
+    ("A_435_RL_16-19_KUEHLDECKEN", "kaelte_rl"),
+    ("A_435_ELBWASSER_VL_FBR", "kaelte_vl"),
+    ("AL_435_VL-KAELTEMITTEL", "kaeltemittel"),
+    ("H_435_SL_PLUSKUEHLUNG", "kaeltemittel"),
+    ("G_471_FL_TIEFKUEHLUNG", "kaeltemittel"),
+    ("A_435_BEGLEIT-HZG", None),          # Heizband, keine Leitung
+    ("H_422_BEGLEITHEIZUNG", None),
+    ("A_435_KONDENSAT", "kondensat"),
     ("SWP-Raumstempel", None),        # „SW“ nur als eigenes Namensglied
     ("A-WA-CONC", None),
     ("000_CAFM", None),
@@ -61,6 +76,8 @@ def test_tga_layer_und_beschreibung():
     ("Hotel$0$000_Linien fett", {"LINE": 50}, "aus"),
     ("2D-NovaObj-W_412_TWK", {"LINE": 14, "ELLIPSE": 2}, "linie"),   # Objekt, kein Rohr
     ("A_412_TWK_UFH_OJEKT", {"LINE": 3}, "linie"),
+    ("H_435_FL_TIEFKUEHLUNGISO", {"PROXY": 5}, "aus"),             # Dämmung ohne Trenner
+    ("A_435_BEGLEIT-HZG", {"LINE": 4}, "linie"),                # Heizband: TGA, aber kein Rohr
 ])
 def test_layer_vorschlag_tga(layer, anzahl, erwartet):
     assert schlage_vor_tga(layer, anzahl, False) == erwartet
@@ -238,3 +255,26 @@ def test_tga_plan_ueber_api(client, tmp_path):
     assert r.status_code == 200, r.text
     r = client.patch(f"/api/plaene/{plan['id']}", json={"layer_config": {"A_411_SW_HOCH": "rohr"}})
     assert r.status_code == 422
+
+
+def test_shell_punkte_wie_ezdxf():
+    """Schnelles Lesen der Proxy-Netze (SHELL) liefert dieselben Punkte in derselben Reihenfolge
+    wie ezdxf (Polyface + optimize): je Fläche höchstens vier Ecken, doppelte Lagen zusammen."""
+    import struct
+
+    from ezdxf.proxygraphic import ProxyGraphic
+
+    from app.cad.dxf_lesen import _netz_punkte, shell_punkte
+    ecken = [(0, 0, 0), (1000, 0, 0), (1000, 50, 0), (0, 50, 0), (0, 0, 30), (1000, 0, 30),
+             (1000, 0, 30.0000001), (500, 25, 60), (7, 7, 7)]        # doppelt (6 = 5), 8 nur als 5. Ecke
+    flaechen = [[0, 1, 2, 3], [4, 5, 6, 1], [2, 7, 3], [-5, 0, 1, 2, 3, 8]]
+    werte = []
+    for f in flaechen:
+        k, *idx = f if f[0] < 0 else [len(f), *f]
+        werte += [k, *idx]
+    daten = (struct.pack("<L", len(ecken)) + b"".join(struct.pack("<3d", *e) for e in ecken)
+             + struct.pack("<L", len(werte)) + struct.pack(f"<{len(werte)}l", *werte)
+             + struct.pack("<3L", 0, 0, 0))                                 # keine Kanten-/Flächen-/Punkt-Merkmale
+    erwartet = _netz_punkte(ProxyGraphic(b"", dxfversion="AC1027").shell(daten))
+    neu = shell_punkte(daten)
+    assert neu.shape == erwartet.shape == (7, 3) and np.allclose(neu, erwartet)

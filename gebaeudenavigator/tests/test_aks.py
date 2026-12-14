@@ -287,3 +287,41 @@ def test_aks_mehrfach_etage_entscheidet(client, eg_mit_tga, tmp_path):
     assert erg["zahlen"]["bauteile"] == {"neu": 5}
     assert _bauteil(client, "WSA005KWL002KWZ003")["geschoss_id"] == eg
     assert _bauteil(client, "WSA005ZIL001PUM001")["geschoss_id"] == eg
+
+
+def test_zaehler_nur_als_kennzeichnung_auf_das_symbol(client, eg_mit_tga):
+    """Heizungspläne: der Wärmemengenzähler hat nur ein Etikett (AKS) neben dem Symbol, das Symbol
+    (Datenblock ohne AKS) liegt 1,5 m daneben → der Zähler sitzt auf dem Symbol, mit dessen Höhe."""
+    import json
+
+    from app.jobs import plan_ordner
+    _, plan = eg_mit_tga
+    pfad = plan_ordner(plan["id"]) / "aks.json"
+    d = json.loads(pfad.read_text(encoding="utf-8"))
+
+    def p(x, y):
+        return {"x": UTM_X * 1000 + x * 1000, "y": UTM_Y * 1000 + y * 1000}
+
+    def etikett(x, y, an, kom, knr):
+        return {**p(x, y), "z": 0, "h": f"E{x}", "layer": "000_BLO_AKS_KN_H",
+                "a": dict(zip(_KENNZ, ["A", "00", "016", "WVA", an, "HZF", "001", kom, knr]))}
+
+    def symbol(x, y, bauteil, produkt, z=0):
+        return {**p(x, y), "z": z, "h": f"S{x}", "layer": "000_CAFM",
+                "a": {"BAUTEIL": bauteil, "PRODUKT": produkt, "DN": "25", "STLBNUM": "*"}}
+
+    d["kennzeichnungen"] += [etikett(12, 6, "011", "WMZ", "001"), etikett(40, 30, "011", "WMZ", "002")]
+    d["datenbloecke"] += [symbol(13.5, 6, "FZW", "Kompakt-Wärmemengenzähler", z=1200),
+                          symbol(12.2, 6, "GZW", "Wohnungswasserzähler")]      # näher, aber falsche Art
+    pfad.write_text(json.dumps(d), encoding="utf-8")
+    erg = client.post("/api/aks/import", json={"gebaeude_id": 1}).json()
+    assert erg["zaehler_am_symbol"] == 1
+    kwz = _bauteil(client, "WSA005KWL002KWZ003")               # Datenblock bei (4,5 | 4)
+    wmz = _bauteil(client, "WVA011HZF001WMZ001")
+    assert abs(wmz["x"] - kwz["x"] - 9.0) < 0.01 and abs(wmz["y"] - kwz["y"] - 2.0) < 0.01
+    assert wmz["z"] == 1.2 and wmz["felder"]["Produkt"] == "Kompakt-Wärmemengenzähler"
+    assert wmz["felder"]["Medium"] == "Wärme"
+    weit = _bauteil(client, "WVA011HZF001WMZ002")               # kein Symbol in 5 m → am Etikett
+    assert abs(weit["x"] - kwz["x"] - 35.5) < 0.01
+    produkte = {x["produkt"] for x in erg["produkte"]}
+    assert "Wohnungswasserzähler" in produkte and "Kompakt-Wärmemengenzähler" not in produkte

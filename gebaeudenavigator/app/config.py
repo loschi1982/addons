@@ -72,7 +72,8 @@ def get_settings() -> Settings:
         dev_benutzer=os.environ.get("GN_DEV_BENUTZER", "entwickler"),
         qr_basis_url=os.environ.get("GN_QR_BASIS_URL", "").strip().rstrip("/"),
         dwg2dxf=_finde_dwg2dxf(),
-        konvertierung_timeout=int(os.environ.get("GN_KONV_TIMEOUT", "600")),
+        # EPH-Heizung OG07: 18 000 Rohrstücke, lokal ~3 min, auf HA ein Mehrfaches
+        konvertierung_timeout=int(os.environ.get("GN_KONV_TIMEOUT", "1800")),
         em_url=os.environ.get("GN_EM_URL", "").strip().rstrip("/"),
         em_benutzer=os.environ.get("GN_EM_BENUTZER", "").strip(),
         em_passwort=os.environ.get("GN_EM_PASSWORT", ""),

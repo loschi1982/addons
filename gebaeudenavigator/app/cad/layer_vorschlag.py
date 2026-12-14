@@ -86,7 +86,7 @@ def schlage_vor_tga(name: str, anzahl: dict[str, int], hat_flaechen: bool, statu
         # eingebundene Fremdzeichnung (XREF gebunden: „<datei>$0$<layer>“) – Hintergrund anderer Planer
         return "aus"
     if (not ist_tga_layer(name) or _AUS.search(name) or _TGA_AUS.search(name) or _DAEMMUNG.search(name)
-            or re.search(r"(^|[-_ ])iso([-_ ]|$)", name, re.I)):
+            or re.search(r"iso([-_ ]|$)", name, re.I)):
         return "aus"
     if _TGA_OBJEKT.search(name):
         return "linie"
