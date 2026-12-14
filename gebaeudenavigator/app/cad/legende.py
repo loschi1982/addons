@@ -1,4 +1,4 @@
-"""Legende als Bild: ``python -m app.cad.legende <eingabe> <ausgabeordner> [dwg2dxf]``.
+"""Legende als Bild: ``python -m app.cad.legende <eingabe> <ausgabeordner> [dwg2dxf]`` (``--selbsttest`` beim Image-Bau).
 
 Eine Legende (Symbolerklärung eines Plansatzes) ist keine Plan-Ebene, sondern wird als Bild
 gezeigt: DWG/DXF → SVG über das Zeichnungs-Addon von ezdxf. Texte werden dabei zu Pfaden
@@ -93,7 +93,32 @@ def verarbeite(eingabe: Path, ausgabe: Path, dwg2dxf: str | None) -> dict:
     return {"ok": True, "breite": breite, "hoehe": hoehe, "bytes": len(daten), "dauer_s": round(time.time() - t0, 1)}
 
 
+def selbsttest() -> str | None:
+    """Für den Image-Bau: läuft das Zeichnungs-Addon (braucht Pillow) und wird Text gezeichnet (Schrift)?
+    Rückgabe: Fehlertext oder None."""
+    import ezdxf
+
+    def svg(mit_text: bool) -> str:
+        doc = ezdxf.new("R2010")
+        m = doc.modelspace()
+        m.add_line((0, 0), (40, 0))
+        if mit_text:
+            m.add_text("Legende Steckdose", height=2.5, dxfattribs={"insert": (0, 2)})
+        return zeichne(doc)
+    try:
+        ohne, mit = svg(False), svg(True)
+    except Exception as ex:
+        return f"Zeichnen fehlgeschlagen – {type(ex).__name__}: {ex}"
+    if len(mit) < len(ohne) + 500:
+        return "Text wird nicht gezeichnet – keine Schrift gefunden (Paket font-dejavu?)."
+    return None
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) > 1 and argv[1] == "--selbsttest":
+        fehler = selbsttest()
+        print(fehler or "Legenden-Selbsttest ok")
+        return 1 if fehler else 0
     eingabe, ausgabe = Path(argv[1]), Path(argv[2])
     dwg2dxf = argv[3] if len(argv) > 3 and argv[3] else None
     try:

@@ -37,7 +37,7 @@ COPY run.sh /run.sh
 # CRLF -> LF absichern (Checkout unter Windows) und ausführbar machen
 RUN sed -i 's/\r$//' /run.sh && chmod +x /run.sh \
  && python3 -c "import ezdxf, numpy, segno, fastapi; print('ezdxf', ezdxf.__version__)" \
- && python3 -c "from ezdxf.fonts import fonts; assert fonts.font_manager.has_font('DejaVuSansCondensed.ttf'), 'Schrift fehlt'" \
+ && cd /app && python3 -m app.cad.legende --selbsttest && cd / \
  && dwg2dxf --version
 
 CMD ["/run.sh"]

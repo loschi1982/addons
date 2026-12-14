@@ -53,6 +53,11 @@ def test_svg_mit_festen_strichen(tmp_path):
     assert "stroke-width: 1.0px" in t and "stroke-width: 4.0px" in t and "stroke-width: 2.5px" in t
 
 
+def test_selbsttest():
+    from app.cad.legende import main
+    assert main(["x", "--selbsttest"]) == 0
+
+
 def test_legende_im_papierbereich(tmp_path):
     from app.cad.legende import verarbeite
     pfad = tmp_path / "leg.dxf"
