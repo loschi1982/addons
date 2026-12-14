@@ -348,12 +348,21 @@ Zeichnen ein Fließschema; im Plan erscheinen dieselben Verbindungen als Pfeile.
     weg, nur die Leitungen bleiben. Ausgewählte Bauteile, „Im Plan zeigen“, „Bereich dahinter“
     und Ketten bleiben trotzdem sichtbar. **▸** klappt auf zu den Leitungen je Medium und den
     Bauteilen je Typ; ein halber Haken heißt, dass ein Teil davon aus ist.
+    Hat das Gewerk eine **Legende** (siehe unten), steht neben dem Namen der Knopf **Legende**.
   - **Anzeige**: Leitungen aller sichtbaren Geschosse (3D), **Bauteile anderer Geschosse
     (3D)** – Standard aus, sonst stehen über allen Etagen Pins –, Bauteile „außer Betrieb“.
   - Darunter der eingeblendete Bereich bzw. die Zählerbereiche und der Knopf
     **Zählerschema**; **Alle Ebenen zeigen** schaltet alles wieder ein.
   Die Auswahl merkt sich der Browser.
 - **Suche** nach Kennung, Name, Raum, Typ oder Türnummer – die Ansicht fliegt hin.
+- **Legende** – die Symbolerklärung eines Plansatzes als Bild (schwarzer Hintergrund wie im
+  CAD). Hochladen unter **Verwaltung → Geschosse & Pläne → Legenden**: Titel, Gewerke
+  (eine Legende kann zu mehreren gehören, z. B. Elektro und Fernmelde) und die DWG/DXF der
+  Legende (bis 50 MB). Danach öffnet **Ebenen → Legende** beim Gewerk ein Fenster:
+  **− / +**, Strg + Mausrad oder zwei Finger zoomen, Doppelklick vergrößert, ziehen verschiebt,
+  **⤢** passt ein. Am PC lässt sich das Fenster am Kopf verschieben und unten rechts in der
+  Größe ändern, am Handy füllt es den Bildschirm. Steht die Legende im Papierbereich der
+  Zeichnung (Modellbereich fast leer), wird das größte Layout gezeigt.
 
 ## Gewerke
 Jedes Bauteil gehört zu einem Gewerk – danach richten sich die Ebenen. Es ergibt sich

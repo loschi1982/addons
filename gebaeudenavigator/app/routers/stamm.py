@@ -108,7 +108,10 @@ def gebaeude_loeschen(gid: int, _: Benutzer = Depends(bearbeiter)):
         ]
         if rest:
             raise HTTPException(409, f"Gebäude ist nicht leer: {', '.join(rest)}.")
-        conn.execute("DELETE FROM gebaeude WHERE id=?", (gid,))
+        legenden = [r["id"] for r in conn.execute("SELECT id FROM legenden WHERE gebaeude_id=?", (gid,))]
+        conn.execute("DELETE FROM gebaeude WHERE id=?", (gid,))       # Legenden fallen per FK mit weg
+    for lid in legenden:
+        shutil.rmtree(jobs.legenden_ordner(lid), ignore_errors=True)
     return {"ok": True}
 
 

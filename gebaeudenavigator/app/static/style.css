@@ -548,3 +548,43 @@ nav.pfad { color: var(--grau); font-size: 13px; margin: -4px 0 6px; }
 .em-leg { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
 .em-leg.wert { background: var(--primaer); }
 .em-leg.vorjahr { background: #c9d3dc; }
+
+/* Legende (Symbolerklärung als Bild): Infofenster über allem, auch über der Verwaltung */
+.gewerk-legende {
+  flex: none; border: 1px solid var(--rand); background: #fff; border-radius: 6px; padding: 3px 8px;
+  font-size: 12px; color: var(--primaer); font-weight: 600; cursor: pointer;
+}
+.gewerk-legende:hover { background: var(--primaer-hell); }
+.legende-fenster {
+  position: fixed; z-index: 60; top: 72px; right: 16px; width: min(760px, calc(100vw - 32px)); height: min(70vh, 720px);
+  min-width: 280px; min-height: 200px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
+  display: flex; flex-direction: column; background: var(--karte); border-radius: 12px; box-shadow: var(--schatten);
+  overflow: hidden; resize: both;
+}
+.legende-kopf {
+  display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-bottom: 1px solid var(--rand);
+  cursor: move; user-select: none; touch-action: none; flex-wrap: wrap;
+}
+.legende-titel { flex: 1; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.legende-kopf select { max-width: 220px; border: 1px solid var(--rand); border-radius: 6px; padding: 4px; background: #fff; }
+.legende-zoom { display: inline-flex; align-items: center; gap: 2px; }
+.legende-stufe { min-width: 48px; text-align: center; font-size: 12px; color: var(--grau); font-variant-numeric: tabular-nums; }
+.legende-flaeche {
+  flex: 1; min-height: 0; overflow: auto; background: #000; touch-action: none; cursor: grab; overscroll-behavior: contain;
+}
+.legende-flaeche.zieht { cursor: grabbing; }
+.legende-flaeche img { display: block; max-width: none; user-select: none; -webkit-user-drag: none; }
+.legende-flaeche > p { margin: 16px; color: #ddd; }
+.legende-flaeche > p.warnung { color: #fff; }
+@media (max-width: 700px) {
+  .legende-fenster { inset: 0 !important; width: auto; height: auto; max-width: none; max-height: none; border-radius: 0; resize: none; }
+  .legende-kopf { cursor: default; padding-top: calc(6px + env(safe-area-inset-top)); }
+}
+/* Verwaltung: Gewerke einer Legende */
+.haken-liste { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; }
+.formular .haken-liste label.haken, .haken-liste label.haken {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text); font-weight: 400; cursor: pointer;
+}
+.formular .haken-liste input, .haken-liste input { width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--primaer); }
+.legende-neu { border-top: 1px solid var(--rand); padding-top: 8px; }
+.legende-neu h4 { margin: 0; }

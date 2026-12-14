@@ -24,7 +24,8 @@ RUN ./configure --disable-bindings --disable-python --disable-docs --disable-sha
 
 # ---------------------------------------------------------------------------
 FROM alpine:3.20
-RUN apk add --no-cache python3 py3-pip py3-numpy
+# font-dejavu: Schrift für die Legenden-Bilder (Texte werden zu Pfaden, ezdxf fällt auf DejaVu Sans zurück)
+RUN apk add --no-cache python3 py3-pip py3-numpy font-dejavu
 COPY --from=libredwg /src/programs/dwg2dxf /usr/local/bin/dwg2dxf
 
 WORKDIR /app
@@ -36,6 +37,7 @@ COPY run.sh /run.sh
 # CRLF -> LF absichern (Checkout unter Windows) und ausführbar machen
 RUN sed -i 's/\r$//' /run.sh && chmod +x /run.sh \
  && python3 -c "import ezdxf, numpy, segno, fastapi; print('ezdxf', ezdxf.__version__)" \
+ && python3 -c "from ezdxf.fonts import fonts; assert fonts.font_manager.has_font('DejaVuSansCondensed.ttf'), 'Schrift fehlt'" \
  && dwg2dxf --version
 
 CMD ["/run.sh"]

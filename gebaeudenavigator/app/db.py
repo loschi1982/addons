@@ -324,9 +324,28 @@ UPDATE anlagen SET gewerk = 'fm'
 """
 
 
+#: v9: Legenden (Symbolerklärung eines Plansatzes) je Gebäude und Gewerk – die DWG wird als Bild
+#: (SVG) gezeigt, nicht als Plan-Ebene. ``gewerke`` = JSON-Liste von Gewerk-Schlüsseln.
+_V9 = """
+CREATE TABLE legenden (
+    id              INTEGER PRIMARY KEY,
+    gebaeude_id     INTEGER NOT NULL REFERENCES gebaeude(id) ON DELETE CASCADE,
+    titel           TEXT NOT NULL,
+    gewerke         TEXT NOT NULL DEFAULT '[]',
+    dateiname       TEXT NOT NULL,
+    status          TEXT NOT NULL DEFAULT 'neu',
+    fehlertext      TEXT,
+    meta            TEXT,
+    hochgeladen_von TEXT,
+    hochgeladen_am  TEXT NOT NULL
+);
+CREATE INDEX ix_legenden_gebaeude ON legenden(gebaeude_id);
+"""
+
+
 def migrationen() -> list[str]:
     """Liste der Migrationsskripte; Index i hebt von Version i auf i+1."""
-    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5, _v6(), _v7(), _v8()]
+    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5, _v6(), _v7(), _v8(), _V9]
 
 
 def jetzt() -> str:
@@ -376,7 +395,7 @@ def init_db() -> int:
     Gibt die erreichte Schema-Version zurück.
     """
     s = get_settings()
-    for ordner in (s.daten_ordner, s.plan_ordner, s.anhang_ordner, s.backup_ordner):
+    for ordner in (s.daten_ordner, s.plan_ordner, s.anhang_ordner, s.backup_ordner, s.legenden_ordner):
         ordner.mkdir(parents=True, exist_ok=True)
 
     conn = _verbinde()

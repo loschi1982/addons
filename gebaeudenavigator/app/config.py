@@ -46,6 +46,10 @@ class Settings:
     def backup_ordner(self) -> Path:
         return self.daten_ordner / "backup"
 
+    @property
+    def legenden_ordner(self) -> Path:
+        return self.daten_ordner / "legenden"
+
 
 def _liste(wert: str) -> FrozenSet[str]:
     return frozenset(t.strip().lower() for t in wert.split(",") if t.strip())

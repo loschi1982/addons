@@ -41,12 +41,70 @@ def quelldatei(plan_id: int) -> Path | None:
 
 def setze_haengende_zurueck() -> int:
     """Beim Start: Jobs, die beim letzten Lauf nicht fertig wurden, als Fehler markieren."""
+    text = "Unterbrochen (Neustart des Add-ons). Bitte erneut umwandeln."
     with db.verbindung() as conn:
-        cur = conn.execute(
-            "UPDATE plaene SET status='fehler', fehlertext='Unterbrochen (Neustart des Add-ons). Bitte erneut umwandeln.' "
-            "WHERE status IN ('laeuft', 'neu')"
+        n = conn.execute("UPDATE plaene SET status='fehler', fehlertext=? WHERE status IN ('laeuft', 'neu')", (text,)).rowcount
+        n += conn.execute("UPDATE legenden SET status='fehler', fehlertext=? WHERE status IN ('laeuft', 'neu')", (text,)).rowcount
+        return n
+
+
+# ---------------------------------------------------------------------------
+# Legenden (DWG/DXF -> SVG, eigener Prozess wie die Pläne)
+# ---------------------------------------------------------------------------
+
+_legenden_laufend: set[int] = set()
+
+
+def legenden_ordner(legende_id: int) -> Path:
+    return get_settings().legenden_ordner / str(legende_id)
+
+
+def starte_legende(legende_id: int, synchron: bool = False) -> None:
+    with _sperre:
+        if legende_id in _legenden_laufend:
+            return
+        _legenden_laufend.add(legende_id)
+    with db.verbindung() as conn:
+        conn.execute("UPDATE legenden SET status='laeuft', fehlertext=NULL WHERE id=?", (legende_id,))
+    if synchron:
+        _legende(legende_id)
+    else:
+        threading.Thread(target=_legende, args=(legende_id,), daemon=True, name=f"legende-{legende_id}").start()
+
+
+def _legende(legende_id: int) -> None:
+    s = get_settings()
+    ordner = legenden_ordner(legende_id)
+    status, fehler, meta = "fehler", None, None
+    try:
+        quelle = next(iter(ordner.glob("quelle.*")), None)
+        if quelle is None:
+            raise RuntimeError("Quelldatei fehlt.")
+        (ordner / "legende.svg.gz").unlink(missing_ok=True)
+        lauf = subprocess.run(
+            [sys.executable, "-m", "app.cad.legende", str(quelle), str(ordner), s.dwg2dxf or ""],
+            cwd=str(APP_ORDNER), capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=s.konvertierung_timeout,
         )
-        return cur.rowcount
+        zeilen = [z for z in (lauf.stdout or "").strip().splitlines() if z.startswith("{")]
+        erg = json.loads(zeilen[-1]) if zeilen else {"ok": False, "fehler": "Umwandlung lieferte kein Ergebnis."}
+        if erg.get("ok"):
+            status, meta = "fertig", {k: erg.get(k) for k in ("breite", "hoehe", "bytes", "dauer_s")}
+        else:
+            fehler = erg.get("fehler") or "Unbekannter Fehler"
+            if lauf.stderr:
+                log.warning("Legende %s: %s", legende_id, lauf.stderr.strip()[-2000:])
+    except subprocess.TimeoutExpired:
+        fehler = f"Umwandlung nach {s.konvertierung_timeout} s abgebrochen."
+    except Exception as ex:  # nie hängen lassen
+        log.exception("Legende %s", legende_id)
+        fehler = f"{type(ex).__name__}: {ex}"
+    finally:
+        with db.verbindung() as conn:
+            conn.execute("UPDATE legenden SET status=?, fehlertext=?, meta=? WHERE id=?",
+                         (status, fehler, json.dumps(meta) if meta else None, legende_id))
+        with _sperre:
+            _legenden_laufend.discard(legende_id)
 
 
 def starte_konvertierung(plan_id: int, synchron: bool = False) -> None:

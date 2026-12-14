@@ -12,6 +12,7 @@ import { anlagenBaum } from './anlagen.js';
 import { oeffneSchema } from './schema.js';
 import { kurzEm } from './em.js';
 import { zeigeZaehlerschema } from './zaehlerschema.js';
+import { zeigeLegende, schliesseLegende } from './legende.js';
 
 // --- Zustand ------------------------------------------------------------------
 
@@ -106,6 +107,7 @@ const app = {
     z.verknuepfungen = s.verknuepfungen || [];
     z.gewerke = s.gewerke || [];
     z.medienGewerk = s.medien_gewerk || {};
+    z.legenden = s.legenden || [];
     $('#geb-name').textContent = z.gebaeude.name;
     $('#geb-kurz').textContent = z.gebaeude.kurz;
     $('#btn-gebaeude').title = `${z.gebaeude.name} – Gebäude wechseln`;
@@ -132,6 +134,7 @@ const app = {
     app.auswahlAufheben();
     app.netzAus();
     panel.verstecke();
+    schliesseLegende();
     z.gebaeude = { id };
     z.aktivGeschoss = null;
     z.em = null;
@@ -960,6 +963,16 @@ function gewerkUebersicht() {
   return [...info.values()].filter((i) => i.bauteile || i.plaene);
 }
 
+// Legenden des Gewerks (Symbolerklärung als Bild), aus der Verwaltung → Geschosse & Pläne
+function legendenKnopf(i) {
+  const eigene = (z.legenden || []).filter((l) => l.gewerke.includes(i.schluessel));
+  if (!eigene.length) return null;
+  return el('button', {
+    class: 'gewerk-legende', type: 'button', title: eigene.map((l) => l.titel).join(' · '),
+    onclick: () => zeigeLegende(eigene, { titel: `Legende ${i.name}` }),
+  }, 'Legende');
+}
+
 function zeichneEbenen() {
   const pop = $('#ebenen');
   if (pop.hidden) return;
@@ -1032,6 +1045,7 @@ function zeichneEbenen() {
         el('label', { class: 'ebene', title: `${i.name}${i.kg ? ` (KG ${i.kg})` : ''}` }, cb,
           el('i', { class: 'gewerk-punkt', style: { '--farbe': i.farbe }, 'aria-hidden': 'true' }),
           el('strong', { text: i.name })),
+        legendenKnopf(i),
         el('button', {
           class: 'gewerk-auf', type: 'button', 'aria-expanded': String(offen), 'aria-label': `${i.name} ${offen ? 'zuklappen' : 'aufklappen'}`,
           onclick: () => { if (offen) offeneGewerke.delete(s); else offeneGewerke.add(s); zeichneEbenen(); },

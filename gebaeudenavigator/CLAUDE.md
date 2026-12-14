@@ -34,10 +34,10 @@ gebaeudenavigator/
 │   ├── em.py          # Energiemanager-Client (Login, Zählerbaum, Zeitreihen, Cache)
 │   ├── gewerke.py     # Gewerke nach DIN 276: Liste, Medium/Planart/KG → Gewerk, Rangfolge je Bauteil
 │   ├── cad/           # dxf_lesen (Rekursion, Einheiten, Räume), layer_vorschlag, aks, medien,
-│   │                  # geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz (Unterprozesse)
-│   ├── routers/       # system stamm plaene bauteile szene etiketten aks netz em
+│   │                  # geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz, legende (Unterprozesse)
+│   ├── routers/       # system stamm plaene legenden bauteile szene etiketten aks netz em
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
-│                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck,em,zaehlerschema}.js vendor/
+│                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck,em,zaehlerschema,legende}.js vendor/
 └── tests/             # conftest baut synthetische DXF (UTM-Versatz, Bulges, Blöcke, Raumstempel, XREF)
 ```
 
@@ -494,6 +494,21 @@ gebaeudenavigator/
     GA-Pläne (480): nur KG 480 mit Themen-Layern (Feldgeräte, Schaltschrank, Einzelraumregelung) – je KG
     eine Ebene reicht dort nicht, Themen-Aufteilung im GA-Schritt.
 
+30. **Legenden als Bild** (0.17.0, Migration v9, Rico: Legende „als Infofenster“, Wahl „DWG als Bild“): Tabelle
+    `legenden` (je Gebäude, `gewerke` = JSON-Liste, Status wie Pläne), Dateien unter `/data/legenden/<id>/`.
+    `cad/legende.py` (Unterprozess wie der Worker, `jobs.starte_legende`): DWG → DXF → ezdxf-Zeichnungs-Addon
+    `SVGBackend`, Hintergrund **schwarz** (Planfarben sind dafür gewählt, ACI 7 = weiß; mit weißem Hintergrund
+    gingen Texte verloren), Modellbereich, bei < 20 Objekten das größte Layout. Texte werden Pfade → Schrift
+    nötig: im Container `font-dejavu` (ezdxf fällt von Arial auf DejaVu Sans Condensed zurück; Dockerfile prüft
+    das). Striche: `vector-effect: non-scaling-stroke`, 1–4 px relativ zur dünnsten (sonst verschwinden sie
+    beim Einpassen). Ausgeliefert als `legende.svg.gz` mit `application/octet-stream` + `attachment` (nie als
+    SVG-Dokument im HA-Ursprung); der Browser entpackt per `DecompressionStream` und zeigt ein `blob:`-`<img>`
+    (CSP `img-src blob:`; Skripte in SVG-Bildern laufen nicht). EPH-Starkstrom-Legende: 7 MB SVG / 0,7 MB gz,
+    4 s, 155 m breit bei 1:1 → lesbar ab ~10 000 px Bildbreite; `legende.js` erlaubt bis 24 000 px (Browser
+    zeichnen SVG-Bilder kachelweise als Vektor). Szene liefert `legenden` (nur fertige), Knopf „Legende“ im
+    Gewerk-Kopf des Ebenen-Fensters; Fenster über allem (auch der Verwaltung), Zoom Knöpfe/Strg+Rad/zwei
+    Finger (`touch-action: none`, Ziehen selbst), PC verschieb- und größenveränderbar, Handy Vollbild.
+
 ## Entwicklung (lokal, Windows)
 ```bash
 PY=/c/Users/rico.loschwitz/tools/gn-venv/Scripts/python.exe
@@ -591,6 +606,10 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       (UG01, EG, OG06–08, OG13, je 30–60 s: 124 Verteiler, 102 mit Name, 17 ohne AKS; 44 von 63 Einspeisungen
       aufgelöst – offen 06-A1D-HV/06-K1S-HV (im OG06-Plan nicht beschriftet) und HV in nicht geladenen Geschossen).
       Ohne Rohrnetz läuft der Abgleich nach dem (leeren) Netzaufbau
-- [ ] Auf HA nach 0.16.0: Starkstrompläne hochladen (Art „TGA Elektro (Starkstrom)“), AKS-Import, EM-Stromzähler an die UV
+- [x] Auf HA nach 0.16.0 (2026-12-14, e383fba): 29 Starkstrompläne hochgeladen (22 min), dazu Geschoss **DA Dach**
+      (Platzhalter 108 m) für die Dachaufsicht. Das Dach fällt von OG26 bis OG20 ab, im Plan stehen keine Höhenkoten
+      → Höhe der Dach-Bauteile in 3D nur Platzhalter (Fassadenansichten/Schnitte von Rico möglich)
+- [ ] EPH-Starkstrom: AKS-Import (Vorschau: 647 Bauteile, 40 Verteiler ohne AKS neu), EM-Stromzähler an die UV
+- [x] 0.17.0 Legenden als Bild je Gewerk (Migration v9); lokal mit der EPH-Starkstrom-Legende geprüft (PC + Handy)
 - [ ] Gebäudeautomation (480): Themen-Ebenen, Zähler
 - [ ] Danach: HA-Live-Werte, Offline

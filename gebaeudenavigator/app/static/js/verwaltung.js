@@ -4,6 +4,7 @@
 import * as api from './api.js';
 import { el, setze, $, toast, fehler, zahl, datum, auswahl, speicher } from './dom.js';
 import { kameraTest } from './scanner.js';
+import { zeigeLegende } from './legende.js';
 import { anlagenBaum, anlageFormular, gewerkWahl, gewerkName } from './anlagen.js';
 
 const ROLLEN = [['wand', 'Wand (3D hochziehen)'], ['linie', 'Linie'], ['detail', 'Detail (nur aktives Geschoss)'], ['aus', 'ausblenden']];
@@ -153,11 +154,12 @@ async function zeigeGebaeude(ziel) {
 
 async function zeigePlaene(ziel) {
   const z = app.z;
-  const [geschosse, plaene, netz, em] = await Promise.all([
+  const [geschosse, plaene, netz, em, legenden] = await Promise.all([
     api.get(`/api/szene${api.qs({ gebaeude_id: z.gebaeude.id })}`).then((s) => s.geschosse),
     api.get(`/api/plaene${api.qs({ gebaeude_id: z.gebaeude.id })}`),
     api.get(`/api/netz${api.qs({ gebaeude_id: z.gebaeude.id })}`).catch(() => null),
     z.info?.em_konfiguriert ? api.get('/api/em/status').catch(() => null) : Promise.resolve({ konfiguriert: false }),
+    api.get(`/api/legenden${api.qs({ gebaeude_id: z.gebaeude.id })}`).catch(() => []),
   ]);
   if (reiter !== 'plaene') return;
 
@@ -237,7 +239,7 @@ async function zeigePlaene(ziel) {
   const planListe = geschosse.map((g) => {
     const eigene = plaene.filter((p) => p.geschoss_id === g.id);
     const datei = el('input', { type: 'file', accept: '.dwg,.dxf', hidden: true });
-    // zuletzt gewählte Art merken (ganzer TGA-Plansatz nacheinander)
+    // zuletzt gewaehlte Art merken (ganzer TGA-Plansatz nacheinander)
     const art = auswahl(ARTEN, ARTEN.some(([k]) => k === speicher('plan_art')) ? speicher('plan_art') : 'architektur');
     art.addEventListener('change', () => speicher('plan_art', art.value));
     const hoch = knopf('DWG/DXF hochladen …', () => datei.click(), 'primaer');
@@ -272,11 +274,107 @@ async function zeigePlaene(ziel) {
   setze(ziel, geschossTabelle, abschnitt('Pläne', el('p', {
     class: 'hinweistext',
     text: 'Je Geschoss den Architektur-Grundriss hochladen (DWG bis 150 MB oder DXF). Danach unter „Layer“ festlegen, was Wand ist und was ausgeblendet wird. Alle Geschosse müssen im selben Koordinatensystem liegen. TGA-Pläne (Art „TGA …“) erscheinen nicht im Modell – aus ihnen übernimmt der Reiter „AKS-Import“ Anlagen und Bauteile.',
-  }), planListe), netzAbschnitt(netz, ziel), verknuepfungsAbschnitt(netz, em, ziel));
+  }), planListe), legendenAbschnitt(legenden, ziel), netzAbschnitt(netz, ziel), verknuepfungsAbschnitt(netz, em, ziel));
 
-  if (plaene.some((p) => p.status === 'laeuft' || p.status === 'neu') || netz?.zustand === 'laeuft') {
+  const laeuft = (x) => x.status === 'laeuft' || x.status === 'neu';
+  if (plaene.some(laeuft) || legenden.some(laeuft) || netz?.zustand === 'laeuft') {
     abfrage = setTimeout(() => { if (reiter === 'plaene' && !$('#vollbild').hidden) zeigePlaene(ziel); }, 2500);
   }
+}
+
+// Legenden: Symbolerklärung eines Plansatzes als Bild, im Ebenen-Fenster je Gewerk („Legende“)
+function gewerkHaken(gewaehlt) {
+  const haken = app.z.gewerke.filter((g) => g.schluessel !== 'sonst').map((g) => {
+    const cb = el('input', { type: 'checkbox', value: g.schluessel, checked: gewaehlt.includes(g.schluessel) });
+    return el('label', { class: 'haken' }, cb, g.kg ? `${g.name} (${g.kg})` : g.name);
+  });
+  const box = el('div', { class: 'haken-liste' }, haken);
+  box.werte = () => haken.map((h) => h.firstChild).filter((cb) => cb.checked).map((cb) => cb.value);
+  return box;
+}
+
+function legendenAbschnitt(legenden, ziel) {
+  const darf = app.z.info?.darf_bearbeiten;
+  const name = (s) => gewerkName(app.z.gewerke, s);
+  const zeilen = legenden.map((l) => {
+    const [stText, stKlasse] = STATUS[l.status] || [l.status, ''];
+    const knoepfe = [];
+    let form = null;
+    if (l.status === 'fertig') knoepfe.push(knopf('Anzeigen', () => zeigeLegende([l], { titel: 'Legende' }), 'primaer'));
+    if (darf) {
+      form = el('div', { class: 'formular', hidden: true });
+      const titel = el('input', { type: 'text', value: l.titel, maxlength: 120 });
+      const gew = gewerkHaken(l.gewerke);
+      const speichern = knopf('Speichern', async () => mitSperre(speichern, async () => {
+        try {
+          await api.patch(`/api/legenden/${l.id}`, { titel: titel.value.trim(), gewerke: gew.werte() });
+          geaendert = true;
+          zeigePlaene(ziel);
+        } catch (e) { fehler(e); }
+      }), 'primaer');
+      setze(form, el('label', {}, 'Titel', titel), el('div', {}, el('span', { class: 'hinweistext', text: 'Zeigen bei' }), gew),
+        el('div', { class: 'knoepfe' }, speichern));
+      knoepfe.push(knopf('Bearbeiten', () => { form.hidden = !form.hidden; }));
+      if (l.status === 'fertig' || l.status === 'fehler') {
+        knoepfe.push(knopf('Neu umwandeln', async () => {
+          try { await api.post(`/api/legenden/${l.id}/konvertieren`); geaendert = true; zeigePlaene(ziel); } catch (e) { fehler(e); }
+        }));
+      }
+      knoepfe.push(knopf('Löschen', async () => {
+        if (!confirm(`Legende „${l.titel}“ löschen?`)) return;
+        try { await api.del(`/api/legenden/${l.id}`); geaendert = true; zeigePlaene(ziel); } catch (e) { fehler(e); }
+      }, 'gefahr'));
+    }
+    return el('li', { class: 'plan-zeile' }, el('div', { class: 'haupt' },
+      el('div', {}, l.titel, ' ', el('span', { class: `badge ${stKlasse}`, text: stText }),
+        ...l.gewerke.map((s) => el('span', { class: 'badge', text: name(s) }))),
+      el('div', { class: 'neben', text: `${l.dateiname} · ${l.hochgeladen_von || ''} · ${datum(l.hochgeladen_am)}` }),
+      l.fehlertext ? el('div', { class: 'warnung', text: l.fehlertext }) : null,
+      el('div', { class: 'knoepfe' }, knoepfe), form));
+  });
+
+  let neu = null;
+  if (darf) {
+    const titel = el('input', { type: 'text', placeholder: 'z. B. Legende Starkstrom', maxlength: 120 });
+    const gew = gewerkHaken([]);
+    const datei = el('input', { type: 'file', accept: '.dwg,.dxf', hidden: true });
+    const fortschritt = el('span', { class: 'hinweistext' });
+    const hoch = knopf('DWG/DXF hochladen …', () => {
+      if (!titel.value.trim()) { toast('Bitte einen Titel angeben.', 'fehler'); titel.focus(); return; }
+      if (!gew.werte().length) { toast('Bitte mindestens ein Gewerk wählen.', 'fehler'); return; }
+      datei.click();
+    }, 'primaer');
+    datei.addEventListener('change', async () => {
+      const d = datei.files[0];
+      if (!d) return;
+      const form = new FormData();
+      form.append('gebaeude_id', app.z.gebaeude.id);
+      form.append('titel', titel.value.trim());
+      form.append('gewerke', gew.werte().join(','));
+      form.append('datei', d);
+      hoch.disabled = true;
+      fortschritt.textContent = `Lade ${d.name} hoch (${zahl(d.size / 1e6, 1)} MB) …`;
+      try {
+        await api.api('/api/legenden', { methode: 'POST', form });
+        geaendert = true;
+        toast('Hochgeladen – die Legende wird umgewandelt.');
+        zeigePlaene(ziel);
+      } catch (e) {
+        fehler(e);
+        fortschritt.textContent = '';
+      } finally { hoch.disabled = false; datei.value = ''; }
+    });
+    neu = el('div', { class: 'formular legende-neu' },
+      el('h4', { text: 'Neue Legende' }),
+      el('label', {}, 'Titel', titel),
+      el('div', {}, el('span', { class: 'hinweistext', text: 'Zeigen bei' }), gew),
+      el('div', { class: 'knoepfe' }, hoch, fortschritt, datei));
+  }
+  return abschnitt('Legenden',
+    el('p', { class: 'hinweistext', text: 'Die Symbolerklärung eines Plansatzes (DWG/DXF bis 50 MB) wird als Bild gezeigt – im Fenster „Ebenen“ '
+      + 'über den Knopf „Legende“ beim Gewerk. Eine Legende kann zu mehreren Gewerken gehören (z. B. Starkstrom und Fernmelde).' }),
+    zeilen.length ? el('ul', { class: 'liste' }, zeilen) : el('p', { class: 'hinweistext', text: 'Noch keine Legende.' }),
+    neu);
 }
 
 // Leitungsnetz aus allen TGA-Plänen (für „Bereich dahinter“): Stand + neu berechnen
@@ -589,7 +687,7 @@ async function zeigeAks(ziel) {
   });
 
   const ergebnis = el('div', { class: 'gruppe' });   // Abschnitte darin wie direkte Karten
-  let wahl = null;              // gewählte Produkte ohne AKS (null = Vorschlag des Servers)
+  let wahl = null;              // gewaehlte Produkte ohne AKS (null = Vorschlag des Servers)
   const vorschauKnopf = knopf('Vorschau berechnen', (ev) => lauf(false, ev.currentTarget), 'primaer');
 
   const lauf = (ausfuehren, knopfEl) => mitSperre(knopfEl, async () => {
@@ -705,7 +803,7 @@ async function zeigeEtiketten(ziel) {
   await ladeGroessen();
 
   const drucke = (kennungen) => {
-    if (!kennungen.length) { toast('Nichts ausgewählt.', 'fehler'); return; }
+    if (!kennungen.length) { toast('Nichts ausgewaehlt.', 'fehler'); return; }
     speicher('qr_basis', basisEingabe.value.trim());
     app.druckeEtiketten(kennungen, Number(groesse.value));
   };
@@ -760,7 +858,7 @@ async function zeigeEtiketten(ziel) {
       el('div', { class: 'knoepfe' }, geschossWahl,
         knopf('alle wählen', () => { for (const b of z.bauteile.values()) if (!Number(geschossWahl.value) || b.geschoss_id === Number(geschossWahl.value)) gewaehlt.add(b.kennung); zeichneListe(); }),
         knopf('keine', () => { gewaehlt.clear(); zeichneListe(); }),
-        knopf('Ausgewählte drucken', () => drucke([...gewaehlt]), 'primaer')),
+        knopf('Ausgewaehlte drucken', () => drucke([...gewaehlt]), 'primaer')),
       liste),
     vorratBox);
 }
