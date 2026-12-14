@@ -188,6 +188,15 @@ def test_bereich_hinter_zaehler(client):
                                               "zugang": "frei"}).json()["id"]
     r = client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": weit})
     assert r.status_code == 404 and "keine Leitung" in r.json()["detail"]
+    # Luft-Bauteil (Brandschutzklappe) direkt am Trinkwasserrohr: dockt nicht an (0.15)
+    bsk = next(t["id"] for t in client.get("/api/typen").json() if t["schluessel"] == "bsk")
+    klappe = client.post("/api/bauteile", json={"name": "BSK", "typ_id": bsk, "geschoss_id": gs[0], "x": 1.0, "y": 0.0,
+                                                "z": 0.5, "zugang": "frei"}).json()["id"]
+    r = client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": klappe})
+    assert r.status_code == 404 and "keine Luftleitung" in r.json()["detail"]
+    # ausdrücklich gewähltes Medium gilt trotzdem
+    r = client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": klappe, "medium": "twk"})
+    assert r.status_code == 200 and r.json()["medium"] == "twk"
 
     # Layer-Rolle geändert → veraltet: Antwort aus dem alten Netz, Neuaufbau läuft
     from app import db
@@ -222,3 +231,54 @@ def test_aufbau_verzoegert_und_nach_umwandlung(client, monkeypatch):
         time.sleep(0.05)
     time.sleep(0.2)
     assert gestartet == [gid]
+
+
+# ---------------------------------------------------------------------------
+# Luftkanäle über die Decke (0.15)
+# ---------------------------------------------------------------------------
+
+def _kasten(x0, y0, z0, x1, y1, z1) -> np.ndarray:
+    return np.array([[x, y, z] for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)], dtype=float)
+
+
+def _graph(*teile, ohne_kanal_regel=False, monkeypatch=None):
+    from app.cad import rohrnetz as rn
+    T = rn.Teile()
+    for g, klasse, medium, punkte in teile:
+        T.punkte.append(punkte)
+        T.geschoss.append(g)
+        T.plan.append(g)
+        T.layer.append("K_432_ZULUFT" if medium else "K_432_OBJEKT")
+        T.klasse.append(klasse)
+        T.medium.append(medium)
+        T.geraet.append(medium is None)
+        T.kg.append("432")
+    T.merkmale()
+    if ohne_kanal_regel:
+        monkeypatch.setattr(rn.Graph, "kanal_uebergaenge", lambda self, unten, oben: None)
+    G = rn.Graph(T, np.arange(len(T)), 2)
+    G.baue()
+    return G
+
+
+def test_kanal_ueber_die_decke(monkeypatch):
+    # Steigkanal 60 × 40 cm im UG bis 3 m, im Geschoss darüber liegt der Kanal am Fußboden weiter
+    steig = (0, "CATS_LUFT_KT", "zuluft", _kasten(0, 0, 1.0, 0.6, 0.4, 3.0))
+    weiter = (1, "CATS_LUFT_KT", "zuluft", _kasten(0, 0, 0.0, 2.0, 0.4, 0.4))
+    assert 1 in _graph(steig, weiter).nachbarn[0]
+    # die Rohr-Regel allein trifft es nicht: die Eckpunkte liegen 36 cm von der Achse
+    assert not _graph(steig, weiter, ohne_kanal_regel=True, monkeypatch=monkeypatch).nachbarn[0]
+    monkeypatch.undo()
+    # daneben (1 m versetzt) → nichts
+    assert not _graph(steig, (1, "CATS_LUFT_KT", "zuluft", _kasten(1.0, 0, 0.0, 3.0, 0.4, 0.4))).nachbarn[0]
+    # oben schon im Geschoss angeschlossen (Kanal an den Ecken) → kein Steigende
+    oben = (0, "CATS_LUFT_KT", "zuluft", _kasten(0, 0, 2.6, 2.0, 0.4, 3.0))
+    G = _graph(steig, oben, weiter)
+    assert G.nachbarn[0] == {1} and not G.nachbarn[2]
+    # Rohre und Geräte starten die Regel nicht
+    assert not _graph((0, "CATSSANROHR1", "twk", steig[3]), (1, "CATSSANROHR1", "twk", weiter[3])).nachbarn[0]
+    assert not _graph((0, "CATS_LUFT_KT", None, steig[3]), weiter).nachbarn[0]
+    # umgekehrt: offenes Kanalende unten im OG trifft den Kanal unter der Decke darunter
+    unten = (0, "CATS_LUFT_KT", "zuluft", _kasten(0, 0, 2.6, 2.0, 0.4, 3.0))
+    hoch = (1, "CATS_LUFT_KT", "zuluft", _kasten(0, 0, 0.0, 0.6, 0.4, 2.0))
+    assert 0 in _graph(unten, hoch).nachbarn[1]

@@ -203,3 +203,18 @@ def test_heizkreis_zaehler_im_vor_und_ruecklauf(client, ohne_timer):
     assert e["medium"] == "hzg_rl" and e["zaehler"]["medium"] == "hzg_vl"
     sch = client.get("/api/em/schema", params={"gebaeude_id": gid, "medium": "hzg_vl"}).json()
     assert sorted(n["bauteil_id"] for n in sch["knoten"]) == sorted(ids)
+
+
+def test_andocken_luft_und_wasser_getrennt(monkeypatch):
+    from app import fluss
+    abstand = {"twk": 0.0, "abluft": 0.1, "zuluft": 0.3}
+    monkeypatch.setattr(fluss, "dock_medium", lambda n, m, b: fluss.Andock(m, 0, abstand[m], 1))
+    netze = {m: None for m in abstand}
+    typen = {1: {"schluessel": "aks-ven", "name": "Klappe"}, 2: {"schluessel": "zaehler", "name": "Zähler"}}
+    bauteile = [{"id": 1, "typ_id": 1}, {"id": 2, "typ_id": 1}, {"id": 3, "typ_id": 2}]
+    out = fluss.andocken(netze, bauteile, typen, {1: (True, None), 2: (True, "zuluft"), 3: (False, None)})
+    assert out[1][0].medium == "abluft"          # nächstes Luftnetz, nicht das nähere Trinkwasser
+    assert out[2][0].medium == "zuluft"          # Luftart der Anlage vor dem Abstand
+    assert out[3][0].medium == "twk"             # Zähler nie an einen Luftkanal
+    # nur ein Luftnetz in Reichweite: der Zähler bleibt ohne Andocken
+    assert [a.medium for a in fluss.andocken({"zuluft": None}, bauteile[2:], typen, {3: (False, None)}).get(3, [])] == []

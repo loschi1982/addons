@@ -27,9 +27,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import db
+from . import db, gewerke
 from .cad.aks import stufen
-from .cad.rohrnetz import ART_UNSICHER, punkt_strecke as _punkt_strecke
+from .cad.rohrnetz import ART_UNSICHER, REGELN, punkt_strecke as _punkt_strecke
 from .config import get_settings
 
 log = logging.getLogger("gebaeudenavigator.netz")
@@ -97,7 +97,7 @@ def auftrag(gebaeude_id: int) -> dict:
                 dateien.append([st.st_mtime_ns, st.st_size] if st else None)
             pruef.append([g["id"], p["id"], p["rollen"], p["t"], dateien])
     a = {"geschosse": geschosse}
-    a["stand"] = hashlib.sha1(json.dumps(pruef, sort_keys=True).encode()).hexdigest()[:16]
+    a["stand"] = hashlib.sha1(json.dumps([REGELN, pruef], sort_keys=True).encode()).hexdigest()[:16]
     return a
 
 
@@ -337,13 +337,18 @@ def bereich(gebaeude_id: int, bauteil_id: int, medium: str | None = None, richtu
         bauteile = [dict(r) for r in conn.execute(
             "SELECT id, kennung, name, typ_id, geschoss_id, x, y, z FROM bauteile WHERE gebaeude_id=? AND status<>'entfernt'",
             (gebaeude_id,))]
+        typen = {r["id"]: dict(r) for r in conn.execute("SELECT id, schluessel FROM bauteiltypen WHERE id=?", (b["typ_id"],))}
+        anlagen = {r["id"]: dict(r) for r in conn.execute(
+            "SELECT id, eltern_id, name, gewerk FROM anlagen WHERE gebaeude_id=?", (gebaeude_id,))}
     index = {g["id"]: n for n, g in enumerate(geschosse)}
+    # wie beim Andocken: Luft-Bauteile nur an Luftnetze, andere nie; die Luftart der Anlage zuerst
+    luft, luftart = gewerke.andock_vorgaben([b], typen, anlagen)[b["id"]]
     p = np.array([b["x"], b["y"], b["z"] or 0.0])
 
     # nächstes Netzteil je Medium (Geräte stehen in mehreren Medien – dann zählt, wo sie angeschlossen sind)
     kandidaten = []
     for m in i["medien"]:
-        if medium and m != medium:
+        if (medium and m != medium) or (not medium and gewerke.ist_luftnetz(m) != luft):
             continue
         n = lade(gebaeude_id, m)
         hier = np.flatnonzero(n.geschoss_id == b["geschoss_id"])
@@ -353,12 +358,13 @@ def bereich(gebaeude_id: int, bauteil_id: int, medium: str | None = None, richtu
         d = np.where(d_plan <= NAH_BAUTEIL, d, np.inf)
         j = int(d.argmin())
         if np.isfinite(d[j]):
-            kandidaten.append((round(float(d[j]), 3), -int(n.grad[hier[j]]), m, int(hier[j]), n, hier, d))
+            kandidaten.append((m != luftart, round(float(d[j]), 3), -int(n.grad[hier[j]]), m, int(hier[j]), n, hier, d))
     if not kandidaten:
-        raise LookupError(f"Am Bauteil liegt keine Leitung aus den TGA-Plänen (nichts näher als {NAH_BAUTEIL:.1f} m).")
-    kandidaten.sort(key=lambda k: k[:3])
-    _, _, med, start, n, hier, dist = kandidaten[0]
-    medien_moeglich = sorted({k[2] for k in kandidaten})
+        art = "Luftleitung" if luft and not medium else "Leitung"
+        raise LookupError(f"Am Bauteil liegt keine {art} aus den TGA-Plänen (nichts näher als {NAH_BAUTEIL:.1f} m).")
+    kandidaten.sort(key=lambda k: k[:4])
+    _, _, _, med, start, n, hier, dist = kandidaten[0]
+    medien_moeglich = sorted({k[3] for k in kandidaten})
 
     # auftrennen: erst nur das Teil, sonst ein Umkreis (Umgehungen dicht am Bauteil)
     gesperrt = np.zeros(n.n, dtype=bool)

@@ -327,9 +327,9 @@ gebaeudenavigator/
     (DIN-276-KG 41…48). Freitexte wurden per `sql_normalisiere` (dieselben Regeln wie
     `normalisiere`, Test vergleicht beide) umgestellt, **HLS → san** (Bestand war Wasser);
     AKS-Anlagen bekommen das Gewerk aus `aks_katalog.kg`. Wirksames Gewerk je Bauteil
-    (`fuer_bauteil`, `Zuordnung`): `bauteile.gewerk` (Hand) > `gewerk_netz` (Medium des
-    angedockten Netzes, erstes nach `MEDIEN`-Reihenfolge) > Anlage (geerbt, zyklensicher) >
-    Typ > `sonst`. `gewerk_netz` schreibt `fluss.abgleichen` per direktem UPDATE **ohne**
+    (`fuer_bauteil`, `Zuordnung`): `bauteile.gewerk` (Hand) > Anlage (geerbt, zyklensicher) >
+    `gewerk_netz` (Medium des angedockten Netzes, erstes nach `MEDIEN`-Reihenfolge) > Typ >
+    `sonst` (Anlage vor Netz seit 0.15, s. 28). `gewerk_netz` schreibt `fluss.abgleichen` per direktem UPDATE **ohne**
     `version`/Historie (sonst 409 beim Bearbeiten nach jedem Abgleich); nach der Migration
     einmal `plane_gewerke` (30 s nach Start). Modelle nehmen nur Schlüssel oder leer (422).
     **Client**: `#geschoss-leiste` (Flex-Geschwister von `#buehne`, oberstes Geschoss oben,
@@ -431,6 +431,34 @@ gebaeudenavigator/
     `plane_gewerke` nach dem Start auf (`main.py`: `vorher < 7`). Bauteiltypen bleiben (Typ ist nur
     Rückfall nach Netz und Anlage). Alias „Lüftung / Kälte“ → rlt.
 
+28. **Netzprüfung Heizung/Kälte/Lüftung** (0.15.0, keine Migration, Rico: „Verbindungen prüfen wie beim
+    Wassernetz“). Befund EPH (lokal = HA): Rohre Heizung/Kälte gut (96–97 % in Teilnetzen ≥ 20 Teile, Kälte-VL
+    ein Netz UG02–OG25; Flansche Ø 39 cm in der Kältezentrale bleiben offen, eine Ende↔Ende-Regel brachte
+    +0,1 % → weggelassen). Drei Änderungen:
+    **A – Kanal über die Decke** (`rohrnetz.kanal_uebergaenge`): die Rohr-Regel misst von der Achse
+    (≤ 6 cm), Kanalpunkte liegen an den Ecken (70 × 56 cm → 40–50 cm). Offenes senkrechtes Ende eines
+    Kanalteils (`Teile.kanal` = Leitungsteil mit `medien.KANAL_KLASSE`, gemeinsam mit der Kasten-Anzeige)
+    oben im Geschoss ↔ jedes Teil darüber mit Punkt < `UNTEN_BIS` in seiner **Endfläche** (Punkte ± 5 cm
+    um die Endhöhe, + `SPALT`), und umgekehrt; Endflächen > 2 m sind kein Schacht. `ende_offen` prüft bei
+    Kanälen die Endfläche statt 7,5 cm um die Achse – vorher galten an den Ecken angeschlossene Kanäle als
+    offen (falsche Versatz-Kanten: Zuluft unsicher 84 → 28). Erste Fassung (ganze Grundfläche, Geräte als
+    Start) verband Deckenauslässe darunter und 2,5-m-Formteile → verworfen. EPH: Zuluft mehrgeschossig
+    35 → 40 %, Abluft 31 → 36 %, Entrauchung 19 → 31 %, Rohre unverändert; Aufbau lokal 164 → 185 s.
+    `rohrnetz.REGELN` geht in die Netz-Prüfsumme (`netz.auftrag`) → nach dem Update „veraltet“.
+    **B – Gewerk: Anlage vor Netz** (s. 23): 1607 von 6080 EPH-Bauteilen mit Anlage bekamen vom nächsten
+    Netz ein fremdes Gewerk (Kälte-WMZ am Kanal → Lüftung, Filter am TW-Rohr → Sanitär).
+    **C – Andocken Luft/Wasser getrennt** (`gewerke.luft_vorgabe`/`andock_vorgaben`, `fluss.andocken`,
+    `netz.bereich`): Typ `(aks-)?bsk|erk|jsk|ven|vvs|kvs|fil|rlt` in einer Lüftungsanlage (oder ohne
+    Anlage-Gewerk; Hand-Gewerk zählt wie die Anlage) dockt nur an Luftnetze, alle anderen nie. Luftart aus dem
+    ersten Anlagennamen (innerste zuerst: „Zuluftanlage“, „Abluftkanal“, „Außenluft“ …) geht **vor dem
+    Abstand** – Lüftungsgeräte (OBJEKT) sind Knoten in jedem Luftnetz, bei Gleichstand gewann alphabetisch
+    „abluft“ (183 von 266 EPH-Ventilatoren, auch Zuluft). Vorher dockten Ventilatoren auch am Trinkwasser
+    (ganzes TW-Netz als „Bereich dahinter“). Erhitzer-Pumpen/-Ventile (PUM/RGV in RLT-Anlagen) bleiben an der
+    Heizung. Ausdrücklich gewähltes Medium in `bereich` gilt ohne Filter. Lage-Cache-Schlüssel enthält
+    einen Fingerabdruck der Anlagen (Name/Gewerk/Eltern steuern das Andocken).
+    Offen: Heizung hat keinen Hauptzähler-Bereich (72 WMZ alle Wurzeln, an RLT-Erhitzern); Kälte-Hauptzähler
+    erreicht 8272 von 8633 Teilen nur über einen unsicheren Schachtübergang (Stelle nicht gesucht).
+
 ## Entwicklung (lokal, Windows)
 ```bash
 PY=/c/Users/rico.loschwitz/tools/gn-venv/Scripts/python.exe
@@ -517,6 +545,9 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] EPH-AKS-Import Heizung + Kälte + Lüftung auf HA (2026-12-14, 0.13.0): 139 Anlagen, 1696 Teilanlagen, 9168 Bauteile,
       2250 Armaturen; Szene ~12 000 Bauteile, 2 s / 3,9 MB
 - [x] 0.14.1 Bauteile/Leitungen je Gewerk und für alle getrennt ausblendbar
-- [ ] Auf HA nach 0.14.0: 28 Lüftungspläne neu umwandeln (Kasten), Gewerke nach Migration v7 prüfen
+- [x] Auf HA nach 0.14.1 (2026-12-14): 28 Lüftungspläne neu umgewandelt (21 min), Netz 522 s, Gewerke Kälte 4294 /
+      Lüftung 3966 / Heizung 2465 Bauteile; Netzprüfung HLK (s. 28)
+- [x] 0.15.0 Kanal über die Decke, Gewerk Anlage vor Netz, Andocken Luft/Wasser getrennt; lokal mit EPH-Netz geprüft
+- [ ] Auf HA nach 0.15.0: Netz neu berechnen (Prüfsumme meldet veraltet), Ableitung, Gewerke/VEN-Bereiche prüfen
 - [ ] Weitere Gewerke (Strom)
 - [ ] Danach: HA-Live-Werte, Offline

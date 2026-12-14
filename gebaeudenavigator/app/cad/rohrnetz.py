@@ -41,8 +41,11 @@ import numpy as np
 
 from .aks import aus_stlb, stufen
 from .geometrie_format import Transformation, lade_netz
-from .medien import beschreibung, medium as medium_von
+from .medien import KANAL_KLASSE, beschreibung, medium as medium_von
 
+#: Stand der Verbindungsregeln – geht in die Prüfsumme des Netzes ein, damit ein Update mit neuen
+#: Regeln das berechnete Netz als veraltet meldet (2: Luftkanäle über die Decke, 0.15)
+REGELN = 2
 TOL = 0.02             # gemeinsame Netzpunkte
 SPALT = 0.075          # Enden-Spalt (Verschraubung)
 MANTEL_TOL = 0.015     # Ende in der Achse eines anderen Rohrs
@@ -56,6 +59,8 @@ UNTEN_BIS = 0.6        # „unten im Geschoss“
 VERSATZ_MAX = 1.0      # unsichere Schacht-Verbindung
 NAH_BLOCK = 0.3        # Datenblock (AKS) gehört zum Teil
 ENDE_TOL = 0.005       # Ring-Punkte am Ende
+FLAECHE_TOL = 0.05     # Punkte der Endfläche eines senkrechten Kanals (Höhe um das Ende)
+KANAL_QUER_MAX = 2.0   # größere Endflächen sind kein Steigschacht (Formteile, Geräte-Stutzen)
 GUETE_GUT = 0.05       # Achse gilt als Rohrachse, wenn der Abstand der Punkte so wenig streut
 
 GERAET = re.compile(r"OBJEKT|GER(?:AE|Ä)T|ARMATUR|BRANDSCHUTZ", re.I)   # BRANDSCHUTZ: Klappen in Lüftungsplänen
@@ -101,6 +106,9 @@ class Teile:
         self.ende1 = np.full((n, 3), np.nan)
         self.radius = np.zeros(n)
         self.rohr = np.zeros(n, dtype=bool)
+        # Luftkanal (Leitungsteil einer CATS-Luftklasse): Geschossübergang über den Querschnitt
+        self.kanal = np.array([self.medium[i] is not None and bool(KANAL_KLASSE.match(self.klasse[i] or ""))
+                               for i in range(n)], dtype=bool)
         self.lo = np.zeros((n, 3))
         self.hi = np.zeros((n, 3))
         self.mitte = np.zeros((n, 3))
@@ -258,8 +266,25 @@ class Graph:
 
     def ende_offen(self, k: int, e: np.ndarray) -> bool:
         g = self.T.geschoss[self.knoten[k]]
+        if self.T.kanal[self.knoten[k]]:
+            # Kanal: Nachbarn hängen an den Ecken des Querschnitts, nicht an der Achse
+            lo, hi = self.endflaeche(k, e)
+            return not any(self._in_flaeche(self.p(n), lo, hi, np.abs(self.p(n)[:, 2] - e[2]) <= SPALT).any()
+                           for n in self.nachbarn[k] if self.T.geschoss[self.knoten[n]] == g)
         return not any(np.linalg.norm(self.p(n) - e, axis=1).min() <= SPALT
                        for n in self.nachbarn[k] if self.T.geschoss[self.knoten[n]] == g)
+
+    def endflaeche(self, k: int, e: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Draufsicht-Rechteck (lo, hi) der Punkte in Höhe des Endes ``e``, um ``SPALT`` erweitert."""
+        p = self.p(k)
+        f = p[np.abs(p[:, 2] - e[2]) <= FLAECHE_TOL, :2]
+        if not len(f):
+            f = e[None, :2]
+        return f.min(axis=0) - SPALT, f.max(axis=0) + SPALT
+
+    @staticmethod
+    def _in_flaeche(P: np.ndarray, lo: np.ndarray, hi: np.ndarray, maske: np.ndarray) -> np.ndarray:
+        return maske & (P[:, 0] >= lo[0]) & (P[:, 0] <= hi[0]) & (P[:, 1] >= lo[1]) & (P[:, 1] <= hi[1])
 
     # --- Regeln --------------------------------------------------------------
 
@@ -403,6 +428,7 @@ class Graph:
                 j = int(d.argmin())
                 if d[j] <= UEBER_XY:
                     self.kante(k, int(W[j]))
+        self.kanal_uebergaenge(unten, oben)
         # Schacht mit Versatz: offene Enden, gleicher Layer-Bereich, gegenseitig nächstes Paar
         oa = list(self._senk_enden(unten, True, True))
         ub = list(self._senk_enden(oben, False, True))
@@ -417,6 +443,27 @@ class Graph:
             if (D[x, y] <= VERSATZ_MAX and int(D[:, y].argmin()) == x
                     and bereich_von(self.T.layer[self.knoten[ka]]) == bereich_von(self.T.layer[self.knoten[kb]])):
                 self.kante(ka, kb, ART_UNSICHER)
+
+    def kanal_uebergaenge(self, unten: list[int], oben: list[int]) -> None:
+        """Luftkanal über die Decke: die Rohr-Regel misst von der Achse (≤ ``UEBER_XY``), die Punkte
+        eines Kanals liegen aber an seinen Ecken (EPH: 70 × 56 cm → 40–50 cm von der Achse). Ein offenes
+        senkrechtes Kanalende oben im Geschoss trifft jedes Teil darüber, das unten (< ``UNTEN_BIS``)
+        in seiner Endfläche liegt – und umgekehrt. Nur Kanalteile starten (Geräte wie Deckenauslässe
+        stehen sonst zufällig darunter), Endflächen über ``KANAL_QUER_MAX`` sind kein Schacht."""
+        T = self.T
+        for von, nach, nach_oben in ((unten, oben, True), (oben, unten, False)):
+            starts = [(k, e) for k, e in self._senk_enden([k for k in von if T.kanal[self.knoten[k]]], nach_oben, True)]
+            if not starts or not nach:
+                continue
+            P, W = self._punkte(nach, (lambda z: z < UNTEN_BIS) if nach_oben else (lambda z: z > OBEN_AB))
+            if not len(P):
+                continue
+            for k, e in starts:
+                lo, hi = self.endflaeche(k, e)
+                if (hi - lo).max() - 2 * SPALT > KANAL_QUER_MAX:
+                    continue
+                for b in np.unique(W[self._in_flaeche(P, lo, hi, np.ones(len(P), dtype=bool))]).tolist():
+                    self.kante(k, int(b))
 
     def baue(self) -> None:
         mit = [g for g, ks in enumerate(self.je_geschoss) if ks]

@@ -37,6 +37,7 @@ from ezdxf.proxygraphic import ProxyGraphic
 
 from .aks import lese_aks
 from .layer_vorschlag import schlage_vor
+from .medien import KANAL_KLASSE
 
 #: $INSUNITS -> (Name, Faktor auf Meter)
 EINHEITEN = {
@@ -59,7 +60,7 @@ MAX_NETZTEILE = 200000
 #: CATS-Klassen der Lüftung (Kanäle, Formstücke, Klappen): von oben als Umriss wie im Plan.
 #: Rechteckkanäle mit Flanschrahmen sind oft fast würfelig – aus den Punkten allein ist die
 #: Strömungsrichtung nicht sicher, die Rohr-Regel traf nur die Hälfte (Achse und Umriss gemischt).
-_UMRISS_KLASSE = re.compile(r"^(CATS_LUFT_|CTS_AIR_|CTS_CLLUFT_)", re.I)
+_UMRISS_KLASSE = KANAL_KLASSE
 
 _NUMMER_SCHLUESSEL = ("ROOMNUMBER", "RAUMNUMMER", "RAUMNR")
 _NAME_SCHLUESSEL = ("ROOMNAME", "RAUMNAME", "RAUMBEZEICHNUNG", "BEZEICHNUNG")

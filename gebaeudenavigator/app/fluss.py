@@ -18,7 +18,9 @@ tiefste Punkt.
 darum Knoten in *jedem* Medium ihrer Kostengruppe. Ein Bauteil gehört zu dem Medium, in
 dem an seinem nächsten Netzteil auch Rohre hängen (über höchstens ``TIEFE_GERAET``
 Geräte); bei gleichem Abstand gewinnt das mit mehr Anschlüssen. Nur Erzeuger docken in
-mehrere Medien an (Durchlauferhitzer: kalt hinein, warm hinaus).
+mehrere Medien an (Durchlauferhitzer: kalt hinein, warm hinaus). Luft-Bauteile (Klappen,
+Ventilatoren, Volumenstromregler, Filter) docken nur an Luftnetze, alle anderen nie
+(``gewerke.luft_vorgabe``); nennt der Anlagenname eine Luftart, geht sie vor.
 
 **Verknüpfung** „versorgt“ = nächstes angedocktes Bauteil stromauf → Bauteil (bei Rücklauf
 und Ablauf umgekehrt, also immer in Fließrichtung). **Zählerbereich** eines Zählers = die
@@ -179,14 +181,19 @@ def dock_medium(n, medium: str, b: dict) -> Andock | None:
     return None
 
 
-def andocken(netze: dict, bauteile: list[dict], typen: dict[int, dict]) -> dict[int, list[Andock]]:
-    """Je Bauteil die Medien/Netzteile, an denen es hängt (meist genau eins)."""
+def andocken(netze: dict, bauteile: list[dict], typen: dict[int, dict],
+             vorgaben: dict[int, tuple[bool, str | None]] | None = None) -> dict[int, list[Andock]]:
+    """Je Bauteil die Medien/Netzteile, an denen es hängt (meist genau eins).
+    ``vorgaben`` (``gewerke.andock_vorgaben``): Luft-Bauteile nur an Luftnetze, andere nie;
+    bevorzugte Luftart vor dem Abstand."""
     out: dict[int, list[Andock]] = {}
     for b in bauteile:
-        kand = [a for m, n in netze.items() if (a := dock_medium(n, m, b)) is not None]
+        luft, luftart = (vorgaben or {}).get(b["id"], (False, None))
+        kand = [a for m, n in netze.items()
+                if gewerke.ist_luftnetz(m) == luft and (a := dock_medium(n, m, b)) is not None]
         if not kand:
             continue
-        kand.sort(key=lambda a: (round(a.abstand, 2), -a.anschluesse, a.medium))
+        kand.sort(key=lambda a: (a.medium != luftart, round(a.abstand, 2), -a.anschluesse, a.medium))
         beste = kand[0]
         dabei = [beste]
         if ist_erzeuger(typen.get(b["typ_id"])):
@@ -382,7 +389,10 @@ def _stand_db(conn, gebaeude_id: int) -> tuple:
     r = conn.execute(
         "SELECT COUNT(*), MAX(geaendert_am), SUM(version), SUM(id) FROM bauteile WHERE gebaeude_id=? AND status<>'entfernt'",
         (gebaeude_id,)).fetchone()
-    return tuple(r) + (tuple(einspeisungen(conn, gebaeude_id)),)
+    # Anlagen (Name, Gewerk, Eltern) steuern das Andocken mit – ohne Zeitstempel ein grober Fingerabdruck
+    a = conn.execute("SELECT COUNT(*), TOTAL(id * length(name || '|' || gewerk || '|' || ifnull(eltern_id, ''))) "
+                     "FROM anlagen WHERE gebaeude_id=?", (gebaeude_id,)).fetchone()
+    return tuple(r) + tuple(a) + (tuple(einspeisungen(conn, gebaeude_id)),)
 
 
 def ermittle(gebaeude_id: int) -> Lage:
@@ -405,15 +415,18 @@ def ermittle(gebaeude_id: int) -> Lage:
             return alt[1]
         with db.verbindung() as conn:
             bauteile = {r["id"]: dict(r) for r in conn.execute(
-                "SELECT id, kennung, name, typ_id, anlage_id, geschoss_id, x, y, z, felder FROM bauteile "
+                "SELECT id, kennung, name, typ_id, anlage_id, gewerk, geschoss_id, x, y, z, felder FROM bauteile "
                 "WHERE gebaeude_id=? AND status<>'entfernt' ORDER BY id", (gebaeude_id,))}
             typen = {r["id"]: dict(r) for r in conn.execute("SELECT id, schluessel, name FROM bauteiltypen")}
+            anlagen = {r["id"]: dict(r) for r in conn.execute(
+                "SELECT id, eltern_id, name, gewerk FROM anlagen WHERE gebaeude_id=?", (gebaeude_id,))}
             geschosse = [dict(r) for r in conn.execute(
                 "SELECT id, kurz, name FROM geschosse WHERE gebaeude_id=? ORDER BY sortierung, hoehe_m, id", (gebaeude_id,))]
             einsp = einspeisungen(conn, gebaeude_id)
         netze = {m: netz.lade(gebaeude_id, m) for m in i.get("medien", {})}
         index = {g["id"]: n for n, g in enumerate(geschosse)}
-        andock = andocken(netze, list(bauteile.values()), typen)
+        andock = andocken(netze, list(bauteile.values()), typen,
+                          gewerke.andock_vorgaben(bauteile.values(), typen, anlagen))
         kennung = {b: x["kennung"] for b, x in bauteile.items()}
         amk = am_knoten_je_medium(andock, kennung)
         zaehler_ids = {b for b, x in bauteile.items() if ist_zaehler(typen.get(x["typ_id"]))}

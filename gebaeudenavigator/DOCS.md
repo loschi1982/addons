@@ -183,6 +183,11 @@ Netzes dahinter liegt.
   Ein Tipp auf eine Zeile wechselt in das Geschoss.
 - Liegen am Bauteil Leitungen mehrerer Medien (z. B. kalt/warm/Zirkulation), lässt sich
   das Medium oben umschalten.
+- **Luft und Wasser getrennt**: Brandschutz-, Entrauchungs- und Jalousieklappen, Ventilatoren,
+  Volumenstromregler, Filter und Lüftungsgeräte hängen nur an Lüftungskanälen, alle anderen
+  Bauteile (Zähler, Pumpen, Ventile …) nie – auch wenn ein Kanal näher liegt. Nennt die Anlage
+  eine Luftart („Zuluftanlage“, „Abluftkanal“), gilt diese zuerst; ein Lüftungsgerät hängt
+  sonst in jedem Luftnetz. Ein Filter einer Sanitäranlage zählt als Wasserfilter.
 - Bei Zählern steht dazu, hinter welchem Zähler er hängt und welche Zähler hinter ihm
   liegen, und – mit Energiemanager – der Verbrauch der letzten 12 Monate.
 - **Als Einspeisung festlegen**: Wo das Wasser (bzw. das Medium) ins Haus kommt, erkennt
@@ -196,6 +201,9 @@ Netzes dahinter liegt.
   nach der letzten Umwandlung, bei EPH etwa eine Minute). Stand und **Jetzt neu berechnen**
   unter **Verwaltung → Geschosse & Pläne → Leitungsnetz**. TGA-Pläne von **vor Version 0.9**
   einmal neu umwandeln – erst dann enthalten sie die Rohrnetzdaten.
+- **Lüftungskanäle über die Decke**: Ein senkrechter Kanal, der oben im Geschoss offen endet,
+  wird mit dem Kanal verbunden, der im Geschoss darüber am Fußboden in seinem Querschnitt
+  liegt (und umgekehrt). Ab **0.15** – danach einmal **Jetzt neu berechnen**.
 - Grenzen: Lücken in den Plänen (nicht verbundene Rohre) trennen das Netz; Kreuzungen
   ohne Formstück verbinden nicht. Das Ergebnis ist eine Hilfe zum Finden, kein Nachweis.
 
@@ -327,11 +335,13 @@ Zeichnen ein Fließschema; im Plan erscheinen dieselben Verbindungen als Pfeile.
 Jedes Bauteil gehört zu einem Gewerk – danach richten sich die Ebenen. Es ergibt sich
 automatisch, in dieser Reihenfolge:
 1. von Hand im Bauteil gewählt (**Bearbeiten → Gewerk**),
-2. aus dem **Leitungsnetz**: das Medium der Leitung, an der das Bauteil sitzt (Trinkwasser
-   → Sanitär, Heizungsvorlauf → Heizung …); wird nach jeder Netzberechnung aufgefrischt,
-3. aus der **Anlage** (bzw. der übergeordneten Anlage); AKS-Anlagen bekommen es aus der
+2. aus der **Anlage** (bzw. der übergeordneten Anlage); AKS-Anlagen bekommen es aus der
    Kostengruppe im Katalog (41x Sanitär, 42x Heizung, 43x Lüftung, 435 oder „Kälte…“/„Kühl…“
    im Anlagennamen Kälte, 44x/45x Elektro …); Teilanlagen erben das Gewerk ihrer Anlage,
+3. aus dem **Leitungsnetz**: das Medium der Leitung, an der das Bauteil sitzt (Trinkwasser
+   → Sanitär, Heizungsvorlauf → Heizung …); wird nach jeder Netzberechnung aufgefrischt.
+   Seit 0.15 erst nach der Anlage – die nächste Leitung ist nicht immer die eigene (ein
+   Kältezähler neben dem Lüftungskanal),
 4. aus dem **Bauteiltyp** (Verwaltung → Bauteiltypen),
 5. sonst *Sonstige*.
 In der Karte steht das Gewerk mit seiner Herkunft. Anlagen und Bauteiltypen haben eine feste

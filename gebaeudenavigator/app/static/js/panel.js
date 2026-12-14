@@ -686,7 +686,7 @@ export class Panel {
     const w = neu ? { z: 1.0, status: 'in_betrieb', felder: {}, ...vorgabe } : { ...b };
     const typen = [...z.typen.values()];
     const typWahl = auswahl(typen.map((t) => [t.id, `${t.name}${t.gewerk ? ` (${gewerkName(z.gewerke, t.gewerk)})` : ''}`]), w.typ_id ?? typen[0]?.id, { required: true });
-    // Gewerk: automatisch (Netz > Anlage > Typ) oder von Hand
+    // Gewerk: automatisch (Anlage > Netz > Typ) oder von Hand
     const auto = !neu && b.gewerk_quelle !== 'hand' && b.gewerk_wirksam ? ` (jetzt ${gewerkName(z.gewerke, b.gewerk_wirksam)})` : '';
     const gewerkSel = gewerkWahl(z.gewerke, neu ? '' : b.gewerk, `automatisch${auto}`);
     const anlageWahl = auswahl([['', '– keine –'], ...anlagenOptionen(this.app.anlagenBaum())], w.anlage_id ?? '');

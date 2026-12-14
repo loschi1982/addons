@@ -78,15 +78,19 @@ def test_rangfolge_und_eingaben(client):
     assert (s[nur_typ["id"]]["gewerk"], s[nur_typ["id"]]["gewerk_quelle"]) == ("san", "typ")
     assert (s[nichts["id"]]["gewerk"], s[nichts["id"]]["gewerk_quelle"]) == ("sonst", "sonst")
 
-    # Netz schlägt Anlage, Hand schlägt Netz; "" = wieder automatisch
+    # Anlage schlägt Netz (0.15), Netz schlägt Typ, Hand schlägt alles; "" = wieder automatisch
     with db.verbindung() as conn:
         conn.execute("UPDATE bauteile SET gewerk_netz='san' WHERE id=?", (in_anlage["id"],))
-    assert _szene_bauteil(client, in_anlage["id"])["gewerk_quelle"] == "netz"
+        conn.execute("UPDATE bauteile SET gewerk_netz='klt' WHERE id=?", (nur_typ["id"],))
+    assert (_szene_bauteil(client, in_anlage["id"])["gewerk"], _szene_bauteil(client, in_anlage["id"])["gewerk_quelle"]) == (
+        "hzg", "anlage")
+    assert (_szene_bauteil(client, nur_typ["id"])["gewerk"], _szene_bauteil(client, nur_typ["id"])["gewerk_quelle"]) == (
+        "klt", "netz")
     r = client.patch(f"/api/bauteile/{in_anlage['id']}", json={"version": in_anlage["version"], "gewerk": "elt"})
     assert r.status_code == 200 and (r.json()["gewerk"], r.json()["gewerk_wirksam"], r.json()["gewerk_quelle"]) == (
         "elt", "elt", "hand")
     r = client.patch(f"/api/bauteile/{in_anlage['id']}", json={"version": r.json()["version"], "gewerk": ""})
-    assert (r.json()["gewerk"], r.json()["gewerk_wirksam"]) == (None, "san")
+    assert (r.json()["gewerk"], r.json()["gewerk_wirksam"]) == (None, "hzg")
     assert client.patch(f"/api/bauteile/{nur_typ['id']}", json={"version": 1, "gewerk": "xyz"}).status_code == 422
     assert client.get("/api/bauteile", params={"gebaeude_id": gid}).json()[0]["gewerk"] in {"san", "hzg", "sonst"}
 
@@ -170,3 +174,27 @@ def test_aks_import_teilanlage_erbt_gewerk():
     from app.aks_import import _kg_info
     # Anlage per Name Kälte, ein „Kühler“ als Komponente/Typ ohne Name bleibt nach KG
     assert _kg_info("431", "Kältezentrale")[0] == "klt" and _kg_info("431")[0] == "rlt"
+
+
+def test_luft_vorgabe_beim_andocken():
+    from app import gewerke
+    assert gewerke.ist_luftnetz("zuluft") and gewerke.ist_luftnetz("luft")
+    assert not gewerke.ist_luftnetz("twk") and not gewerke.ist_luftnetz(None)
+    assert gewerke.luft_vorgabe("aks-ven", "rlt", ["Zuluftanlage", "Lüftungsanlage"]) == (True, "zuluft")
+    assert gewerke.luft_vorgabe("bsk", None) == (True, None)
+    assert gewerke.luft_vorgabe("aks-vvs", "rlt", ["Abluft-Fortluftkanal"]) == (True, "fortluft")
+    assert gewerke.luft_vorgabe("aks-fil", "rlt", ["Außenluft"]) == (True, "aussenluft")
+    assert gewerke.luft_vorgabe("aks-fil", "san", ["Trinkwasser"]) == (False, None)     # Wasserfilter
+    assert gewerke.luft_vorgabe("zaehler", "klt", ["Kälteanlage"]) == (False, None)
+    assert gewerke.luft_vorgabe("aks-pum", "rlt", ["Zuluftanlage"]) == (False, None)    # Erhitzer-Pumpe
+    anlagen = {1: {"id": 1, "eltern_id": None, "name": "Zuluftanlage", "gewerk": "rlt"},
+               2: {"id": 2, "eltern_id": 1, "name": "Abluftkanal", "gewerk": ""},
+               3: {"id": 3, "eltern_id": 4, "name": "Kreis", "gewerk": ""},
+               4: {"id": 4, "eltern_id": 3, "name": "Kreis", "gewerk": ""}}
+    typen = {1: {"schluessel": "aks-ven"}, 2: {"schluessel": "bsk"}}
+    v = gewerke.andock_vorgaben([
+        {"id": 10, "typ_id": 1, "anlage_id": 2},                   # innerste Anlage nennt die Luftart
+        {"id": 11, "typ_id": 2, "anlage_id": None, "gewerk": "san"},  # von Hand Sanitär → kein Luft-Bauteil
+        {"id": 12, "typ_id": 2, "anlage_id": 3},                   # Anlagen im Kreis: endet trotzdem
+    ], typen, anlagen)
+    assert v == {10: (True, "abluft"), 11: (False, None), 12: (True, None)}

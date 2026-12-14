@@ -52,6 +52,10 @@ MEDIEN: dict[str, tuple[str, str, frozenset[str]]] = {
 }
 SONSTIGE = ("sonstige", "Sonstige Leitung", "#546e7a")
 
+#: CATS-Klassen der Lüftung (Kanäle, Formstücke, Klappen). Anzeige: immer Umriss/Kasten
+#: (``dxf_lesen``); Netz: Geschossübergang über den Querschnitt (``rohrnetz``)
+KANAL_KLASSE = re.compile(r"^(CATS_LUFT_|CTS_AIR_|CTS_CLLUFT_)", re.I)
+
 #: DIN-276-Kostengruppe der Technik (410 Wasser … 480 Gebäudeautomation) als Namensglied
 _KG = re.compile(r"^4[1-8]\d$")
 _TRENNER = re.compile(r"[^0-9A-ZÄÖÜ]+")
