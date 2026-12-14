@@ -310,8 +310,11 @@ Zeichnen ein Fließschema; im Plan erscheinen dieselben Verbindungen als Pfeile.
   (z. B. **OG07 ▾**) dieselbe Liste; am PC klappt er die Leiste ein und aus.
 - **Ebenen** (Knopf rechts oben) schaltet ein und aus, was zu sehen ist:
   - **Gebäude**: Wände, Grundriss, Möblierung, Raum- und Türnummern.
-  - **Gewerke** nach DIN 276 (Sanitär, Heizung, Lüftung, Kälte, Elektro, …): Leitungen und
-    Bauteile eines Gewerks auf einmal. **▸** klappt auf zu den Leitungen je Medium und den
+  - **Gewerke** nach DIN 276 (Sanitär, Heizung, Lüftung, Kälte, Elektro, …): der Haken vor dem
+    Namen schaltet das ganze Gewerk, darunter getrennt **Bauteile** (die Pins) und **Leitungen**.
+    **Alle:** Bauteile / Leitungen schaltet sie für alle Gewerke auf einmal – z. B. alle Pins
+    weg, nur die Leitungen bleiben. Ausgewählte Bauteile, „Im Plan zeigen“, „Bereich dahinter“
+    und Ketten bleiben trotzdem sichtbar. **▸** klappt auf zu den Leitungen je Medium und den
     Bauteilen je Typ; ein halber Haken heißt, dass ein Teil davon aus ist.
   - **Anzeige**: Leitungen aller sichtbaren Geschosse (3D), **Bauteile anderer Geschosse
     (3D)** – Standard aus, sonst stehen über allen Etagen Pins –, Bauteile „außer Betrieb“.

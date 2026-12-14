@@ -40,7 +40,8 @@ const z = {
   verknuepfungen: [],        // [{id, von_id, zu_id, art, notiz}] – Schema und Linien im Plan
   aktivGeschoss: null,
   stapel: ladeStapel(),      // 3D: {stapel, ausgeblendet:Set, spreizung}
-  // ausgeschaltete Ebenen: geb:waende|grundriss|details|raeume|tueren, gew:<gewerk>,
+  // ausgeschaltete Ebenen: geb:waende|grundriss|details|raeume|tueren, gew:<gewerk> (ganz),
+  // bt:<gewerk> / lt:<gewerk> (nur Bauteile bzw. Leitungen; bt:* / lt:* = aller Gewerke),
   // med:<medium>, typ:<gewerk>:<typ_id> (derselbe Typ kann in mehreren Gewerken stecken)
   ebenenAus: ladeEbenenAus(),
   leitungenAlle: speicher('leitungen_alle') !== '0',   // 3D: Leitungen aller sichtbaren Geschosse
@@ -62,11 +63,15 @@ const z = {
   geschossNachId(id) { return this.geschosse.find((g) => g.id === id); },
   filterOk(b) {
     const g = b.gewerk || 'sonst';
-    if (this.ebenenAus.has(`gew:${g}`) || this.ebenenAus.has(`typ:${g}:${b.typ_id}`)) return false;
+    if (!bauteileAn(g) || this.ebenenAus.has(`typ:${g}:${b.typ_id}`)) return false;
     if (!this.filter.ausserBetrieb && b.status === 'ausser_betrieb') return false;
     return true;
   },
 };
+
+// Bauteile bzw. Leitungen eines Gewerks zu sehen? (Gewerk ganz, nur dieser Teil, alle Gewerke)
+const bauteileAn = (g) => !['gew:' + g, 'bt:' + g, 'bt:*'].some((k) => z.ebenenAus.has(k));
+const leitungenAn = (g) => !['gew:' + g, 'lt:' + g, 'lt:*'].some((k) => z.ebenenAus.has(k));
 
 const viewer = new Viewer($('#leinwand'), () => overlay?.aktualisiere());
 let overlay = null;
@@ -662,7 +667,8 @@ function wendeEbenenAn() {
   z.filter.raeume = !aus.has('geb:raeume');
   z.filter.tueren = !aus.has('geb:tueren');
   viewer.setzeGebaeudeEbenen({ waende: !aus.has('geb:waende'), grundriss: !aus.has('geb:grundriss'), details: !aus.has('geb:details') });
-  viewer.setzeLeitungsFilter({ an: true, aus: mit('med:'), gewerkeAus: mit('gew:'), alle: z.leitungenAlle });
+  const gewerkeAus = new Set([...z.gewerke.map((g) => g.schluessel), ...mit('gew:')].filter((g) => !leitungenAn(g)));
+  viewer.setzeLeitungsFilter({ an: true, aus: mit('med:'), gewerkeAus, alle: z.leitungenAlle });
   $('#btn-ebenen').classList.toggle('angepasst', aus.size > 0 || z.optionen.andereBauteile || !z.filter.ausserBetrieb);
   zeichneEbenen();
   overlay?.aktualisiere();
@@ -671,7 +677,7 @@ function wendeEbenenAn() {
 
 // Gewerke der Leitungen eines TGA-Plans (ein Heizungsplan kann auch Kälte tragen)
 const planGewerke = (p) => (p.gewerke?.length ? p.gewerke : [p.gewerk || 'sonst']);
-const planAn = (p) => planGewerke(p).some((k) => !z.ebenenAus.has(`gew:${k}`));
+const planAn = (p) => planGewerke(p).some((k) => leitungenAn(k));
 
 // Geschosse, deren Leitungen gerade zu sehen sind (gewähltes zuerst)
 function leitungsGeschosse() {
@@ -972,11 +978,22 @@ function zeichneEbenen() {
   const gebaeude = el('section', { class: 'ebenen-gruppe' }, el('h4', { text: 'Gebäude' }),
     el('div', { class: 'ebenen-liste zweispaltig' }, GEBAEUDE_EBENEN.map(([k, text, titel]) => haken(`geb:${k}`, text, { titel }))));
 
+  // Teilschalter Bauteile/Leitungen (je Gewerk und für alle); gesperrt, wenn das Ganze aus ist
+  const teilSchalter = (schluessel, text, { gesperrt = false, an = !aus.has(schluessel), titel = null } = {}) => {
+    const cb = el('input', { type: 'checkbox', checked: an && !gesperrt, disabled: gesperrt });
+    cb.addEventListener('change', () => schalte(schluessel, cb.checked));
+    return el('label', { class: 'gewerk-schalter', title: titel }, cb, el('span', { text }));
+  };
+  const alleBtAus = aus.has('bt:*');
+  const alleLtAus = aus.has('lt:*');
+
   const gewerke = gewerkUebersicht().map((i) => {
     const s = i.schluessel;
     const ganzAus = aus.has(`gew:${s}`);
+    const btAus = ganzAus || alleBtAus || aus.has(`bt:${s}`);
+    const ltAus = ganzAus || alleLtAus || aus.has(`lt:${s}`);
     const medien = new Set(i.medien.map((m) => `med:${m.schluessel}`));
-    const teil = [...aus].filter((k) => k.startsWith(`typ:${s}:`) || medien.has(k));
+    const teil = [...aus].filter((k) => k.startsWith(`typ:${s}:`) || medien.has(k) || k === `bt:${s}` || k === `lt:${s}`);
     const offen = offeneGewerke.has(s);
     const cb = el('input', { type: 'checkbox', checked: !ganzAus, 'aria-label': i.name });
     cb.indeterminate = !ganzAus && teil.length > 0;
@@ -985,32 +1002,35 @@ function zeichneEbenen() {
       if (ganzAus || teil.length) { neu.delete(`gew:${s}`); for (const k of teil) neu.delete(k); } else neu.add(`gew:${s}`);
       setzeEbenenAus(neu);
     });
-    const was = [i.bauteile ? `${i.bauteile} ${i.bauteile === 1 ? 'Bauteil' : 'Bauteile'}` : null, i.plaene ? 'Leitungen' : null].filter(Boolean).join(' · ');
+    const teile = el('div', { class: 'gewerk-teile' },
+      i.bauteile ? teilSchalter(`bt:${s}`, `${i.bauteile} ${i.bauteile === 1 ? 'Bauteil' : 'Bauteile'}`,
+        { gesperrt: ganzAus || alleBtAus, titel: `Pins der Bauteile „${i.name}“` }) : null,
+      i.plaene ? teilSchalter(`lt:${s}`, 'Leitungen', { gesperrt: ganzAus || alleLtAus, titel: `Leitungen „${i.name}“` }) : null);
     let inhalt = null;
     if (offen) {
       const typen = [...i.typen.entries()].map(([id, n]) => [z.typen.get(id), n]).filter(([t]) => t).sort((a, b) => b[1] - a[1]);
       const leitungen = !i.plaene ? null : i.medien.length
         ? el('div', { class: 'ebenen-liste' }, [...i.medien].sort((a, b) => b.segmente - a.segmente)
-          .map((m) => haken(`med:${m.schluessel}`, m.name, { farbe: m.farbe, gesperrt: ganzAus, klasse: 'medium' })))
+          .map((m) => haken(`med:${m.schluessel}`, m.name, { farbe: m.farbe, gesperrt: ltAus, klasse: 'medium' })))
         : el('p', { class: 'hinweistext', text: z.leitungenLaden ? 'Leitungen werden geladen …'
           : 'Die Medien erscheinen, sobald ein Geschoss mit TGA-Plan dieses Gewerks zu sehen ist.' });
       inhalt = el('div', { class: 'gewerk-inhalt' },
         i.plaene ? el('h5', { text: 'Leitungen' }) : null, leitungen,
         typen.length ? el('h5', { text: 'Bauteile' }) : null,
         typen.length ? el('div', { class: 'ebenen-liste' }, typen.map(([t, n]) => haken(`typ:${s}:${t.id}`, t.name, {
-          punkt: el('span', { class: 'typ-punkt klein', style: { '--farbe': t.farbe }, 'aria-hidden': 'true' }), anzahl: n, gesperrt: ganzAus,
+          punkt: el('span', { class: 'typ-punkt klein', style: { '--farbe': t.farbe }, 'aria-hidden': 'true' }), anzahl: n, gesperrt: btAus,
         }))) : null);
     }
     return el('section', { class: `gewerk${ganzAus ? ' aus' : ''}` },
       el('div', { class: 'gewerk-kopf' },
         el('label', { class: 'ebene', title: `${i.name}${i.kg ? ` (KG ${i.kg})` : ''}` }, cb,
           el('i', { class: 'gewerk-punkt', style: { '--farbe': i.farbe }, 'aria-hidden': 'true' }),
-          el('strong', { text: i.name }), el('span', { class: 'ebene-text', text: was })),
+          el('strong', { text: i.name })),
         el('button', {
           class: 'gewerk-auf', type: 'button', 'aria-expanded': String(offen), 'aria-label': `${i.name} ${offen ? 'zuklappen' : 'aufklappen'}`,
           onclick: () => { if (offen) offeneGewerke.delete(s); else offeneGewerke.add(s); zeichneEbenen(); },
         }, offen ? '▾' : '▸')),
-      inhalt);
+      teile, inhalt);
   });
 
   const option = (an, text, titel, beiAenderung) => {
@@ -1034,7 +1054,11 @@ function zeichneEbenen() {
       el('button', { class: 'icon klein', type: 'button', 'aria-label': 'Schließen', onclick: () => zeigeEbenenFenster(false) }, '✕')),
     netzAbschnitt(),
     gebaeude,
-    gewerke.length ? el('section', { class: 'ebenen-gruppe' }, el('h4', { text: 'Gewerke' }), gewerke) : null,
+    gewerke.length ? el('section', { class: 'ebenen-gruppe' }, el('h4', { text: 'Gewerke' }),
+      el('div', { class: 'gewerk-teile alle' }, el('span', { text: 'Alle:' }),
+        teilSchalter('bt:*', 'Bauteile', { titel: 'Pins aller Gewerke – ausgewählte und hervorgehobene bleiben sichtbar' }),
+        teilSchalter('lt:*', 'Leitungen', { titel: 'Leitungen aller Gewerke' })),
+      gewerke) : null,
     anzeige,
     z.netz || z.zaehler ? null : zaehlerKnopf(),
     aus.size ? el('button', { class: 'knopf', type: 'button', onclick: () => setzeEbenenAus(new Set()) }, 'Alle Ebenen zeigen') : null,

@@ -133,7 +133,13 @@ svg { fill: currentColor; }
 .gewerk { border-top: 1px solid var(--hinter); }
 .gewerk-kopf { display: flex; align-items: center; gap: 2px; }
 .gewerk-kopf .ebene { flex: 1; min-width: 0; }
-.gewerk-kopf .ebene .ebene-text { color: var(--grau); font-size: 12px; text-align: right; }
+/* Teilschalter je Gewerk (Bauteile / Leitungen) und „Alle:“ über den Gewerken */
+.gewerk-teile { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 0 4px 6px 32px; }
+.gewerk-teile.alle { padding: 2px 4px 8px; }
+.gewerk-teile.alle > span { color: var(--grau); font-size: 13px; }
+.gewerk-schalter { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; color: var(--text); }
+.gewerk-schalter input { width: 16px; height: 16px; margin: 0; accent-color: var(--primaer); }
+.gewerk-schalter input:disabled + span { opacity: .5; }
 .gewerk-punkt { width: 12px; height: 12px; border-radius: 3px; background: var(--farbe); flex-shrink: 0; }
 .gewerk.aus .gewerk-kopf strong { color: var(--grau); font-weight: 500; }
 .gewerk-auf { border: 0; background: transparent; width: 32px; height: 32px; border-radius: 6px; color: var(--grau); flex: none; }

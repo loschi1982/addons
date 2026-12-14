@@ -342,6 +342,11 @@ gebaeudenavigator/
     `#btn-filter`/`#btn-leitungen` sind weg). Leitungen geladen wird nur, was ein Gewerk an
     hat. Pins anderer Geschosse nur mit `pins_andere` (Standard aus); Auswahl,
     hervorgehobene und Kette bleiben sichtbar (`overlay.aktualisiere`).
+    **0.14.1** (Rico, nach dem EPH-Import Heizung/Kälte/Lüftung: „so ist das System nicht mehr
+    bedienbar“ – Pin-Wald): Teilschalter je Gewerk `bt:<g>` (Pins) / `lt:<g>` (Leitungen) und für alle
+    `bt:*` / `lt:*` (`main.js bauteileAn/leitungenAn`, `gewerkeAus` an den Viewer = alle Gewerke ohne
+    Leitungen). Ausgeblendete Pins zeigt das Overlay trotzdem, wenn sie gewählt, hervorgehoben
+    (Anlage, Netzbereich) oder in der Kette sind – vorher nur die Auswahl.
 24. **Zählerschema** (0.11.0, ersetzt die Zählerliste im Panel): `GET /api/em/schema` – Knoten
     `b<bauteil>` aus `fluss.zaehler_bereiche(geometrie=False)` + EM-zugeordnete Zähler-Bauteile
     **desselben EM-Teilbaums** (Wurzel per `em_eltern`; Netz hat Zähler, aber keiner ist
@@ -508,8 +513,10 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.12.0 Heizung + Kälte (Medien nach KG, Zählerbereiche im Rücklauf, Zähler am Symbol), gepusht a4d4367
 - [x] 0.13.0 Lüftung (Luftarten, Kanäle als Umriss, Etiketten aufs CATS-Objekt, Nummern mit Buchstabe), gepusht 9868a6f
 - [x] EPH-Heizungs- und -Lüftungspläne auf HA hochgeladen (2026-12-14, 0.13.0; Heizung 28 Pläne in 27 min)
-- [ ] EPH-AKS-Import Heizung + Lüftung auf HA
 - [x] 0.14.0 Kälte eigenes Gewerk (Migration v7), Lüftungskanäle als Kasten in 3D; lokal mit EPH-Heizung/-Lüftung geprüft
+- [x] EPH-AKS-Import Heizung + Kälte + Lüftung auf HA (2026-12-14, 0.13.0): 139 Anlagen, 1696 Teilanlagen, 9168 Bauteile,
+      2250 Armaturen; Szene ~12 000 Bauteile, 2 s / 3,9 MB
+- [x] 0.14.1 Bauteile/Leitungen je Gewerk und für alle getrennt ausblendbar
 - [ ] Auf HA nach 0.14.0: 28 Lüftungspläne neu umwandeln (Kasten), Gewerke nach Migration v7 prüfen
 - [ ] Weitere Gewerke (Strom)
 - [ ] Danach: HA-Live-Werte, Offline
