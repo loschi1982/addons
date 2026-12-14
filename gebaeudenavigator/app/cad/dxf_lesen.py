@@ -214,6 +214,17 @@ def _mit_hoehe(seg: np.ndarray, z1: float, z2: float | None = None) -> np.ndarra
     return np.hstack([seg, z])
 
 
+def _ecken(h: np.ndarray, min_grad: float = 30.0) -> np.ndarray:
+    """Ecken eines Umrisses (Knick ≥ ``min_grad``) für die senkrechten Kanten eines Kastens;
+    runde Kanäle (lauter kleine Knicke) bekommen vier gleich verteilte Kanten."""
+    a, b = h - np.roll(h, 1, axis=0), np.roll(h, -1, axis=0) - h
+    knick = np.degrees(np.arctan2(np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]), (a * b).sum(axis=1)))
+    idx = np.flatnonzero(knick >= min_grad)
+    if len(idx) < 3:
+        idx = np.linspace(0, len(h), 4, endpoint=False).astype(int)
+    return h[idx]
+
+
 def netz_draufsicht(punkte: np.ndarray, umriss: bool = False) -> np.ndarray | None:
     """Linienstücke (k, 6) = x1, y1, x2, y2, z1, z2 für ein 3D-Netz aus der
     Proxy-Ersatzgrafik (EPH-Wasserpläne: jedes Rohrstück ist ein Zylindermantel als
@@ -224,7 +235,9 @@ def netz_draufsicht(punkte: np.ndarray, umriss: bool = False) -> np.ndarray | No
     - senkrechtes Rohr (Fallleitung, Steigleitung) → senkrechte Achse + Kreis mit dem
       Rohrradius am oberen Ende (von oben bleibt der Kreis)
     - sonst (Bogen, T-Stück, Armatur) → Umriss von oben (konvexe Hülle) auf mittlerer Höhe
-    - ``umriss`` (Lüftungskanäle) → immer der Umriss
+    - ``umriss`` (Lüftungskanäle) → immer der Umriss, und zwar als **Kasten**: Umriss unten und
+      oben (tiefster/höchster Punkt), senkrechte Kanten an den Ecken (``_ecken``) – in 3D sieht man
+      den Kanal als Körper, in 2D (gestaucht) bleibt es der Umriss
     """
     p = np.asarray(punkte, dtype=np.float64).reshape(-1, 3)
     p = p[np.isfinite(p).all(axis=1)]
@@ -256,7 +269,12 @@ def netz_draufsicht(punkte: np.ndarray, umriss: bool = False) -> np.ndarray | No
     zm = float(c[2])
     if len(h) == 2:
         return _mit_hoehe(np.array([[h[0][0], h[0][1], h[1][0], h[1][1]]], dtype=np.float64), zm)
-    return _mit_hoehe(np.column_stack([h, np.roll(h, -1, axis=0)]), zm)
+    ring = np.column_stack([h, np.roll(h, -1, axis=0)])
+    z0, z1 = float(p[:, 2].min()), float(p[:, 2].max())
+    if umriss and z1 - z0 > 1e-9:
+        e = _ecken(h)
+        return np.vstack([_mit_hoehe(ring, z0), _mit_hoehe(ring, z1), _mit_hoehe(np.column_stack([e, e]), z0, z1)])
+    return _mit_hoehe(ring, zm)
 
 
 class _NetzPunkte:

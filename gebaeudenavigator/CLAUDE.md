@@ -323,7 +323,7 @@ gebaeudenavigator/
 23. **Gewerke + Ebenen** (0.11.0, Migration v6): Rico – mit weiteren Gewerken war in 3D
     nichts mehr zu erkennen (Pin-Wald über allen Etagen, alle Leitungen, Geschoss-Chips).
     `gewerke.py` ist die einzige Quelle (Szene liefert `gewerke`, `medien_gewerk`,
-    `art_gewerk` an den Browser): Schlüssel `san hzg rlt elt foer nutz msr bau sonst`
+    `art_gewerk` an den Browser): Schlüssel `san hzg rlt klt elt foer nutz msr bau sonst`
     (DIN-276-KG 41…48). Freitexte wurden per `sql_normalisiere` (dieselben Regeln wie
     `normalisiere`, Test vergleicht beide) umgestellt, **HLS → san** (Bestand war Wasser);
     AKS-Anlagen bekommen das Gewerk aus `aks_katalog.kg`. Wirksames Gewerk je Bauteil
@@ -400,6 +400,10 @@ gebaeudenavigator/
     Rohr-Regel (Länge > 3 r) traf nur ~50 %, Achse und Umriss gemischt. Proxys der Klassen
     `CATS_LUFT_|CTS_AIR_|CTS_CLLUFT_` (`_UMRISS_KLASSE`, Klasse des äußersten Proxys) → immer konvexe
     Hülle (`netz_draufsicht(umriss=True)`); nur Anzeige, das Netz nimmt die Rohpunkte.
+    Seit 0.14.0 als **Kasten** (Rico: „Kanäle nicht dreidimensional“): Umriss auf tiefstem und
+    höchstem z, senkrechte Kanten nur an Ecken mit Knick ≥ 30° (`_ecken`; runde Kanäle: 4 Kanten),
+    flache Teile bleiben ein Umriss. EPH-OG07 H_432_ZULUFT 19 000 → 46 000 Segmente (alle Kanten
+    wären 56 000). In 2D gestaucht = Umriss wie vorher. Braucht „Neu umwandeln“ der Lüftungspläne.
     **Netz**: 93 % der Kanalstücke berühren ein Nachbarstück auf 2 cm (gemeinsame Punkte reichen);
     Zuluft 28 000 Kanalteile in ~1200 Teilnetzen, 82 % in Teilnetzen ≥ 20 Teile (viele getrennte
     Anlagen). Die vielen „Wurzeln“ sind Geräte anderer Luftarten (OBJEKT gehört zu jedem Medium der KG).
@@ -412,6 +416,15 @@ gebaeudenavigator/
     Bericht `am_bauteil`. EPH lokal: 3774 Bauteile (1775 BSK, 574 ERK), 2727 am Objekt.
     **AKS-Nummer** auch zwei Ziffern + Buchstabe (Form `RDA07C`, auch Heizungs-Regelventile): vorher fielen
     709 Lüftungs-Etiketten und ~100 Heizungs-Regelventile als „unlesbar“ weg.
+27. **Kälte eigenes Gewerk** (0.14.0, Migration v7, Rico: Kälte und Lüftung einzeln einblenden):
+    `klt` neben `rlt` (vorher „Lüftung / Kälte“). Medien `kaelte*` → klt, Luftarten → rlt, `tga-klt` → klt.
+    KG 430 ist mehrdeutig: alte DIN 276 (EPH) 434 = Prozessluft, 435 = Kälte; neue DIN 434 = Kälte →
+    `aus_kg(kg, name)`: 435 oder Anlagenname mit „Kälte/Kühl…“ (nur 43x) → klt, sonst nach KG.
+    **Teilanlagen erben** im AKS-Import Gewerk und Farbe der Anlage (sonst wurde ein „Kühler“ im
+    RLT-Gerät Kälte bzw. eine Teilanlage der Kälteanlage Lüftung). v7: oberste Anlagen `rlt` mit
+    Name/Katalog-KG 435 → klt, Teilanlagen per `WITH RECURSIVE` nach; `gewerk_netz` frischt
+    `plane_gewerke` nach dem Start auf (`main.py`: `vorher < 7`). Bauteiltypen bleiben (Typ ist nur
+    Rückfall nach Netz und Anlage). Alias „Lüftung / Kälte“ → rlt.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -493,7 +506,10 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.11.1 viele Plan-Zähler ohne EM im Zählerschema eingeklappt (auf HA: unter KWZ065 Gruppe mit 41)
 - [x] 0.11.2 ohne EM ringsum: die 5 größten Bereiche zeigen, Rest eingeklappt (Warmwasser)
 - [x] 0.12.0 Heizung + Kälte (Medien nach KG, Zählerbereiche im Rücklauf, Zähler am Symbol), gepusht a4d4367
-- [ ] EPH-Heizungspläne auf HA hochladen + AKS-Import (VPN brach beim Kopieren ab)
-- [x] 0.13.0 Lüftung (Luftarten, Kanäle als Umriss, Etiketten aufs CATS-Objekt, Nummern mit Buchstabe), lokal mit EPH-Lüftung geprüft
+- [x] 0.13.0 Lüftung (Luftarten, Kanäle als Umriss, Etiketten aufs CATS-Objekt, Nummern mit Buchstabe), gepusht 9868a6f
+- [x] EPH-Heizungs- und -Lüftungspläne auf HA hochgeladen (2026-12-14, 0.13.0; Heizung 28 Pläne in 27 min)
+- [ ] EPH-AKS-Import Heizung + Lüftung auf HA
+- [x] 0.14.0 Kälte eigenes Gewerk (Migration v7), Lüftungskanäle als Kasten in 3D; lokal mit EPH-Heizung/-Lüftung geprüft
+- [ ] Auf HA nach 0.14.0: 28 Lüftungspläne neu umwandeln (Kasten), Gewerke nach Migration v7 prüfen
 - [ ] Weitere Gewerke (Strom)
 - [ ] Danach: HA-Live-Werte, Offline

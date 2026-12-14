@@ -39,8 +39,8 @@ async def lifespan(app: FastAPI):
     s = get_settings()
     log.info("Gebäudenavigator %s, Schema v%s, DWG-Konverter: %s, unterbrochene Jobs: %s",
              __version__, version, s.dwg2dxf or "nicht vorhanden", zurueck)
-    if db.vorher and db.vorher < 6 <= version:
-        fluss.plane_gewerke()       # bestehende DB: Gewerke aus dem Netz einmal nachtragen
+    if db.vorher and db.vorher < 7 <= version:
+        fluss.plane_gewerke()       # bestehende DB: Gewerke aus dem Netz einmal nachtragen (v6, Kälte v7)
     yield
 
 

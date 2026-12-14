@@ -10,7 +10,7 @@ const ROLLEN = [['wand', 'Wand (3D hochziehen)'], ['linie', 'Linie'], ['detail',
 // TGA-Pläne: keine Wände (die kommen aus dem Architekturplan), dafür Leitungen farbig nach Medium
 const ROLLEN_TGA = [['leitung', 'Leitung (farbig)'], ['linie', 'Linie (grau)'], ['detail', 'Detail (blass)'], ['aus', 'ausblenden']];
 const ARTEN = [['architektur', 'Architektur'], ['tga-san', 'TGA Sanitär (Wasser/Gas)'], ['tga-hzg', 'TGA Heizung'],
-  ['tga-klt', 'TGA Kälte'], ['tga-rlt', 'TGA RLT'], ['tga-elt', 'TGA Elektro'], ['tga-hls', 'TGA Heizung/Lüftung/Sanitär'],
+  ['tga-klt', 'TGA Kälte'], ['tga-rlt', 'TGA Lüftung'], ['tga-elt', 'TGA Elektro'], ['tga-hls', 'TGA Heizung/Lüftung/Sanitär'],
   ['sonstiges', 'Sonstiges']];
 const STATUS = { neu: ['wartet', 'laeuft'], laeuft: ['wird umgewandelt …', 'laeuft'], fertig: ['fertig', 'ok'], fehler: ['Fehler', 'fehler'] };
 // Plansatz Laeiszhalle (Übersichtsgrundrisse UG 3 … DG); Höhen nur geschätzt

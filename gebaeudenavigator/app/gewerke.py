@@ -17,13 +17,16 @@ filtert deshalb je Paar (Gewerk, Typ).
 
 from __future__ import annotations
 
+import re
+
 from .cad.medien import MEDIEN, medium
 
 #: (Schlüssel, Name, Kostengruppe, Farbe) – Reihenfolge = Anzeige
 GEWERKE: list[tuple[str, str, str, str]] = [
     ("san", "Sanitär", "410", "#1f6fb4"),
     ("hzg", "Heizung", "420", "#c0392b"),
-    ("rlt", "Lüftung / Kälte", "430", "#0f7c8c"),
+    ("rlt", "Lüftung", "431–434", "#0f7c8c"),
+    ("klt", "Kälte", "435", "#039be5"),
     ("elt", "Elektro", "440/450", "#b8860b"),
     ("foer", "Förderanlagen", "460", "#6d4c41"),
     ("nutz", "Nutzungsspezifisch", "470", "#2a8a2a"),
@@ -40,24 +43,25 @@ MEDIUM_GEWERK: dict[str, str] = {
     "tww": "san", "twz": "san", "twk": "san", "sw": "san", "rw": "san", "kondensat": "san",
     "entlueftung": "san", "gas": "san", "loeschwasser": "san",
     "hzg_vl": "hzg", "hzg_rl": "hzg", "heizung": "hzg",
-    "kaeltemittel": "rlt", "kaelte_vl": "rlt", "kaelte_rl": "rlt", "kaelte": "rlt", "luft": "rlt",
+    "kaeltemittel": "klt", "kaelte_vl": "klt", "kaelte_rl": "klt", "kaelte": "klt", "luft": "rlt",
     "zuluft": "rlt", "abluft": "rlt", "aussenluft": "rlt", "fortluft": "rlt", "umluft": "rlt", "entrauchung": "rlt",
 }
 _MEDIEN_RANG = {m: i for i, m in enumerate(MEDIEN)}
 
 #: Art eines TGA-Plans -> Gewerk (Leitungen ohne erkanntes Medium)
 ART_GEWERK: dict[str, str] = {
-    "tga-san": "san", "tga-hls": "san", "tga-hzg": "hzg", "tga-klt": "rlt", "tga-rlt": "rlt", "tga-elt": "elt",
+    "tga-san": "san", "tga-hls": "san", "tga-hzg": "hzg", "tga-klt": "klt", "tga-rlt": "rlt", "tga-elt": "elt",
 }
 
-#: erste zwei Ziffern der Kostengruppe -> Gewerk
+#: erste zwei Ziffern der Kostengruppe -> Gewerk (430 genauer: ``aus_kg``)
 _KG = {"41": "san", "42": "hzg", "43": "rlt", "44": "elt", "45": "elt", "46": "foer", "47": "nutz", "48": "msr"}
 
 #: alte Freitexte (vor 0.11.0) -> Schlüssel; verglichen wird klein geschrieben und getrimmt
 _ALIASE: dict[str, tuple[str, ...]] = {
     "san": ("sanitär", "sanitaer", "sanitar", "wasser", "hls", "410"),
     "hzg": ("heizung", "wärme", "waerme", "420"),
-    "rlt": ("lüftung", "lueftung", "klt", "kälte", "kaelte", "klima", "raumlufttechnik", "430"),
+    "rlt": ("lüftung", "lueftung", "klima", "raumlufttechnik", "lüftung / kälte", "430"),
+    "klt": ("kälte", "kaelte", "kühlung", "kuehlung", "435"),
     "elt": ("elektro", "strom", "440", "450"),
     "foer": ("för", "förderanlagen", "foerderanlagen", "aufzug", "460"),
     "nutz": ("470",),
@@ -73,9 +77,20 @@ def normalisiere(text: str | None) -> str:
     return _NACH_ALIAS.get((text or "").strip().lower(), "")
 
 
-def aus_kg(kg: str | None) -> str:
-    """Kostengruppe (``"412"``, ``"42x"``) -> Gewerk; unbekannt -> ''."""
-    return _KG.get((kg or "").strip()[:2], "")
+#: Kälte in KG 430: alte DIN 276 (EPH-Pläne) 435 = Kälteanlagen; neue DIN zählt sie als 434,
+#: dort hilft nur der Name der Anlage (434 ist bei EPH Prozessluft/Außenluft)
+_KAELTE_NAME = re.compile(r"k(?:ä|ae)lte|k(?:ü|ue)hl", re.IGNORECASE)
+
+
+def aus_kg(kg: str | None, name: str | None = None) -> str:
+    """Kostengruppe (``"412"``, ``"42x"``) -> Gewerk; unbekannt -> ''.
+
+    In KG 430 ist Kälte ein eigenes Gewerk: KG 435 oder ein Anlagenname mit „Kälte“/„Kühl…“.
+    """
+    k = (kg or "").strip()
+    if k.startswith("435") or (k.startswith("43") and name and _KAELTE_NAME.search(name)):
+        return "klt"
+    return _KG.get(k[:2], "")
 
 
 def aus_medien(medien) -> str | None:

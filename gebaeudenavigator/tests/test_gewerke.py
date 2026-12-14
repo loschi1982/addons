@@ -17,17 +17,22 @@ def test_normalisiere_kg_medien():
     # erstes Medium nach der Reihenfolge in MEDIEN; „sonstige“ verrät nichts
     assert gewerke.aus_medien(["heizung", "tww"]) == "san"
     assert gewerke.aus_medien(["hzg_vl"]) == "hzg" and gewerke.aus_medien(["luft"]) == "rlt"
-    assert gewerke.aus_medien(["kaelte_rl"]) == "rlt" and gewerke.aus_medien(["kaeltemittel"]) == "rlt"
+    assert gewerke.aus_medien(["kaelte_rl"]) == "klt" and gewerke.aus_medien(["kaeltemittel"]) == "klt"
     assert {gewerke.aus_medien([m]) for m in ("zuluft", "abluft", "aussenluft", "fortluft", "umluft", "entrauchung")} == {"rlt"}
     assert gewerke.aus_medien(["sonstige"]) is None and gewerke.aus_medien([]) is None
     assert set(gewerke.MEDIUM_GEWERK.values()) <= gewerke.SCHLUESSEL
     assert set(gewerke.ART_GEWERK.values()) <= gewerke.SCHLUESSEL
+    # Kälte eigenes Gewerk: alte Texte, KG 435, Anlagenname in KG 43x
+    assert [gewerke.normalisiere(x) for x in ("Kälte", "KLT", "Lüftung / Kälte", "Klima")] == ["klt", "klt", "rlt", "rlt"]
+    assert (gewerke.aus_kg("435"), gewerke.aus_kg("434"), gewerke.aus_kg("431", "Kälteversorgung Nord"),
+            gewerke.aus_kg("430", "Rückkühlwerk"), gewerke.aus_kg("431", "Zuluftanlage"), gewerke.aus_kg("412", "Kühlwasser")) == (
+        "klt", "rlt", "klt", "klt", "rlt", "san")
 
 
 def test_sql_normalisiere_wie_python():
     from app import gewerke
     conn = sqlite3.connect(":memory:")
-    for text in ("HLS", "hls", "Sanitär", "SANITÄR", "Lüftung", "LÜFTUNG", "Heizung", "ga", "GLT", "x", ""):
+    for text in ("HLS", "hls", "Sanitär", "SANITÄR", "Lüftung", "LÜFTUNG", "Heizung", "ga", "GLT", "Kälte", "KLT", "x", ""):
         sql = conn.execute(f"SELECT {gewerke.sql_normalisiere('?')}".replace("lower(trim(?))", "lower(trim(:t))"),
                            {"t": text}).fetchone()[0]
         assert sql == gewerke.normalisiere(text), text
@@ -90,7 +95,7 @@ def test_rangfolge_und_eingaben(client):
     assert r.status_code == 200 and _typ(client, "sonstiges")["gewerk"] == "elt"
     assert _szene_bauteil(client, nichts["id"])["gewerk"] == "elt"
     assert client.patch(f"/api/typen/{sonst['id']}", json={"gewerk": "irgendwas"}).status_code == 422
-    assert client.post("/api/typen", json={"name": "Neu", "gewerk": "Kälte"}).json()["gewerk"] == "rlt"
+    assert client.post("/api/typen", json={"name": "Neu", "gewerk": "Kälte"}).json()["gewerk"] == "klt"
 
 
 def test_szene_liefert_gewerke_und_tga_gewerk(client):
@@ -108,14 +113,15 @@ def test_szene_liefert_gewerke_und_tga_gewerk(client):
     assert [x["schluessel"] for x in s["gewerke"]][:2] == ["san", "hzg"] and s["gewerke"][-1]["schluessel"] == "sonst"
     assert s["medien_gewerk"]["twk"] == "san" and s["art_gewerk"]["tga-elt"] == "elt"
     (geschoss,) = [x for x in s["geschosse"] if x["id"] == g]
-    assert geschoss["tga"][0]["gewerk"] == "hzg" and geschoss["tga"][0]["gewerke"] == ["hzg", "rlt"]
+    assert geschoss["tga"][0]["gewerk"] == "hzg" and geschoss["tga"][0]["gewerke"] == ["hzg", "klt"]
     assert "layer_config" not in geschoss["tga"][0]
 
 
 def test_gewerke_eines_plans():
     from app import gewerke
-    assert gewerke.fuer_plan("tga-san", {"K_412_TWK": "leitung", "A_435_VL_KVS": "leitung"}) == ["san", "rlt"]
-    assert gewerke.fuer_plan("tga-hzg", {"K_435_SL_PLUSKUEHLUNG": "leitung"}) == ["rlt"]
+    assert gewerke.fuer_plan("tga-san", {"K_412_TWK": "leitung", "A_435_VL_KVS": "leitung"}) == ["san", "klt"]
+    assert gewerke.fuer_plan("tga-hzg", {"K_435_SL_PLUSKUEHLUNG": "leitung"}) == ["klt"]
+    assert gewerke.fuer_plan("tga-rlt", {"K_432_ZULUFT": "leitung", "A_435_RL_KVS": "leitung"}) == ["rlt", "klt"]
     # ohne Leitungs-Layer oder ohne erkanntes Medium: Planart
     assert gewerke.fuer_plan("tga-hzg", {"K_435_VL_6-12": "aus"}) == ["hzg"]
     assert gewerke.fuer_plan("tga-hzg", None) == ["hzg"]
@@ -123,7 +129,44 @@ def test_gewerke_eines_plans():
     assert gewerke.fuer_plan("tga-xyz", {}) == ["sonst"]
 
 
-@pytest.mark.parametrize("kg, erwartet", [("412", "san"), ("421", "hzg"), ("434", "rlt"), ("", "")])
+@pytest.mark.parametrize("kg, erwartet", [("412", "san"), ("421", "hzg"), ("434", "rlt"), ("435", "klt"), ("", "")])
 def test_aks_kg(kg, erwartet):
     from app.aks_import import _kg_info
     assert _kg_info(kg)[0] == erwartet
+
+
+def test_migration_v7_kaelte_eigenes_gewerk(daten):
+    """Bestehende Anlagen „Lüftung / Kälte“: Kälte-Anlagen samt Teilanlagen -> klt, RLT bleibt."""
+    from app import db
+    from app.config import get_settings
+    s = get_settings()
+    s.daten_ordner.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(s.db_pfad)
+    for i, skript in enumerate(db.migrationen()[:6]):
+        conn.executescript(f"BEGIN;\n{skript}\nPRAGMA user_version = {i + 1};\nCOMMIT;")
+    if not conn.execute("SELECT 1 FROM gebaeude").fetchone():
+        conn.execute("INSERT INTO gebaeude (name, kurz, erstellt_am) VALUES ('Test', 'T', '2026-01-01')")
+    conn.execute("INSERT INTO aks_katalog (art, anlage, kuerzel, name, kg) VALUES ('anlage', 'KVA', 'KVA', 'Kühlwasser', '435')")
+    gid = conn.execute("SELECT id FROM gebaeude ORDER BY id").fetchone()[0]
+    def anlage(name, gewerk, eltern=None, aks=None):
+        return conn.execute("INSERT INTO anlagen (gebaeude_id, name, gewerk, eltern_id, aks) VALUES (?,?,?,?,?)",
+                            (gid, name, gewerk, eltern, aks)).lastrowid
+    k = anlage("Kälteanlage 1", "rlt")
+    kreis = anlage("Kreis 6-12", "rlt", k)
+    pumpe = anlage("Pumpengruppe", "rlt", kreis)
+    kva = anlage("KVA001", "rlt", aks="KVA001")
+    r = anlage("Zuluftanlage", "rlt")
+    kuehler = anlage("Kühler", "rlt", r)
+    w = anlage("Trinkwasser", "san")
+    conn.commit()
+    conn.close()
+    assert db.init_db() == 7
+    with db.verbindung() as c:
+        g = dict(c.execute("SELECT id, gewerk FROM anlagen").fetchall())
+    assert [g[i] for i in (k, kreis, pumpe, kva, r, kuehler, w)] == ["klt", "klt", "klt", "klt", "rlt", "rlt", "san"]
+
+
+def test_aks_import_teilanlage_erbt_gewerk():
+    from app.aks_import import _kg_info
+    # Anlage per Name Kälte, ein „Kühler“ als Komponente/Typ ohne Name bleibt nach KG
+    assert _kg_info("431", "Kältezentrale")[0] == "klt" and _kg_info("431")[0] == "rlt"

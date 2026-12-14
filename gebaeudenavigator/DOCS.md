@@ -139,8 +139,9 @@ Flüssigkeits-/Druckleitung `SL`/`FL`/`DL` der Kühlräume) sind ein eigenes Med
 Begleitheizung (Heizband) bleibt eine graue Linie.
 Lüftungskanäle nach Luftart: **Zuluft**, **Abluft** (auch Fett- und Spülabluft), **Außenluft**,
 **Fortluft** (auch „Abluft-Fortluft“), Umluft und **Entrauchung**; sie gehören zum Gewerk
-Lüftung / Kälte. Kanäle erscheinen von oben als **Umriss** wie im Lüftungsplan, die
-Brandschutzbekleidung (`…PROMAT`) ist ausgeblendet.
+**Lüftung**, Kälte-Leitungen zum Gewerk **Kälte** (beide einzeln ein- und ausblendbar).
+Kanäle erscheinen von oben als **Umriss** wie im Lüftungsplan, in 3D als **Kasten** in ihrer
+echten Höhe; die Brandschutzbekleidung (`…PROMAT`) ist ausgeblendet.
 
 - Ein- und ausblenden über **Ebenen** (siehe *Ansicht*): je Gewerk, aufgeklappt je
   Medium – die Liste ist zugleich die Legende. In 2D sieht man die Leitungen des gewählten
@@ -309,7 +310,7 @@ Zeichnen ein Fließschema; im Plan erscheinen dieselben Verbindungen als Pfeile.
   (z. B. **OG07 ▾**) dieselbe Liste; am PC klappt er die Leiste ein und aus.
 - **Ebenen** (Knopf rechts oben) schaltet ein und aus, was zu sehen ist:
   - **Gebäude**: Wände, Grundriss, Möblierung, Raum- und Türnummern.
-  - **Gewerke** nach DIN 276 (Sanitär, Heizung, Lüftung/Kälte, Elektro, …): Leitungen und
+  - **Gewerke** nach DIN 276 (Sanitär, Heizung, Lüftung, Kälte, Elektro, …): Leitungen und
     Bauteile eines Gewerks auf einmal. **▸** klappt auf zu den Leitungen je Medium und den
     Bauteilen je Typ; ein halber Haken heißt, dass ein Teil davon aus ist.
   - **Anzeige**: Leitungen aller sichtbaren Geschosse (3D), **Bauteile anderer Geschosse
@@ -326,11 +327,13 @@ automatisch, in dieser Reihenfolge:
 2. aus dem **Leitungsnetz**: das Medium der Leitung, an der das Bauteil sitzt (Trinkwasser
    → Sanitär, Heizungsvorlauf → Heizung …); wird nach jeder Netzberechnung aufgefrischt,
 3. aus der **Anlage** (bzw. der übergeordneten Anlage); AKS-Anlagen bekommen es aus der
-   Kostengruppe im Katalog (41x Sanitär, 42x Heizung, 43x Lüftung/Kälte, 44x/45x Elektro …),
+   Kostengruppe im Katalog (41x Sanitär, 42x Heizung, 43x Lüftung, 435 oder „Kälte…“/„Kühl…“
+   im Anlagennamen Kälte, 44x/45x Elektro …); Teilanlagen erben das Gewerk ihrer Anlage,
 4. aus dem **Bauteiltyp** (Verwaltung → Bauteiltypen),
 5. sonst *Sonstige*.
 In der Karte steht das Gewerk mit seiner Herkunft. Anlagen und Bauteiltypen haben eine feste
-Auswahl; alte Freitexte (z. B. „HLS“, „ELT“) wurden beim Update auf 0.11 umgestellt.
+Auswahl; alte Freitexte (z. B. „HLS“, „ELT“) wurden beim Update auf 0.11 umgestellt, Kälte-Anlagen
+aus „Lüftung / Kälte“ beim Update auf 0.14.
 
 ## Daten
 Alles liegt im Add-on-Ordner `/data` (Datenbank, Pläne, Fotos) und ist damit im

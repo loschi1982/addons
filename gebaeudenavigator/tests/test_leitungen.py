@@ -145,11 +145,26 @@ def test_netz_draufsicht_rohr_fallleitung_formstueck():
 
 def test_lueftungs_proxy_als_umriss():
     """Lüftungsteile (CATS_LUFT_…) immer als Umriss von oben – auch ein langes gerades Stück,
-    das sonst als Achse käme; Rohre anderer Klassen bleiben Achse."""
+    das sonst als Achse käme –, in 3D als Kasten; Rohre anderer Klassen bleiben Achse."""
     doc = ezdxf.new()
     msp = doc.modelspace()
     seg = netz_draufsicht(_netz_punkte(_rohr_netz(msp, (0, 0, 3000), (5000, 0, 3000), radius=200)), umriss=True)
-    assert len(seg) >= 4 and np.allclose(seg[0, :2], seg[-1, 2:4]) and np.allclose(seg[:, 4:], 3000, atol=1)
+    kanten = seg[np.isclose(seg[:, 0], seg[:, 2]) & np.isclose(seg[:, 1], seg[:, 3])]
+    n = (len(seg) - len(kanten)) // 2
+    unten, oben = seg[:n], seg[n:2 * n]
+    assert n >= 4 and len(kanten) >= 3 and np.allclose(unten[0, :2], unten[-1, 2:4])
+    assert np.allclose(unten[:, :4], oben[:, :4]) and np.allclose(kanten[:, :2], kanten[:, 2:4])
+    z0, z1 = unten[0, 4], oben[0, 4]
+    assert z0 < 2850 and z1 > 3150 and np.allclose(unten[:, 4:], z0) and np.allclose(oben[:, 4:], z1)
+    assert np.allclose(kanten[:, 4], z0) and np.allclose(kanten[:, 5], z1)
+    # flaches Teil (alle Punkte auf einer Höhe) bleibt ein Umriss
+    flach = np.array([(0, 0, 500), (1000, 0, 500), (1000, 400, 500), (0, 400, 500)], dtype=float)
+    assert netz_draufsicht(flach, umriss=True).shape == (4, 6)
+    # Rechteckkanal: senkrechte Kanten genau an den vier Ecken
+    kasten = np.array([(x, y, z) for x in (0, 2000) for y in (0, 400) for z in (2600, 3000)], dtype=float)
+    seg = netz_draufsicht(kasten, umriss=True)
+    senk = seg[np.isclose(seg[:, 0], seg[:, 2]) & np.isclose(seg[:, 1], seg[:, 3])]
+    assert len(seg) == 12 and sorted(map(tuple, senk[:, :2].round())) == [(0, 0), (0, 400), (2000, 0), (2000, 400)]
     for klasse, erwartet in (("CATS_LUFT_KT", 4), ("CATSSANROHR1", 1)):
         leser = _Leser(doc)
         leser.proxy_klasse = lambda e, k=klasse: k

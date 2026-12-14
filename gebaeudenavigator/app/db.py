@@ -282,9 +282,31 @@ ALTER TABLE bauteile ADD COLUMN gewerk_netz TEXT;
 """
 
 
+def _v7() -> str:
+    """v7: Kälte ist ein eigenes Gewerk (``klt``), vorher Teil von „Lüftung / Kälte“ (``rlt``).
+
+    Oberste Anlagen mit Katalog-KG 435 oder „Kälte“/„Kühl…“ im Namen werden ``klt``, ihre
+    Teilanlagen mit ``rlt`` ziehen nach (Teilanlagen erben, ein „Kühler“ im RLT-Gerät bleibt
+    Lüftung). ``bauteile.gewerk_netz`` schreibt der Abgleich nach dem Start neu.
+    """
+    namen = " OR ".join(f"name LIKE '%{w}%'" for w in ("kälte", "KÄLTE", "kaelte", "kühl", "KÜHL", "kuehl"))
+    return f"""
+UPDATE anlagen SET gewerk = 'klt'
+ WHERE gewerk = 'rlt' AND eltern_id IS NULL AND (({namen}) OR EXISTS (
+    SELECT 1 FROM aks_katalog k WHERE k.art = 'anlage' AND k.kuerzel = substr(anlagen.aks, 1, 3)
+       AND k.kg LIKE '435%'));
+UPDATE anlagen SET gewerk = 'klt'
+ WHERE gewerk = 'rlt' AND id IN (
+    WITH RECURSIVE kaelte(id) AS (
+        SELECT id FROM anlagen WHERE gewerk = 'klt'
+        UNION SELECT a.id FROM anlagen a JOIN kaelte ON a.eltern_id = kaelte.id)
+    SELECT id FROM kaelte);
+"""
+
+
 def migrationen() -> list[str]:
     """Liste der Migrationsskripte; Index i hebt von Version i auf i+1."""
-    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5, _v6()]
+    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5, _v6(), _v7()]
 
 
 def jetzt() -> str:

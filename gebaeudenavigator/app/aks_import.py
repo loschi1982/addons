@@ -83,9 +83,9 @@ def _w(a: dict | None, k: str) -> str:
     return "" if v in ("", "*", "-", "---") else v
 
 
-def _kg_info(kg: str) -> tuple[str, str]:
-    """(Gewerk-Schlüssel, Farbe) zur Kostengruppe."""
-    return gewerke.aus_kg(kg), _KG_FARBE.get((kg or "").strip()[:2], "#5f6368")
+def _kg_info(kg: str, name: str | None = None) -> tuple[str, str]:
+    """(Gewerk-Schlüssel, Farbe) zur Kostengruppe; ``name`` (Anlage) trennt Kälte von Lüftung."""
+    return gewerke.aus_kg(kg, name), _KG_FARBE.get((kg or "").strip()[:2], "#5f6368")
 
 
 class Katalog:
@@ -352,9 +352,9 @@ class Import:
                 self._gezaehlt.add(aks)
                 self.zahlen[art]["vorhanden"] += 1
             return self.anlagen_aks[aks]
-        gewerk, farbe = _kg_info(kg)
-        if eltern_id is not None:
-            farbe = self.conn.execute("SELECT farbe FROM anlagen WHERE id=?", (eltern_id,)).fetchone()[0]
+        gewerk, farbe = _kg_info(kg, name)
+        if eltern_id is not None:   # Teilanlage: Farbe und Gewerk der Anlage („Kühler“ im RLT-Gerät bleibt Lüftung)
+            gewerk, farbe = self.conn.execute("SELECT gewerk, farbe FROM anlagen WHERE id=?", (eltern_id,)).fetchone()
         orte = self.orte.get(aks, [])
         beschreibung = ("Kennzeichnung im Plan: " + ", ".join(orte[:20]) + (" …" if len(orte) > 20 else "")) if orte else ""
         sort = self.conn.execute(
