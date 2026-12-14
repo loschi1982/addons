@@ -352,7 +352,10 @@ gebaeudenavigator/
     `zaehlerschema.js`: eigenes Baum-Layout (nicht `schema.js lege`, das ist für Fließgraphen
     mit Zyklen): Tiefe = Spalte, Blätter untereinander, Eltern mittig, Zweig wird nach unten
     geschoben, wenn der Eltern-Kasten sonst über den vorigen ragt; Elemente in Vorordnung
-    (Tab-Reihenfolge). Stille Geschwister ab 2 → „+ n weitere“. Antippen →
+    (Tab-Reihenfolge). Stille Geschwister ab 2 → „+ n weitere“; ab 0.11.1 außerdem Plan-Zähler
+    ohne EM im ganzen Zweig ab `PLAN_GRUPPE_AB` = 6, wenn Eltern oder Geschwister im EM stehen
+    → „+ n Plan-Zähler ohne EM-Werte“ (EPH: ~50 ZAE001LST010/026-Zähler unter KWZ065 = 4800-px-
+    Spalte; ohne EM wird nichts so gruppiert). Vorauswahl klappt den Weg auf (`oeffnePfad`). Antippen →
     `viewer.hebeZaehlerHervor(Set)` mit den Indizes des ganzen Zweigs. Panel `.breit`
     (PC min(820 px, 60 vw), `panel.zeige` setzt es zurück). Aus der Karte
     (`app.zeigeZaehlerschema({bauteilId})`): Zähler ohne Netz → 404 von
@@ -433,5 +436,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.10.2/0.10.3 auf HA (2026-12-14, 596f867): Dauerlauf nur bei Unterzählern (≥ 2 echte EM-Zähler darüber)
 - [x] 0.11.0 Geschossleiste, Ebenen je Gewerk (DIN 276, Migration v6), Zählerschema als Baum;
       lokal mit synthetischem Netzhaus + Fake-EM im Browser geprüft (PC + Handy)
+- [x] 0.11.0 auf HA (2026-12-14, 44ede10): Migration ok, 943 Bauteile Gewerk aus dem Netz, Schema twk 1,3 s,
+      76 Knoten unter der EVU-Einspeisung (EM liefert für sie keine Monatswerte)
+- [x] 0.11.1 viele Plan-Zähler ohne EM im Zählerschema eingeklappt
 - [ ] Weitere Gewerke (Heizung, Kälte, Strom)
 - [ ] Danach: HA-Live-Werte, Offline

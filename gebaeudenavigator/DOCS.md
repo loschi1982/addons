@@ -200,6 +200,10 @@ nächsten Zähler – in einer eigenen Farbe, über alle Geschosse.
   **›** öffnet die Karte des Zählers.
 - Zähler ohne Werte und ohne eigenen Bereich im Plan (am Leitungsende oder neben dem
   Strang gezeichnet) sind zu **„+ n weitere“** zusammengefasst – antippen klappt sie auf.
+- Hängen unter einem Zähler sechs oder mehr Zähler aus den TGA-Plänen, die es im
+  Energiemanager nicht gibt (z. B. Wohnungs- oder Hotelzähler), stehen sie zusammen in
+  **„+ n Plan-Zähler ohne EM-Werte“**. Ihre Bereiche sind in 3D trotzdem farbig, und wer den
+  Zähler darüber antippt, sieht sie mit.
 - Bei mehreren Medien (Trinkwasser kalt, warm …) oben umschalten; **− / +** zoomt.
 - Netzteile vor dem ersten Zähler (oder in Netzen ohne Zähler) bleiben ungefärbt.
 

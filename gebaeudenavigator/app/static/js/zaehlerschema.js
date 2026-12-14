@@ -10,6 +10,7 @@ import { el, setze, toast, zahl, datum, speicher } from './dom.js';
 import { kurzEm, menge } from './em.js';
 
 const BREITE = 200, HOEHE = 84, GRUPPE_H = 40, DX = 40, DY = 12, RAND = 8;
+const PLAN_GRUPPE_AB = 6;      // so viele Plan-Zähler ohne EM unter einem Eltern → eingeklappt
 const SVG = 'http://www.w3.org/2000/svg';
 
 function s(tag, attrs = {}) {
@@ -35,7 +36,7 @@ export function zeigeZaehlerschema(panel, d, sch, { hervor = null } = {}) {
   }
   const zustand = {
     zoom: zoomGrenzen(speicher('zschema_zoom')),
-    offen: new Set(),                       // Eltern-Schlüssel mit aufgeklappten stillen Kindern
+    offen: new Set(),                       // aufgeklappte Gruppen: „still:<eltern>“, „plan:<eltern>“
     gewaehlt: null,                         // Knoten-ID
     werte: null, emText: null,
   };
@@ -54,13 +55,54 @@ export function zeigeZaehlerschema(panel, d, sch, { hervor = null } = {}) {
   const reihe = (a, b) => (a.still - b.still) || ((b.em ? 1 : 0) - (a.em ? 1 : 0)) || (b.teile - a.teile)
     || titel(a).localeCompare(titel(b), 'de', { numeric: true });
 
-  // Kinder für die Anzeige: stille ab zwei zusammengefasst („+ n weitere“), außer aufgeklappt
+  // Hat der Knoten oder ein Knoten darunter eine EM-Zuordnung? (zyklensicher, gemerkt)
+  const mitEm = new Map();
+  const hatEm = (n, gesehen = new Set()) => {
+    if (mitEm.has(n.id)) return mitEm.get(n.id);
+    if (gesehen.has(n.id)) return false;
+    gesehen.add(n.id);
+    const ja = !!n.em || (kinder.get(n.id) || []).some((c) => hatEm(c, gesehen));
+    mitEm.set(n.id, ja);
+    return ja;
+  };
+
+  // Kinder für die Anzeige, außer aufgeklappt zusammengefasst:
+  // - stille (ohne Werte, ohne eigenen Bereich) ab zwei → „+ n weitere“
+  // - Plan-Zähler ohne EM (auch darunter keiner) ab PLAN_GRUPPE_AB, wenn Eltern oder Geschwister
+  //   im EM stehen (EPH: ~50 Wohnungs-/Hotelzähler unter einem Bereichszähler) → „+ n Plan-Zähler ohne EM-Werte“
   const sichtbar = (schluessel) => {
     const alle = [...(kinder.get(schluessel) || [])].sort(reihe);
-    const laut = alle.filter((n) => !n.still), still = alle.filter((n) => n.still);
-    if (still.length < 2) return alle.map((n) => ({ n }));
-    const gruppe = { gruppe: schluessel, anzahl: still.length, offen: zustand.offen.has(schluessel) };
-    return [...laut.map((n) => ({ n })), ...(gruppe.offen ? still.map((n) => ({ n })) : []), gruppe];
+    const still = alle.filter((n) => n.still);
+    const rest = alle.filter((n) => !n.still);
+    const plan = rest.filter((n) => !hatEm(n));
+    const elternEm = schluessel !== null && !!nach.get(schluessel)?.em;
+    const planGruppe = plan.length >= PLAN_GRUPPE_AB && (elternEm || plan.length < rest.length);
+    const out = (planGruppe ? rest.filter((n) => hatEm(n)) : rest).map((n) => ({ n }));
+    if (planGruppe) {
+      const offen = zustand.offen.has(`plan:${schluessel}`);
+      if (offen) out.push(...plan.map((n) => ({ n })));
+      out.push({ gruppe: `plan:${schluessel}`, anzahl: plan.length, offen, art: 'plan' });
+    }
+    if (still.length < 2) out.push(...still.map((n) => ({ n })));
+    else {
+      const offen = zustand.offen.has(`still:${schluessel}`);
+      if (offen) out.push(...still.map((n) => ({ n })));
+      out.push({ gruppe: `still:${schluessel}`, anzahl: still.length, offen, art: 'still' });
+    }
+    return out;
+  };
+
+  // Gruppen auf dem Weg zu einem Knoten aufklappen (Vorauswahl aus der Karte)
+  const oeffnePfad = (id) => {
+    const gesehen = new Set();
+    let n = nach.get(id);
+    while (n && !gesehen.has(n.id)) {
+      gesehen.add(n.id);
+      const e = n.eltern && nach.has(n.eltern) ? n.eltern : null;
+      zustand.offen.add(`still:${e}`);
+      zustand.offen.add(`plan:${e}`);
+      n = e === null ? null : nach.get(e);
+    }
   };
 
   // Alle Knoten im Zweig (auch eingeklappte), zyklensicher
@@ -152,8 +194,10 @@ export function zeigeZaehlerschema(panel, d, sch, { hervor = null } = {}) {
     const schalte = () => { if (g.offen) zustand.offen.delete(g.gruppe); else zustand.offen.add(g.gruppe); zeichne(); };
     return el('button', {
       class: 'zs-gruppe', type: 'button', style: { left: `${x}px`, top: `${y}px`, width: `${BREITE}px`, height: `${GRUPPE_H}px` },
-      title: 'Zähler ohne EM-Werte und ohne eigenen Bereich im Plan', onclick: schalte,
-    }, g.offen ? `▴ ${g.anzahl} einklappen` : `+ ${g.anzahl} weitere`);
+      title: g.art === 'plan' ? 'Zähler aus den TGA-Plänen ohne Gegenstück im Energiemanager – ihre Bereiche sind in 3D trotzdem farbig'
+        : 'Zähler ohne EM-Werte und ohne eigenen Bereich im Plan',
+      onclick: schalte,
+    }, g.offen ? `▴ ${g.anzahl} einklappen` : g.art === 'plan' ? `+ ${g.anzahl} Plan-Zähler ohne EM-Werte` : `+ ${g.anzahl} weitere`);
   }
 
   function zeichne() {
@@ -252,7 +296,7 @@ export function zeigeZaehlerschema(panel, d, sch, { hervor = null } = {}) {
     zustand.gewaehlt = start.id;
     if (indizes.size) app.hebeZaehlerHervor(indizes);
     // eingeklappt? Eltern aufklappen, damit der Kasten zu sehen ist
-    if (start.still) zustand.offen.add(start.eltern && nach.has(start.eltern) ? start.eltern : null);
+    oeffnePfad(start.id);
   }
   zeichne();
   if (start) flaeche.querySelector('.zs-kasten.aktiv')?.scrollIntoView({ block: 'center', inline: 'nearest' });
