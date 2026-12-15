@@ -7,7 +7,7 @@ import unicodedata
 
 from fastapi import APIRouter, HTTPException
 
-from .. import db, gewerke
+from .. import db, geraete, gewerke
 from .bauteile import bauteil_kurz, verknuepfungen_liste
 from .legenden import legende_kurz
 
@@ -31,6 +31,7 @@ def szene(gebaeude_id: int | None = None):
         gid = _gebaeude_id(conn, gebaeude_id)
         geb = dict(conn.execute("SELECT * FROM gebaeude WHERE id=?", (gid,)).fetchone())
         geschosse = []
+        geraete_stand = geraete.stand_je_geschoss(conn, gid)
         for g in conn.execute("SELECT * FROM geschosse WHERE gebaeude_id=? ORDER BY sortierung, hoehe_m", (gid,)):
             d = dict(g)
             plan = conn.execute(
@@ -49,6 +50,8 @@ def szene(gebaeude_id: int | None = None):
                 "AND art LIKE 'tga-%' AND aktiv=1 AND status='fertig' AND ansicht_hash IS NOT NULL ORDER BY art, id",
                 (g["id"],),
             )]
+            # Elektrogeräte aus den TGA-Plänen (Plan-Objekte; der Browser lädt sie je Geschoss nach)
+            d["geraete"] = geraete_stand.get(g["id"])
             d["laeuft"] = bool(conn.execute(
                 "SELECT 1 FROM plaene WHERE geschoss_id=? AND status='laeuft'", (g["id"],)
             ).fetchone())
@@ -101,7 +104,7 @@ def _norm(text: str) -> str:
 def suche(q: str, gebaeude_id: int | None = None, limit: int = 30):
     begriffe = [_norm(w) for w in q.split() if w.strip()]
     if not begriffe:
-        return {"bauteile": [], "raeume": [], "tueren": [], "anlagen": [], "andere_gebaeude": []}
+        return {"bauteile": [], "raeume": [], "tueren": [], "anlagen": [], "stromkreise": [], "andere_gebaeude": []}
     with db.verbindung() as conn:
         gid = _gebaeude_id(conn, gebaeude_id)
         typen = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM bauteiltypen")}
@@ -164,12 +167,13 @@ def suche(q: str, gebaeude_id: int | None = None, limit: int = 30):
                 gef.append((not all(b in eigen for b in begriffe), len(pfad[aid]), a["sortierung"], a["name"],
                             {"id": aid, "name": a["name"], "eltern_id": a["eltern_id"]}))
         gef.sort(key=lambda g: g[:4])
+        stromkreise = geraete.suche(conn, gid, q)
         andere = [
             {"id": r["id"], "name": r["name"], "kurz": r["kurz"], "anzahl": anderswo[r["id"]]}
             for r in conn.execute("SELECT id, name, kurz FROM gebaeude ORDER BY name, id") if r["id"] in anderswo
         ]
     return {"bauteile": [t[2] for t in treffer[:limit]], "raeume": raeume[:20], "tueren": tueren[:20],
-            "anlagen": [g[4] for g in gef[:20]], "andere_gebaeude": andere}
+            "anlagen": [g[4] for g in gef[:20]], "stromkreise": stromkreise, "andere_gebaeude": andere}
 
 
 def _anlagen_pfad(anlagen: dict, aid) -> list[str]:

@@ -201,7 +201,8 @@ svg { fill: currentColor; }
 #buehne { position: relative; overflow: hidden; min-height: 0; flex: 1; min-width: 0; }
 #leinwand { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 #overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-#overlay.durchlaessig .marker, #overlay.durchlaessig .raum-label, #overlay.durchlaessig .tuer-label { pointer-events: none; }
+#overlay.durchlaessig .marker, #overlay.durchlaessig .raum-label, #overlay.durchlaessig .tuer-label,
+#overlay.durchlaessig .geraet { pointer-events: none; }
 #overlay-linien { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 #overlay-linien line { stroke: var(--kette); stroke-width: 4; stroke-linecap: round; }
 #overlay-linien polygon.kette { fill: var(--kette); }
@@ -213,6 +214,7 @@ svg { fill: currentColor; }
 #overlay-linien text { font: 600 13px system-ui; fill: #0b57d0; paint-order: stroke; stroke: #fff; stroke-width: 4px; }
 #overlay-linien circle { fill: #0b57d0; }
 #overlay-linien circle.vorschau { fill: rgba(198, 40, 40, .25); stroke: #c62828; stroke-width: 3; }
+#overlay-linien line.stromkreis { stroke: #d6008f; stroke-width: 2; stroke-dasharray: 5 3; opacity: .9; }
 
 .marker {
   position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer;
@@ -250,6 +252,21 @@ svg { fill: currentColor; }
   background: rgba(255, 255, 255, .88); border: 1px solid #d7ccc8; border-radius: 3px; padding: 0 3px;
 }
 .tuer-label.gewaehlt { background: #5d4037; color: #fff; border-color: #5d4037; }
+
+/* Elektrogeräte aus dem Plan: kleiner Ring über dem Plansymbol (Klickfläche), kein Pin */
+.geraet {
+  position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer;
+  width: 14px; height: 14px; border-radius: 50%; box-sizing: border-box;
+  border: 2px solid var(--farbe, #5f6368); background: transparent; opacity: .55;
+  will-change: transform;
+}
+.geraet:hover { opacity: 1; background: color-mix(in srgb, var(--farbe, #5f6368) 35%, transparent); }
+.geraet.blass { opacity: .2; }
+/* Hervorhebung in Magenta (keine Plan-Ebene hat diese Farbe), weißer Rand gegen bunte Pläne */
+.geraet.hervor { opacity: 1; width: 16px; height: 16px; border: 3px solid #d6008f; background: rgba(214, 0, 143, .25);
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3px rgba(0, 0, 0, .35); z-index: 2; }
+.geraet.gewaehlt { opacity: 1; border-color: var(--primaer); background: rgba(11, 87, 208, .25);
+  box-shadow: 0 0 0 3px rgba(11, 87, 208, .35); z-index: 3; }
 
 #hinweis {
   position: absolute; top: 10px; left: 10px; right: calc(10px + var(--verdeckt-rechts, 0px)); margin: 0 auto;

@@ -211,6 +211,38 @@ Unterkante Rohdecke (UKRD), Unterkante abgehängte Decke (UKAD), meist als absol
   werden. Das betrifft nur Bauteile, die noch auf der Vorgabehöhe 1,0 m stehen und nie von
   Hand in der Höhe geändert wurden; die Änderung steht in der Historie des Bauteils.
 
+## Elektrogeräte und Stromkreise
+Leuchten, Steckdosen, Schalter, Melder, Anschlüsse … der Starkstrom- und Fernmeldepläne
+sind **anklickbar**, ohne dass man sie als Bauteile anlegen muss (wie die Türnummern).
+Sie kommen aus den Symbolen auf den Kostengruppen-Ebenen (444 Installation, 445 Beleuchtung,
+Sicherheitsbeleuchtung, 45x …); Kennzeichnungs- und Datenblöcke zählen nicht.
+
+- **Im Plan**: ab etwa Raumgröße im Bild (Hereinzoomen) liegt über jedem Gerätesymbol des
+  gewählten Geschosses ein kleiner Ring in der Farbe seiner Ebene. Antippen öffnet die
+  **Gerätekarte**: Gerät (z. B. „Steckdose 2-fach“, „Leuchte L12“), Stromkreis(e), Verteiler,
+  nächster Raum, Ebene, Höhe (an der Decke, wenn ein Deckenspiegel da ist) und die übrigen
+  Angaben aus dem Plan. Ausgeblendete Ebenen (*Ebenen*-Fenster) blenden auch ihre Geräte aus.
+- **Stromkreis**: steht am Gerät ein Stromkreis wie `01-X1A-12`, gehört er zum Verteiler
+  `01-X1A` – das ist der Verteiler-Bauteil mit dem Feld **Verteiler** `01-X1A` bzw.
+  `01-X1A-UV` (der Zusatz UV/HV/SV … darf fehlen, solange der Name eindeutig ist). Auf der
+  Karte führt der Verteiler-Link zur UV; **n Geräte** hebt alle Geräte dieses Stromkreises
+  hervor, über alle Geschosse, mit gestrichelten Linien zur UV. Geräte mit mehreren
+  Stromkreisen (z. B. Leuchte mit Notlicht) stehen bei jedem.
+- **Suche**: einen Stromkreis eintippen (`01-X1A-12`) zeigt gleich seine Geräte; ein
+  Anfang (`01-X1A-1`) listet die passenden Stromkreise.
+- **An der UV**: der Knopf **Stromkreise (Plan)** auf der Karte eines Verteilers listet seine
+  Stromkreise mit Anzahl und Art der Geräte und den Geschossen und hebt alle Geräte hervor;
+  ein Stromkreis daraus zeigt nur dessen Geräte. **Hervorhebung aus** im *Ebenen*-Fenster
+  beendet das.
+- **Als Bauteil übernehmen** (Gerätekarte) braucht man nur, wenn ein Gerät Fotos, Zugang,
+  QR-Etikett oder Verknüpfungen bekommen soll. Name, Stelle, Höhe, Raum und das Feld
+  **Stromkreis** werden vorbelegt, den Typ wählt man selbst. Das Bauteil bekommt dann von
+  selbst eine „versorgt“-Verknüpfung von seiner UV („Was sperrt das ab?“).
+- Geräte ohne Stromkreis im Plan sind trotzdem anklickbar (Karte ohne Verbindung).
+- Starkstrom- und Fernmeldepläne, die **vor Version 0.19** hochgeladen wurden, einmal **neu
+  umwandeln** – vorher wurden die Geräte nicht gelesen. Die Anzahl steht danach am Plan
+  (**Geräte n**).
+
 ## Bereich hinter einem Bauteil (Zählerbereich, Strang)
 Aus den Rohren aller TGA-Pläne setzt der Gebäudenavigator ein zusammenhängendes
 **Leitungsnetz über alle Geschosse** zusammen (je Medium). Damit lässt sich zu einem

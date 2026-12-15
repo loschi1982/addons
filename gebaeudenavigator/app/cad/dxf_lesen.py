@@ -36,6 +36,7 @@ from ezdxf.path import nesting
 from ezdxf.proxygraphic import ProxyGraphic
 
 from .aks import lese_aks
+from .geraete import lese_geraete
 from .koten import lese_koten
 from .layer_vorschlag import schlage_vor
 from .medien import KANAL_KLASSE
@@ -142,6 +143,8 @@ class Ergebnis:
     netz: list = field(default_factory=list)
     #: Höhenkoten (Deckenspiegel), siehe ``koten.lese_koten``
     koten: list = field(default_factory=list)
+    #: Elektrogeräte auf den Ebenen je Kostengruppe (Leuchten, Steckdosen …), siehe ``geraete.lese_geraete``
+    geraete: list = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -877,6 +880,11 @@ def lese_dxf(pfad: str) -> Ergebnis:
     except Exception as ex:  # Zugabe wie AKS
         koten = []
         warnungen.append(f"Höhenkoten konnten nicht gelesen werden ({type(ex).__name__}).")
+    try:
+        geraete = lese_geraete(msp)
+    except Exception as ex:  # Zugabe wie AKS
+        geraete = []
+        warnungen.append(f"Geräte konnten nicht gelesen werden ({type(ex).__name__}).")
 
     return Ergebnis(
         layer=leser.layer,
@@ -895,4 +903,5 @@ def lese_dxf(pfad: str) -> Ergebnis:
         aks=aks,
         netz=leser.netz_teile,
         koten=koten,
+        geraete=geraete,
     )

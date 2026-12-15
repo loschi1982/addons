@@ -127,7 +127,7 @@ def _konvertiere(plan_id: int) -> None:
         if quelle is None:
             raise RuntimeError("Quelldatei fehlt.")
         ausgabe = plan_ordner(plan_id)
-        for alt in ("roh.npz", "meta.json", "texte.json", "aks.json", "netz.npz", "koten.json"):
+        for alt in ("roh.npz", "meta.json", "texte.json", "aks.json", "netz.npz", "koten.json", "geraete.json"):
             (ausgabe / alt).unlink(missing_ok=True)
         lauf = subprocess.run(
             [sys.executable, "-m", "app.cad.worker", str(quelle), str(ausgabe), s.dwg2dxf or ""],
@@ -242,6 +242,10 @@ def aktualisiere_ansicht(plan_id: int, abschluss: bool = False) -> str:
             aktiv = True
         else:
             aktiv = bool(plan["aktiv"])
+        if plan["art"].startswith("tga-"):
+            from . import geraete      # Elektrogeräte (Plan-Objekte) – nur der aktive Plan je Art
+            rollen = {l["name"]: config.get(l["name"], l["vorschlag"]) for l in meta["layer"]}
+            geraete.plan_uebernehmen(conn, plan_id, plan["geschoss_id"], ordner, t, decke, aktiv, rollen)
         if aktiv and plan["art"] == "architektur":
             conn.execute("DELETE FROM raeume WHERE geschoss_id=?", (plan["geschoss_id"],))
             conn.executemany(

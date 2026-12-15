@@ -39,6 +39,7 @@ def _plan_dict(row, mit_meta: bool = False) -> dict:
             "einheit_hinweis": meta.get("einheit_hinweis"),
             "raeume": len(meta.get("raeume", [])),
             "tueren": len(meta.get("tueren", [])),
+            "geraete": meta.get("geraete", 0),
             "bbox": meta.get("bbox"),
             "dxf_version": meta.get("dxf_version"),
             "dauer_s": meta.get("dauer_s"),
@@ -47,6 +48,7 @@ def _plan_dict(row, mit_meta: bool = False) -> dict:
         d["warnungen"] = meta.get("warnungen", [])
     d["aks"] = (meta or {}).get("aks")     # Anzahl Kennzeichnungen/Datenblöcke (TGA-Pläne)
     d["koten"] = (meta or {}).get("koten")  # Höhenkoten (Deckenspiegel)
+    d["geraete"] = (meta or {}).get("geraete")  # Elektrogeräte (TGA-Pläne)
     return d
 
 

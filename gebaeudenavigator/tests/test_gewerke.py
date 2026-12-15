@@ -169,7 +169,7 @@ def test_migration_v7_kaelte_eigenes_gewerk(daten):
     strom = anlage("STR001 Strom", "elt", aks="STR001")
     conn.commit()
     conn.close()
-    assert db.init_db() == 10
+    assert db.init_db() == 11
     with db.verbindung() as c:
         g = dict(c.execute("SELECT id, gewerk FROM anlagen").fetchall())
     assert [g[i] for i in (k, kreis, pumpe, kva, r, kuehler, w)] == ["klt", "klt", "klt", "klt", "rlt", "rlt", "san"]

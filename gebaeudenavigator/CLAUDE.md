@@ -34,9 +34,10 @@ gebaeudenavigator/
 │   ├── em.py          # Energiemanager-Client (Login, Zählerbaum, Zeitreihen, Cache)
 │   ├── gewerke.py     # Gewerke nach DIN 276: Liste, Medium/Planart/KG → Gewerk, Rangfolge je Bauteil
 │   ├── hoehen.py      # Deckenspiegel: OKFF-Vorschläge je Geschoss, Deckenhöhe (Plan-Ebenen, Bauteile an der Decke)
+│   ├── geraete.py     # Elektrogeräte als Plan-Objekte: Stromkreis → Verteiler-Bauteil, Suche, Karte
 │   ├── cad/           # dxf_lesen (Rekursion, Einheiten, Räume), layer_vorschlag, aks, medien,
-│   │                  # koten (Höhenkoten), geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz, legende (Unterprozesse)
-│   ├── routers/       # system stamm plaene legenden hoehen bauteile szene etiketten aks netz em
+│   │                  # koten (Höhenkoten), geraete (Elektrogeräte), geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz, legende (Unterprozesse)
+│   ├── routers/       # system stamm plaene legenden hoehen geraete bauteile szene etiketten aks netz em
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
 │                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck,em,zaehlerschema,legende}.js vendor/
 └── tests/             # conftest baut synthetische DXF (UTM-Versatz, Bulges, Blöcke, Raumstempel, XREF)
@@ -540,6 +541,30 @@ gebaeudenavigator/
     Koordinatensystem wie die TGA-Pläne. Lokal mit Starkstrom geprüft: Leuchten-Ebenen meist 2,4–3,7 m über dem
     Boden, hohe Hallen mehr; Umwandlung 23–37 s je Deckenspiegel.
 
+32. **Elektrogeräte als Plan-Objekte** (0.19.0, Migration v11, Rico: „warum sind die Elektrobauteile wie Lampen
+    nicht klickbar? Die Verbindungen kannst du über die Bezeichnungen herstellen“). Wahl: **Plan-Objekte** wie die
+    Türen (ein großes Haus hat zehntausende Geräte – als Bauteile ein Pin-Wald und Kennungen ohne Nutzen), auch
+    **ohne Stromkreis** anklickbar. `cad/geraete.py lese_geraete` (im Worker → `geraete.json`, `meta.geraete`):
+    INSERTs der obersten Ebene auf Layern mit KG-Ebene (`medien.medium` → `kg44x/45x/48x`), ohne AKS-Kennzeichnungen/
+    Datenblöcke, höchstens `MAX_GERAETE`; Attribute bleiben roh. Stromkreise aus den Attributen
+    `SKN`, `SKN1`, `SKN2` …, Verteiler = Stromkreis ohne die letzte Gruppe (`_VERTEILER`: Etage + Code, „UV “-Präfix und
+    -UV/-HV/… dazwischen erlaubt). Name aus dem Blocknamen (`anzeige_name`: Inst_SD_2fach → „Steckdose 2-fach“,
+    Leuchtentyp + Ebene → „Leuchte L12“). Tabellen `geraete` + `geraet_kreise` (je Stromkreis eine Zeile, Index auf
+    Stromkreis und Verteiler); geschrieben in `jobs.aktualisiere_ansicht` (`geraete.plan_uebernehmen`) bei jedem
+    Ansichtsbau – also auch nach Layer-Rollen (Rolle „aus“ = keine Geräte) und Deckenspiegeln (z an der Decke wie die
+    Ebene, sonst NULL = auf dem Boden); inaktive Pläne fallen weg, Plan löschen = CASCADE.
+    **Verbindung**: `geraete.Verteiler` = UV-Bauteile nach Feld „Verteiler“ (`verteiler_schluessel`), Stromkreis-
+    Verteiler genau, sonst eindeutig ohne Zusatz (01-X1A → 01-X1A-HV), mehrdeutig → keiner. API `GET /api/geraete?
+    geschoss_id` (Kurzliste als Spalten), `/api/geraete/{id}` (Karte), `/api/geraete/stromkreis`, `/api/geraete/
+    verteiler/{bauteil}` (Stromkreise der UV, Hervorhebung bis `MAX_HERVOR`); Suche liefert `stromkreise` (Präfix,
+    ab 4 Zeichen mit Ziffer und „-“). Szene: je Geschoss `geraete` {n, stand} → Client lädt nur bei geändertem Stand.
+    Als Bauteil übernommen (Formular vorbelegt, Feld „Stromkreis“) → `fluss.zuleitungen` legt UV → Bauteil an (Quelle
+    `plan`, Notiz „Stromkreis … laut Plan“). Karte erkennt übernommene Geräte (≤ 0,5 m und gleicher Name/Stromkreis).
+    **Client**: `overlay._geraete` – 14-px-Ringe (`.geraet`, Farbe der Ebene) erst ab `GERAET_PX` = 14 px/m, nur aktives
+    Geschoss, höchstens 1500; Ebene aus → Geräte aus. Hervorhebung (`app.hebeGeraeteHervor`, Stromkreis oder ganze
+    UV) zeigt die Geräte auf allen sichtbaren Geschossen (3D `stapel: eigene` über die betroffenen), Linien vom UV-Pin
+    (`line.stromkreis`, nur beim einzelnen Stromkreis), übrige Geräte blass; „Hervorhebung aus“ im Ebenen-Fenster.
+
 ## Entwicklung (lokal, Windows)
 ```bash
 PY=/c/Users/rico.loschwitz/tools/gn-venv/Scripts/python.exe
@@ -572,7 +597,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       UG02…OG26 mit **Platzhalter**-Höhen i × 4 m (EG = 0), Umwandlung auf HA 13–150 s je Plan,
       streng nacheinander (das Add-on startet jeden Upload sofort parallel – keine Warteschlange).
       OG13 erst nach 0.5.2 (413, s. o.)
-- [ ] EPH: echte Geschossnamen/OKFF-Höhen von Rico
+- [x] EPH-OKFF-Höhen auf HA (2026-12-15): UG01–OG09 aus den Deckenspiegeln, UG02 + OG10–OG26 aus den
+      Fassadenansichten (Randspalte Geschoss + OKFF); Dach DA weiter Platzhalter
 - [x] Frontend: 2D/3D/aufgeklappt, Pins, Räume, Suche + Hinfliegen, Karte/Sheet, Formular,
       Setzen/Verschieben/Messen, Kette, Verknüpfen, Fotos, Scanner, Verwaltung, Diagnose
 - [x] Lokal mit echter EG-DWG im Browser geprüft (PC + Handy-Viewport, Deep-Links)
@@ -643,5 +669,6 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [ ] EPH-Starkstrom: AKS-Import (Vorschau: 647 Bauteile, 40 Verteiler ohne AKS neu), EM-Stromzähler an die UV
 - [x] 0.17.0 Legenden als Bild je Gewerk (Migration v9); lokal mit der EPH-Starkstrom-Legende geprüft (PC + Handy)
 - [x] 0.18.0 Höhen aus Deckenspiegeln (Planart, OKFF-Vorschläge, Plan-Ebenen und Bauteile an der Decke, Migration v10)
+- [x] 0.19.0 Elektrogeräte als Plan-Objekte mit Stromkreis → Verteiler (Migration v11), Karten Gerät/Stromkreis/UV
 - [ ] Gebäudeautomation (480): Themen-Ebenen, Zähler
 - [ ] Danach: HA-Live-Werte, Offline

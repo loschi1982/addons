@@ -52,6 +52,11 @@ const z = {
   leitungenLaden: 0,         // laufende Ladevorgänge (Hinweis im Fenster)
   auswahl: null,
   tuerAuswahl: null,
+  // Elektrogeräte aus den TGA-Plänen (Plan-Objekte): je Geschoss {stand, liste}, nachgeladen wie die Leitungen
+  geraete: new Map(),
+  geraeteFarben: {},         // KG-Ebene -> Farbe
+  geraetAuswahl: null,
+  geraeteHervor: null,       // {titel, liste, ids:Set, uv, linien} – Stromkreis bzw. alle Geräte einer UV
   deepLink: null,
   kette: null,
   hervorgehoben: null,       // Set der Bauteil-ids einer Anlage („im Plan zeigen“) bzw. eines Netzbereichs
@@ -62,6 +67,8 @@ const z = {
   vorschau: null,
   filter: { ausserBetrieb: speicher('zeige_ausser_betrieb') !== '0', raeume: true, tueren: true },
   geschossNachId(id) { return this.geschosse.find((g) => g.id === id); },
+  // Plan-Ebene (KG-Ebene eines Geräts) an? – wie die Leitungen: Gewerk und Ebene im Fenster „Ebenen“
+  ebeneAn(ebene) { return leitungenAn(this.medienGewerk[ebene] || 'sonst') && !this.ebenenAus.has(`med:${ebene}`); },
   filterOk(b) {
     const g = b.gewerk || 'sonst';
     if (!bauteileAn(g) || this.ebenenAus.has(`typ:${g}:${b.typ_id}`)) return false;
@@ -138,6 +145,8 @@ const app = {
     z.gebaeude = { id };
     z.aktivGeschoss = null;
     z.em = null;
+    z.geraete.clear();
+    z.geraeteHervor = null;
     $('#suche').value = '';
     await app.ladeSzene({ einpassen: true });
     toast(`Gebäude: ${z.gebaeude.name}`);
@@ -155,6 +164,8 @@ const app = {
       else if (erg.tueren?.length && erg.tueren[0].nummer.toUpperCase() === gross && !erg.bauteile.length) app.zeigeTuer(erg.tueren[0].id);
       // genaue Kennung eines anderen Gebäudes (EP-0042 in der Laeiszhalle gesucht) → hin
       else if (!erg.bauteile.length && erg.andere_gebaeude?.length && /^[A-Z0-9]+-\d+$/.test(gross)) app.zeigeKennung(gross);
+      // genauer Stromkreis („01-X1A-12“) → gleich seine Geräte
+      else if (erg.stromkreise?.[0]?.stromkreis === gross.replace(/\s+/g, '') && !erg.bauteile.length) app.zeigeStromkreis(erg.stromkreise[0].stromkreis);
       else panel.zeigeTreffer(erg, q);
     } catch (e) { fehler(e); }
   },
@@ -230,10 +241,101 @@ const app = {
     if (!t) return;
     if (t.geschoss_id !== z.aktivGeschoss) app.waehleGeschoss(t.geschoss_id);
     z.auswahl = null;
+    z.geraetAuswahl = null;
     z.tuerAuswahl = id;
     if (fliegen) viewer.fliegeZu(t.x, t.y, viewer.hoehe(t.geschoss_id), { naheM: 12 });
     overlay.aktualisiere();
     panel.zeigeTuer(t);
+  },
+
+  // --- Elektrogeräte aus dem Plan ---------------------------------------------
+
+  async zeigeGeraet(id, { fliegen = true } = {}) {
+    let d;
+    try { d = await api.get(`/api/geraete/${id}`); } catch (e) { fehler(e); return; }
+    if (d.gebaeude_id !== z.gebaeude.id) {
+      try { await app.wechsleGebaeude(d.gebaeude_id); } catch (e) { fehler(e); return; }
+    }
+    if (d.geschoss_id !== z.aktivGeschoss) app.waehleGeschoss(d.geschoss_id);
+    z.auswahl = null;
+    z.tuerAuswahl = null;
+    z.geraetAuswahl = id;
+    if (fliegen) viewer.fliegeZu(d.x, d.y, viewer.hoehe(d.geschoss_id) + (d.z ?? 0), { naheM: 10 });
+    overlay.aktualisiere();
+    panel.zeigeGeraet(d);
+  },
+
+  async zeigeStromkreis(stromkreis, { panelZeigen = true } = {}) {
+    let d;
+    try {
+      d = await api.get(`/api/geraete/stromkreis${api.qs({ gebaeude_id: z.gebaeude.id, stromkreis })}`);
+    } catch (e) { fehler(e); return; }
+    if (!d.geraete.length) { toast(`Zum Stromkreis ${d.stromkreis} gibt es im Plan keine Geräte.`, 'fehler'); return; }
+    app.hebeGeraeteHervor({ titel: `Stromkreis ${d.stromkreis}`, liste: d.geraete, uv: d.bauteil?.id ?? null,
+      bauteile: d.bauteile, linien: true });
+    if (panelZeigen) panel.zeigeStromkreis(d);
+  },
+
+  async zeigeVerteilerGeraete(bauteilId) {
+    let d;
+    try { d = await api.get(`/api/geraete/verteiler/${bauteilId}`); } catch (e) { fehler(e); return; }
+    if (!d.geraete.length) { toast('Diesem Verteiler sind im Plan keine Geräte zugeordnet.', 'fehler'); return; }
+    app.hebeGeraeteHervor({ titel: `Alle Geräte an ${d.bauteil?.verteiler || d.bauteil?.kennung || 'diesem Verteiler'}`,
+      liste: d.geraete, uv: bauteilId, linien: false });
+    panel.zeigeVerteilerKreise(d);
+  },
+
+  // Geräte hervorheben (über alle Geschosse): UV-Pin und übernommene Bauteile kräftig, die übrigen Pins blass;
+  // über mehrere Geschosse 3D mit genau diesen Geschossen, Kamera auf alle Geräte
+  hebeGeraeteHervor(h) {
+    z.kette = null;
+    if (z.netz || z.zaehler) app.netzAus();
+    z.geraeteHervor = { ...h, ids: new Set(h.liste.map((g) => g.id)) };
+    z.hervorgehoben = new Set([h.uv, ...(h.bauteile || [])].filter((x) => x != null));
+    $('#overlay-linien').style.setProperty('--anlage', '#d6008f');
+    const uv = h.uv != null ? z.bauteile.get(h.uv) : null;
+    const punkte = [...h.liste.map((g) => ({ ...g, z: g.z ?? 0 })), ...(uv ? [uv] : [])];
+    const geschosse = [...new Set(punkte.map((p) => p.geschoss_id))];
+    if (geschosse.length > 1) {
+      setzeModus('3d');
+      if (!geschosse.includes(z.aktivGeschoss)) {
+        const index = (id) => z.geschosse.findIndex((g) => g.id === id);
+        app.waehleGeschoss(geschosse.reduce((a, b) => (index(b) > index(a) ? b : a)));
+      }
+      setzeStapel({ stapel: 'eigene', ausgeblendet: new Set(z.geschosse.map((g) => g.id).filter((g) => !geschosse.includes(g))) });
+    } else if (geschosse[0] !== z.aktivGeschoss) {
+      app.waehleGeschoss(geschosse[0]);
+    }
+    const xs = punkte.map((p) => p.x), ys = punkte.map((p) => p.y);
+    const hs = punkte.map((p) => viewer.hoehe(p.geschoss_id) + (p.z || 0));
+    const mitte = (w) => (Math.min(...w) + Math.max(...w)) / 2;
+    const spanne = (w) => Math.max(...w) - Math.min(...w);
+    viewer.fliegeZu(mitte(xs), mitte(ys), mitte(hs), { naheM: Math.max(spanne(xs), spanne(ys), spanne(hs)) * 1.2 + 10, exakt: true });
+    zeichneEbenen();
+    overlay.aktualisiere();
+  },
+
+  geraeteAus() {
+    if (!z.geraeteHervor) return;
+    z.geraeteHervor = null;
+    z.hervorgehoben = null;
+    zeichneEbenen();
+    overlay.aktualisiere();
+  },
+
+  // nächster Raumstempel (Näherung wie beim Setzen eines Bauteils)
+  raumBei(geschossId, x, y, maxM = 8) { return naechsterRaum(geschossId, x, y, maxM); },
+
+  // Gerät als Bauteil anlegen: Name, Stelle, Höhe, Raum und Stromkreis aus dem Plan (Typ wählt man selbst)
+  uebernehmeGeraet(d) {
+    z.vorschau = { x: d.x, y: d.y, geschoss_id: d.geschoss_id };
+    overlay.aktualisiere();
+    const felder = {};
+    if (d.stromkreise.length) felder.Stromkreis = d.stromkreise.map((k) => k.stromkreis).join(', ');
+    panel.formular(null, {
+      name: d.name, geschoss_id: d.geschoss_id, x: round(d.x), y: round(d.y), z: round(d.z ?? 1.0),
+      raum: naechsterRaum(d.geschoss_id, d.x, d.y, 8)?.nummer || '', felder,
+    });
   },
 
   // Tür aus dem Plan als Bauteil anlegen (Kennung = Türnummer, Position = Türnummer im Plan)
@@ -283,6 +385,8 @@ const app = {
   auswahlAufheben() {
     z.auswahl = null;
     z.tuerAuswahl = null;
+    z.geraetAuswahl = null;
+    z.geraeteHervor = null;
     z.kette = null;
     z.hervorgehoben = null;
     if (z.netz) app.netzAus();
@@ -617,6 +721,10 @@ overlay = new Overlay(viewer, z, {
   },
   beiRaum: (nummer) => app.zeigeRaum(nummer),
   beiTuer: (id) => app.zeigeTuer(id, { fliegen: false }),
+  beiGeraet: (id) => {
+    if (z.aktion) return;                            // beim Setzen/Verschieben/Messen nicht
+    app.zeigeGeraet(id, { fliegen: false });
+  },
 });
 
 // --- Pläne laden ----------------------------------------------------------
@@ -690,8 +798,37 @@ function leitungsGeschosse() {
     .sort((a, b) => (a.id === z.aktivGeschoss ? -1 : b.id === z.aktivGeschoss ? 1 : 0));
 }
 
+// Elektrogeräte der Geschosse, deren Plan-Ebenen zu sehen sind (Kurzliste je Geschoss, neu bei neuem Stand)
+let geraeteLauf = null, geraeteNochmal = false;
+function ladeGeraete() {
+  if (geraeteLauf) { geraeteNochmal = true; return geraeteLauf; }
+  geraeteLauf = (async () => {
+    await null;
+    do {
+      geraeteNochmal = false;
+      for (const id of [...z.geraete.keys()]) if (!z.geschossNachId(id)?.geraete) z.geraete.delete(id);
+      if (![...KG_GEWERKE].some((k) => leitungenAn(k))) break;
+      for (const g of leitungsGeschosse()) {
+        const st = g.geraete;
+        if (!st?.n || z.geraete.get(g.id)?.stand === st.stand) continue;
+        try {
+          const d = await api.get(`/api/geraete${api.qs({ geschoss_id: g.id })}`);
+          Object.assign(z.geraeteFarben, d.farben || {});
+          z.geraete.set(g.id, {
+            stand: st.stand,
+            liste: d.geraete.map((r) => ({ ...Object.fromEntries(d.spalten.map((s, i) => [s, r[i]])), geschoss_id: g.id })),
+          });
+          overlay?.aktualisiere();
+        } catch (e) { fehler(e); break; }
+      }
+    } while (geraeteNochmal);
+  })().finally(() => { geraeteLauf = null; });
+  return geraeteLauf;
+}
+
 let leitungenLauf = null, leitungenNochmal = false;
 function ladeLeitungen() {
+  ladeGeraete();
   // Pläne, die es nicht mehr gibt (gelöscht, neu umgewandelt), aus dem Viewer nehmen
   for (const g of z.geschosse) viewer.entferneLeitungen(g.id, new Set((g.tga || []).map((p) => p.id)));
   if (leitungenLauf) { leitungenNochmal = true; zeichneEbenen(); return leitungenLauf; }
@@ -735,6 +872,13 @@ const u16 = (b64) => new Uint16Array(bytes(b64));
 
 // Netzbereich im Fenster „Ebenen“: Schalter, Legende, ausblenden
 function netzAbschnitt() {
+  if (z.geraeteHervor) {
+    const h = z.geraeteHervor;
+    return el('div', { class: 'netz-abschnitt' },
+      el('strong', { text: h.titel }),
+      el('p', { class: 'hinweistext', text: `${h.liste.length} Gerät${h.liste.length === 1 ? '' : 'e'} aus dem Plan hervorgehoben` }),
+      el('button', { class: 'knopf', type: 'button', onclick: () => app.geraeteAus() }, 'Hervorhebung aus'));
+  }
   if (z.zaehler) return zaehlerAbschnitt();
   const e = z.netz;
   if (!e) return null;
@@ -1080,7 +1224,7 @@ function zeichneEbenen() {
         teilSchalter('lt:*', 'Leitungen', { titel: 'Leitungen aller Gewerke' })),
       gewerke) : null,
     anzeige,
-    z.netz || z.zaehler ? null : zaehlerKnopf(),
+    z.netz || z.zaehler || z.geraeteHervor ? null : zaehlerKnopf(),
     aus.size ? el('button', { class: 'knopf', type: 'button', onclick: () => setzeEbenenAus(new Set()) }, 'Alle Ebenen zeigen') : null,
   );
   pop.scrollTop = oben;

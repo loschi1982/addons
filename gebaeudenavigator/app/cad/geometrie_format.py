@@ -97,6 +97,9 @@ def speichere_roh(erg: Ergebnis, ordner: Path) -> dict:
     meta["koten"] = len(erg.koten)
     if erg.koten:
         (ordner / "koten.json").write_text(json.dumps(erg.koten, ensure_ascii=False), encoding="utf-8")
+    meta["geraete"] = len(erg.geraete)
+    if erg.geraete:
+        (ordner / "geraete.json").write_text(json.dumps(erg.geraete, ensure_ascii=False), encoding="utf-8")
     meta["netz"] = {"teile": len(erg.netz)}
     if erg.netz:
         schreibe_netz(ordner, erg.netz)

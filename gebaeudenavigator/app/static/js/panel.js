@@ -17,6 +17,8 @@ const STATUS_TEXT = { in_betrieb: 'in Betrieb', ausser_betrieb: 'außer Betrieb'
 const QUELLE_TEXT = { netz: 'aus dem Leitungsnetz', em: 'aus dem Zählerbaum im Energiemanager', plan: 'aus der Zuleitung im Plan' };
 const GEWERK_QUELLE = { hand: 'von Hand', netz: 'aus dem Leitungsnetz', anlage: 'aus der Anlage', typ: 'aus dem Bauteiltyp' };
 const EM_FELD = 'EM-Zähler';
+// Stromkreise/hervorgehobene Geräte: Magenta – keine Plan-Ebene hat diese Farbe (445 Beleuchtung ist gelb)
+const KREIS_FARBE = '#d6008f';
 const istZaehler = (typ) => typ?.schluessel === 'zaehler' || /zähler/i.test(typ?.name || '');
 
 export class Panel {
@@ -76,7 +78,7 @@ export class Panel {
   zeigeTreffer(erg, q) {
     const teile = [el('h2', { text: `Suche „${q}“` })];
     const andere = erg.andere_gebaeude || [];
-    if (!erg.bauteile.length && !erg.raeume.length && !erg.tueren?.length && !erg.anlagen?.length) {
+    if (!erg.bauteile.length && !erg.raeume.length && !erg.tueren?.length && !erg.anlagen?.length && !erg.stromkreise?.length) {
       teile.push(el('p', { class: 'hinweistext', text: andere.length ? `In ${this.z.gebaeude.name} nichts gefunden.` : 'Nichts gefunden.' }));
     }
     if (andere.length) {
@@ -98,6 +100,13 @@ export class Panel {
     if (erg.bauteile.length) {
       teile.push(el('h3', { text: `Bauteile (${erg.bauteile.length})` }));
       teile.push(el('ul', { class: 'liste' }, erg.bauteile.map((b) => this.bauteilZeile(b))));
+    }
+    if (erg.stromkreise?.length) {
+      teile.push(el('h3', { text: `Stromkreise (${erg.stromkreise.length})` }));
+      teile.push(el('ul', { class: 'liste' }, erg.stromkreise.map((k) => el('li', { onclick: () => this.app.zeigeStromkreis(k.stromkreis) },
+        el('span', { class: 'typ-punkt', style: { '--farbe': KREIS_FARBE } }, 'S'),
+        el('div', { class: 'haupt' }, el('div', { text: k.stromkreis }),
+          el('div', { class: 'neben', text: `${k.geraete} Gerät${k.geraete === 1 ? '' : 'e'} im Plan` }))))));
     }
     if (erg.raeume.length) {
       teile.push(el('h3', { text: `Räume (${erg.raeume.length})` }));
@@ -169,6 +178,14 @@ export class Panel {
         class: 'knopf netz', type: 'button', title: 'Zählerschema dieses Netzes, dieser Zähler mit seinem Bereich hervorgehoben',
         onclick: () => this.app.zeigeZaehlerVon(b.id),
       }, 'Zählerschema') : null,
+      b.felder?.Verteiler && this.z.geschosse.some((g) => g.geraete?.n) ? el('button', {
+        class: 'knopf netz', type: 'button', title: 'Stromkreise dieser Verteilung laut Plan, die Geräte im Plan hervorgehoben',
+        onclick: () => this.app.zeigeVerteilerGeraete(b.id),
+      }, 'Stromkreise (Plan)') : null,
+      b.felder?.Stromkreis ? el('button', {
+        class: 'knopf netz', type: 'button', title: 'Alle Geräte dieses Stromkreises im Plan hervorheben',
+        onclick: () => this.app.zeigeStromkreis(b.felder.Stromkreis.split(',')[0].trim()),
+      }, 'Stromkreis zeigen') : null,
     ];
     const bearbeiten = this.darf && b.status !== 'entfernt' ? [
       el('button', { class: 'knopf', type: 'button', onclick: () => this.formular(b) }, 'Bearbeiten'),
@@ -543,6 +560,103 @@ export class Panel {
     );
   }
 
+  // --- Elektrogeräte (aus dem Plan) -------------------------------------------
+
+  // Verweis auf das UV-Bauteil eines Stromkreises (oder Hinweis, wenn es keins gibt)
+  verteilerLink(k) {
+    if (k.bauteil) {
+      return el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); this.app.zeigeBauteil(k.bauteil.id, { fliegen: true }); } },
+        `${k.bauteil.kennung} – ${k.bauteil.name}`);
+    }
+    return el('span', { class: 'neben', text: k.verteiler ? `${k.verteiler} (kein Verteiler-Bauteil mit diesem Namen)` : 'nicht erkennbar' });
+  }
+
+  zeigeGeraet(d) {
+    const r = this.app.raumBei(d.geschoss_id, d.x, d.y);
+    const attr = Object.entries(d.attribute || {}).filter(([, w]) => w && String(w).trim());
+    const eig = [
+      ['Geschoss', d.geschoss_name || d.geschoss_kurz || '–'],
+      ['Raum (nächster)', r ? el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); this.app.zeigeRaum(r.nummer, r.geschoss_id); } },
+        `${r.nummer}${r.name ? ` (${r.name})` : ''}`) : '–'],
+      ['Ebene', d.ebene_name || d.ebene],
+      d.z != null ? ['Höhe über Boden', `${zahl(d.z)} m (Decke laut Deckenspiegel)`] : null,
+      ['Block im Plan', d.block],
+      ['Plan', d.plan_datei || '–'],
+    ].filter(Boolean);
+    const kreise = d.stromkreise || [];
+    this.zeige(
+      el('div', { class: 'kopfzeile' }, el('span', { class: 'typ-punkt', style: { '--farbe': d.farbe || '#5f6368' } }, 'E'),
+        el('div', {}, el('div', { class: 'kennung-gross', text: d.name }),
+          el('div', { class: 'unterzeile', text: ['Gerät aus dem Plan', d.geschoss_kurz].filter(Boolean).join(' · ') }))),
+      el('h3', { text: kreise.length > 1 ? `Stromkreise (${kreise.length})` : 'Stromkreis' }),
+      kreise.length ? el('ul', { class: 'liste' }, kreise.map((k) => el('li', {},
+        el('span', { class: 'typ-punkt', style: { '--farbe': KREIS_FARBE } }, 'S'),
+        el('div', { class: 'haupt' },
+          el('div', { text: k.stromkreis }),
+          el('div', { class: 'neben' }, 'Verteiler: ', this.verteilerLink(k))),
+        el('button', { class: 'knopf klein', type: 'button', title: 'Alle Geräte dieses Stromkreises im Plan hervorheben',
+          onclick: () => this.app.zeigeStromkreis(k.stromkreis) }, `${k.geraete} Gerät${k.geraete === 1 ? '' : 'e'}`))))
+        : el('p', { class: 'hinweistext', text: 'Im Plan steht an diesem Gerät kein Stromkreis.' }),
+      el('dl', { class: 'eigenschaften' }, eig.map(([k, w]) => [el('dt', { text: k }), el('dd', {}, w)])),
+      attr.length ? el('details', {}, el('summary', { text: `Angaben im Plan (${attr.length})` }),
+        el('dl', { class: 'eigenschaften' }, attr.map(([k, w]) => [el('dt', { text: k }), el('dd', { text: String(w) })]))) : null,
+      el('div', { class: 'knoepfe' },
+        d.bauteil
+          ? el('button', { class: 'knopf primaer', type: 'button', onclick: () => this.app.zeigeBauteil(d.bauteil.id) }, 'Bauteil öffnen')
+          : (this.darf ? el('button', { class: 'knopf', type: 'button', onclick: () => this.app.uebernehmeGeraet(d) }, 'Als Bauteil übernehmen') : null)),
+      d.bauteil ? el('p', { class: 'hinweistext', text: `Schon als Bauteil übernommen: ${d.bauteil.kennung} – ${d.bauteil.name}` })
+        : el('p', { class: 'hinweistext', text: 'Nur nötig, wenn das Gerät Fotos, Zugang, QR-Etikett oder Verknüpfungen braucht. Die Verbindung zur UV kommt über den Stromkreis von selbst.' }),
+    );
+  }
+
+  zeigeStromkreis(d) {
+    const z = this.z;
+    const je = new Map();
+    for (const g of d.geraete) {
+      const k = `${g.geschoss_id}`;
+      if (!je.has(k)) je.set(k, []);
+      je.get(k).push(g);
+    }
+    const arten = new Map();
+    for (const g of d.geraete) arten.set(g.name, (arten.get(g.name) || 0) + 1);
+    this.zeige(
+      el('div', { class: 'kopfzeile' }, el('span', { class: 'typ-punkt', style: { '--farbe': KREIS_FARBE } }, 'S'),
+        el('div', {}, el('div', { class: 'kennung-gross', text: d.stromkreis }),
+          el('div', { class: 'unterzeile', text: `Stromkreis · ${d.geraete.length} Gerät${d.geraete.length === 1 ? '' : 'e'} im Plan` }))),
+      el('p', {}, 'Verteiler: ', this.verteilerLink(d)),
+      d.bauteil ? el('div', { class: 'knoepfe' },
+        el('button', { class: 'knopf', type: 'button', onclick: () => this.app.zeigeVerteilerGeraete(d.bauteil.id) }, 'Alle Stromkreise dieser UV')) : null,
+      el('h3', { text: 'Geräte' }),
+      el('p', { class: 'hinweistext', text: [...arten].sort((a, b) => b[1] - a[1]).map(([n, c]) => `${c} × ${n}`).join(', ') }),
+      [...je].map(([gid, liste]) => [
+        el('h3', { text: `${z.geschossNachId(Number(gid))?.name || '?'} (${liste.length})` }),
+        el('ul', { class: 'liste' }, liste.map((g) => el('li', { onclick: () => this.app.zeigeGeraet(g.id) },
+          el('span', { class: 'typ-punkt', style: { '--farbe': z.geraeteFarben[g.ebene] || '#5f6368' } }, 'E'),
+          el('div', { class: 'haupt' }, el('div', { text: g.name }),
+            el('div', { class: 'neben', text: this.app.raumBei(g.geschoss_id, g.x, g.y)?.nummer || '' }))))),
+      ]),
+      d.bauteile?.length ? [el('h3', { text: `Übernommene Bauteile (${d.bauteile.length})` }),
+        el('ul', { class: 'liste' }, d.bauteile.map((id) => z.bauteile.get(id)).filter(Boolean).map((b) => this.bauteilZeile(b)))] : null,
+    );
+  }
+
+  zeigeVerteilerKreise(d) {
+    const b = d.bauteil ? this.z.bauteile.get(d.bauteil.id) : null;
+    this.zeige(
+      el('div', { class: 'kopfzeile' }, el('span', { class: 'typ-punkt', style: { '--farbe': KREIS_FARBE } }, 'UV'),
+        el('div', {}, el('div', { class: 'kennung-gross', text: d.bauteil?.verteiler || d.bauteil?.kennung || 'Verteiler' }),
+          el('div', { class: 'unterzeile', text: `${d.stromkreise.length} Stromkreise · ${d.anzahl} Geräte im Plan` }))),
+      b ? el('p', {}, el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); this.app.zeigeBauteil(b.id); } }, `${b.kennung} – ${b.name}`)) : null,
+      d.abgeschnitten ? el('p', { class: 'hinweistext', text: `Im Plan hervorgehoben sind nur die ersten ${d.geraete.length} Geräte.` }) : null,
+      el('p', { class: 'hinweistext', text: 'Stromkreis antippen: nur dessen Geräte hervorheben, mit Linien zur UV.' }),
+      el('ul', { class: 'liste' }, d.stromkreise.map((k) => el('li', { onclick: () => this.app.zeigeStromkreis(k.stromkreis) },
+        el('span', { class: 'typ-punkt', style: { '--farbe': KREIS_FARBE } }, 'S'),
+        el('div', { class: 'haupt' }, el('div', { text: k.stromkreis }),
+          el('div', { class: 'neben', text: [k.arten.map(([n, c]) => `${c} × ${n}`).join(', '), k.geschosse.join(', ')].filter(Boolean).join(' · ') })),
+        el('span', { class: 'badge', text: String(k.geraete) })))),
+    );
+  }
+
   // --- Anlagen (Baum: Anlage → Teilanlage → … → Bauteile) --------------------
 
   zeigeAnlagen() {
@@ -728,6 +842,9 @@ export class Panel {
     const speichern = el('button', { class: 'knopf primaer', type: 'submit' }, neu ? 'Anlegen' : 'Speichern');
     const form = el('form', { class: 'formular', novalidate: true },
       neu ? el('p', { class: 'hinweistext', text: `Position: ${z.geschossNachId(w.geschoss_id)?.name || ''}, x ${zahl(w.x, 1)} m / y ${zahl(w.y, 1)} m` }) : null,
+      // vorgegebene Felder, die kein Typ-Feld sind (z. B. Stromkreis aus dem Plan), bleiben beim Speichern erhalten
+      neu && Object.keys(w.felder || {}).length ? el('p', { class: 'hinweistext',
+        text: `Aus dem Plan übernommen: ${Object.entries(w.felder).map(([k, v]) => `${k} ${v}`).join(' · ')}` }) : null,
       el('label', {}, el('span', { class: 'pflicht', text: 'Name' }), f.name),
       el('label', {}, el('span', { class: 'pflicht', text: 'Typ' }), typWahl),
       el('label', {}, el('span', { class: 'pflicht', text: 'Zugang' }), f.zugang),

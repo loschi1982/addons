@@ -5,14 +5,21 @@
 import { el } from './dom.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
+// Elektrogeräte aus dem Plan: anklickbar ab so viel Pixel je Meter (dichter wäre ein Teppich aus Kreisen)
+const GERAET_PX = 14;
+const MAX_GERAETE = 1500, MAX_HERVOR = 2500, MAX_KREISLINIEN = 250;
+const HOEHE_PLAN = 0.04;   // Plan-Ebenen ohne eigene Höhe (wie viewer HOEHE_LEITUNG)
 
 export class Overlay {
-  constructor(viewer, zustand, { beiMarker, beiRaum, beiTuer }) {
+  constructor(viewer, zustand, { beiMarker, beiRaum, beiTuer, beiGeraet }) {
     this.viewer = viewer;
     this.z = zustand;
     this.beiMarker = beiMarker;
     this.beiRaum = beiRaum;
     this.beiTuer = beiTuer;
+    this.beiGeraet = beiGeraet;
+    this.geraetPool = [];
+    this.geraetPos = new Map();     // Geräte-id -> Bildschirmpunkt (für die Stromkreis-Linien)
     this.markerEbene = document.getElementById('overlay-marker');
     this.raumEbene = document.getElementById('overlay-raeume');
     this.linien = document.getElementById('overlay-linien');
@@ -24,6 +31,8 @@ export class Overlay {
       if (m) { ev.stopPropagation(); this.beiMarker(Number(m.dataset.id)); }
     });
     this.raumEbene.addEventListener('click', (ev) => {
+      const ger = ev.target.closest('.geraet');
+      if (ger) { ev.stopPropagation(); this.beiGeraet(Number(ger.dataset.id)); return; }
       const t = ev.target.closest('.tuer-label');
       if (t) { ev.stopPropagation(); this.beiTuer(Number(t.dataset.id)); return; }
       const r = ev.target.closest('.raum-label');
@@ -95,6 +104,7 @@ export class Overlay {
     }
     this._raeume(pxm);
     this._tueren(pxm);
+    this._geraete(pxm);
     this._linien(positionen);
   }
 
@@ -156,9 +166,65 @@ export class Overlay {
     for (let i = n; i < this.tuerPool.length; i++) this.tuerPool[i].hidden = true;
   }
 
+  // Elektrogeräte aus den TGA-Plänen: hervorgehobene (Stromkreis, Verteiler) immer auf allen sichtbaren
+  // Geschossen, die übrigen nur im gewählten Geschoss und erst beim Hineinzoomen – wie die Plan-Ebene geschaltet
+  _geraete(pxm) {
+    const v = this.viewer, z = this.z;
+    const hervor = z.geraeteHervor;
+    const dreiD = v.modus === '3d';
+    this.geraetPos.clear();
+    let n = 0;
+    const zeige = (g, klasse) => {
+      const p = v.projiziere(g.x, g.y, v.hoehe(g.geschoss_id) + (dreiD ? (g.z ?? HOEHE_PLAN) : 0));
+      if (!p || p.x < -20 || p.y < -20 || p.x > v.breite + 20 || p.y > v.hoehePx + 20) return;
+      let e = this.geraetPool[n];
+      if (!e) { e = el('div', { class: 'geraet', role: 'button' }); this.geraetPool.push(e); this.raumEbene.append(e); }
+      if (e.dataset.id !== String(g.id)) {
+        e.dataset.id = String(g.id);
+        e.title = [g.name, g.stromkreis].filter(Boolean).join(' · ');
+        e.style.setProperty('--farbe', z.geraeteFarben[g.ebene] || '#5f6368');
+      }
+      e.className = `geraet${klasse}${z.geraetAuswahl === g.id ? ' gewaehlt' : ''}`;
+      e.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
+      e.hidden = false;
+      if (klasse === ' hervor') this.geraetPos.set(g.id, p);
+      n++;
+    };
+    if (hervor) {
+      for (const g of hervor.liste) {
+        if (n >= MAX_HERVOR) break;
+        if (v.istSichtbar(g.geschoss_id)) zeige(g, ' hervor');
+      }
+    }
+    const liste = z.geraete.get(z.aktivGeschoss)?.liste;
+    if (liste && v.zeigtLeitungen(z.aktivGeschoss)) {
+      const alle = pxm >= GERAET_PX;
+      for (const g of liste) {
+        if (n >= MAX_GERAETE + (hervor ? MAX_HERVOR : 0)) break;
+        if (hervor?.ids.has(g.id)) continue;
+        if (!alle && z.geraetAuswahl !== g.id) continue;
+        if (!z.ebeneAn(g.ebene)) continue;
+        zeige(g, hervor ? ' blass' : '');
+      }
+    }
+    for (let i = n; i < this.geraetPool.length; i++) this.geraetPool[i].hidden = true;
+  }
+
   _linien(positionen) {
     const z = this.z, v = this.viewer;
     const neu = [];
+    // Stromkreis: Linie vom Verteiler zu jedem Gerät (über alle sichtbaren Geschosse)
+    const hv = z.geraeteHervor;
+    if (hv?.linien && hv.uv != null) {
+      const a = this._punkt(hv.uv, positionen);
+      if (a) {
+        let k = 0;
+        for (const [, p] of this.geraetPos) {
+          if (k++ >= MAX_KREISLINIEN) break;
+          neu.push(linie(a, p, 'stromkreis'));
+        }
+      }
+    }
     if (z.kette) {
       for (const [von, zu] of z.kette.kanten) {
         const a = this._punkt(von, positionen), b = this._punkt(zu, positionen);

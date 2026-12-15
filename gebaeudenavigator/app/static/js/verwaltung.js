@@ -537,7 +537,8 @@ function planZeile(p, ziel) {
         p.aks?.kennzeichnungen || p.aks?.datenbloecke ? el('span', { class: 'badge', title: 'AKS-Kennzeichnungen / Bauteil-Datenblöcke – Übernahme unter „AKS-Import“',
           text: `AKS ${p.aks.kennzeichnungen} · Daten ${p.aks.datenbloecke}` }) : null,
         p.art === 'deckenspiegel' && p.status === 'fertig' ? el('span', { class: p.koten ? 'badge' : 'badge fehler',
-          title: 'Höhenkoten im Plan – Auswertung unter „Höhen aus Deckenspiegeln“', text: `Koten ${p.koten || 0}` }) : null),
+          title: 'Höhenkoten im Plan – Auswertung unter „Höhen aus Deckenspiegeln“', text: `Koten ${p.koten || 0}` }) : null,
+        p.geraete ? el('span', { class: 'badge', title: 'Elektrogeräte (Leuchten, Steckdosen, Melder …) – im Plan anklickbar', text: `Geräte ${p.geraete}` }) : null),
       el('div', { class: 'neben', text: `${p.hochgeladen_von || ''} · ${datum(p.hochgeladen_am)}` }),
       p.fehlertext ? el('div', { class: 'warnung', text: p.fehlertext }) : null,
       warnungen.length ? el('div', { class: 'warnung' }, warnungen.slice(0, 3).map((w) => el('div', { text: w })),
@@ -614,7 +615,7 @@ async function layerDialog(planId, ziel) {
     abschnitt(null,
       el('div', { class: 'knoepfe' }, knopf('← zurück', () => zeigePlaene(ziel))),
       el('h3', { text: `Layer: ${p.dateiname}` }),
-      el('p', { class: 'hinweistext', text: `${m.layer.length} Layer · ${m.raeume} Raumstempel · ${m.tueren ?? 0} Türnummern erkannt · DXF ${m.dxf_version || '?'}${m.dauer_s ? ` · Umwandlung ${zahl(m.dauer_s, 1)} s` : ''}` }),
+      el('p', { class: 'hinweistext', text: `${m.layer.length} Layer · ${m.raeume} Raumstempel · ${m.tueren ?? 0} Türnummern${m.geraete ? ` · ${m.geraete} Geräte` : ''} erkannt · DXF ${m.dxf_version || '?'}${m.dauer_s ? ` · Umwandlung ${zahl(m.dauer_s, 1)} s` : ''}` }),
       (m.warnungen || []).length ? el('div', { class: 'warnung' }, m.warnungen.map((w) => el('div', { text: w }))) : null),
     abschnitt('Maßstab und Lage',
       el('p', { class: 'hinweistext', text: [

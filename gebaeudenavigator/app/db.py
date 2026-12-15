@@ -353,9 +353,42 @@ UPDATE bauteiltypen SET an_decke = 1
 """
 
 
+#: v11: Elektrogeräte aus TGA-Plänen (Leuchten, Steckdosen, Melder …) als Plan-Objekte wie die Türen –
+#: je aktivem TGA-Plan neu geschrieben (``geraete.plan_uebernehmen``); Stromkreise (SKN1…) eigene Tabelle,
+#: damit „alle Geräte eines Stromkreises / Verteilers“ schnell geht.
+_V11 = """
+CREATE TABLE geraete (
+    id          INTEGER PRIMARY KEY,
+    geschoss_id INTEGER NOT NULL REFERENCES geschosse(id) ON DELETE CASCADE,
+    plan_id     INTEGER NOT NULL REFERENCES plaene(id) ON DELETE CASCADE,
+    handle      TEXT NOT NULL DEFAULT '',
+    ebene       TEXT NOT NULL,                 -- KG-Ebene (kg445 …)
+    layer       TEXT NOT NULL,
+    block       TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    x           REAL NOT NULL,
+    y           REAL NOT NULL,
+    z           REAL,                          -- über OKFF (an der Decke) oder NULL
+    stromkreis  TEXT NOT NULL DEFAULT '',      -- erster Stromkreis (Vergleichsform)
+    attribute   TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX ix_geraete_geschoss ON geraete(geschoss_id);
+CREATE INDEX ix_geraete_plan ON geraete(plan_id);
+CREATE TABLE geraet_kreise (
+    geraet_id   INTEGER NOT NULL REFERENCES geraete(id) ON DELETE CASCADE,
+    nr          INTEGER NOT NULL,
+    stromkreis  TEXT NOT NULL,
+    verteiler   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX ix_geraet_kreise_geraet ON geraet_kreise(geraet_id);
+CREATE INDEX ix_geraet_kreise_kreis ON geraet_kreise(stromkreis);
+CREATE INDEX ix_geraet_kreise_verteiler ON geraet_kreise(verteiler);
+"""
+
+
 def migrationen() -> list[str]:
     """Liste der Migrationsskripte; Index i hebt von Version i auf i+1."""
-    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5, _v6(), _v7(), _v8(), _V9, _V10]
+    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5, _v6(), _v7(), _v8(), _V9, _V10, _V11]
 
 
 def jetzt() -> str:

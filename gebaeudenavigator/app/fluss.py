@@ -493,7 +493,9 @@ def gewuenschte(lage: Lage) -> dict[tuple[int, int], tuple[str, bool]]:
 
 def zuleitungen(conn, gebaeude_id: int) -> dict[tuple[int, int], str]:
     """{(Einspeisender, Verteiler): Notiz} aus den Feldern „Einspeisung von“ ↔ „Verteiler“
-    (Starkstrom: „03-B1S … Zul. aus 02-B1S-HV“). Nur eindeutige Namen; ohne Treffer nichts."""
+    (Starkstrom: „03-B1S … Zul. aus 02-B1S-HV“). Nur eindeutige Namen; ohne Treffer nichts.
+
+    Dazu Bauteile mit Feld „Stromkreis“ (aus einem Plan-Gerät übernommen): „01-X1A-12“ → UV „01-X1A“."""
     from .aks_import import verteiler_schluessel
     namen: dict[str, list[int]] = defaultdict(list)
     einspeisung: list[tuple[int, str]] = []
@@ -508,6 +510,14 @@ def zuleitungen(conn, gebaeude_id: int) -> dict[tuple[int, int], str]:
         von = namen.get(e, [])
         if len(von) == 1 and von[0] != zu:
             out[(von[0], zu)] = f"Zuleitung laut Plan aus {e}"
+    from . import geraete
+    from .cad.geraete import verteiler_von
+    if kreise := geraete.kreise_der_bauteile(conn, gebaeude_id):
+        vt = geraete.Verteiler(conn, gebaeude_id)
+        for zu, sk in kreise:
+            uv = vt.finde(verteiler_von(sk))
+            if uv and uv["id"] != zu:
+                out.setdefault((uv["id"], zu), f"Stromkreis {sk} laut Plan")
     return out
 
 
