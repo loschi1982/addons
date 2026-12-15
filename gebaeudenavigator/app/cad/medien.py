@@ -20,6 +20,10 @@ Starkstrom, Fernmelde und Gebäudeautomation (KG 44x, 45x, 48x) haben keine Medi
 ``K_444_INSTALLATIONSGERAETE``, ``A_444_VERLEGESYSTEME``). Die Kostengruppe geht vor allen
 Namensgliedern; Sicherheitsbeleuchtung (``…_445_SICHERHEITSBEL``) ist eine eigene Ebene.
 Diese Ebenen sind nur Anzeige – kein Leitungsnetz (``nur_ebene``).
+
+Gebäudeautomation steht oft nur unter der Sammel-KG 480, dafür mit dem Thema im Layernamen
+(``H_480_Feldgeraete``, ``K_480_Schaltschrank_E90``, ``A_480_CO-Warnanlage``) → **je Thema eine
+Ebene** (``GA_THEMEN``); Schaltschränke mit und ohne Funktionserhalt teilen sich eine Ebene.
 """
 
 from __future__ import annotations
@@ -79,7 +83,17 @@ KG_EBENEN: dict[str, tuple[str, str]] = {
     "456": ("456 Gefahrenmelde/Alarm", "#d32f2f"),
     "457": ("457 Übertragungsnetze", "#455a64"),
     "459": ("459 Fernmelde sonstiges", "#78909c"),
-    "480": ("480 Gebäudeautomation", "#6a3fa0"),
+    "480": ("480 Gebäudeautomation sonstiges", "#6a3fa0"),
+    # Themen der Sammel-KG 480 (``GA_THEMEN``)
+    "480feld": ("480 Feldgeräte", "#7b1fa2"),
+    "480ezr": ("480 Einzelraumregelung", "#00897b"),
+    "480ss": ("480 Schaltschränke", "#8e24aa"),
+    "480bsk": ("480 BSK-Verteiler", "#c2185b"),
+    "480co": ("480 CO-Warnanlage", "#e65100"),
+    "480hupe": ("480 Hupen / Not-Aus", "#d32f2f"),
+    "480nach": ("480 Nachströmung", "#0288d1"),
+    "480zone": ("480 Regelzonen", "#9e9d24"),
+    "480revi": ("480 Revisionsöffnungen", "#6d4c41"),
     "481": ("481 Automationssysteme", "#5e35b1"),
     "482": ("482 Schaltschränke/Leistungsteile", "#8e24aa"),
     "483": ("483 Zentrale Einrichtungen", "#3949ab"),
@@ -97,6 +111,19 @@ UNTER_DECKE = 0.05
 #: Kostengruppen mit Ebene statt Medium (Starkstrom, Fernmelde, Gebäudeautomation)
 _EBENEN_KG = re.compile(r"^4[458]\d$")
 _SICHERHEITSBEL = ("SICHERHEITSBEL", "NOTBEL", "NOTLICHT")
+#: Thema hinter der Sammel-KG 480 (Namensglieder dahinter, mit Leerzeichen verbunden) -> Ebene;
+#: erster Treffer zählt (BSK-Verteiler vor Schaltschrank, Einzelraum-Schränke bleiben Einzelraumregelung)
+GA_THEMEN: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"\bBSK\b"), "480bsk"),
+    (re.compile(r"EINZELRAUM|RAUMREGEL|RAUMAUTOMATION|\bERR\b|\bEZR\b"), "480ezr"),
+    (re.compile(r"SCHALTSCHR|\bISP\b|\bASP\b"), "480ss"),
+    (re.compile(r"\bCO2?\b|GASWARN|WARNANLAGE"), "480co"),
+    (re.compile(r"HUPE|SIGNALGEBER|NOTAUS|\bNOT AUS\b"), "480hupe"),
+    (re.compile(r"NACHSTR"), "480nach"),
+    (re.compile(r"ZONE"), "480zone"),
+    (re.compile(r"REVI"), "480revi"),
+    (re.compile(r"FELDGER|F(UE|Ü)HLER|SENSOR|AKTOR"), "480feld"),
+]
 
 #: CATS-Klassen der Lüftung (Kanäle, Formstücke, Klappen). Anzeige: immer Umriss/Kasten
 #: (``dxf_lesen``); Netz: Geschossübergang über den Querschnitt (``rohrnetz``)
@@ -117,11 +144,17 @@ _VL, _RL = MEDIEN["hzg_vl"][2], MEDIEN["hzg_rl"][2]
 
 
 def kg_ebene(liste: list[str]) -> str | None:
-    """Ebene je Kostengruppe (``kg445`` …) aus den Namensgliedern; None ohne KG 44x/45x/48x."""
-    for g in liste:
+    """Ebene je Kostengruppe (``kg445`` …) aus den Namensgliedern; None ohne KG 44x/45x/48x.
+    Hinter der Sammel-KG 480 entscheidet das Thema (``kg480feld`` …)."""
+    for i, g in enumerate(liste):
         if _EBENEN_KG.match(g):
             if g == "445" and any(x.startswith(_SICHERHEITSBEL) or x in ("SIBE", "SIBEL") for x in liste):
                 return "kg445s"
+            if g == "480":
+                rest = " ".join(liste[i + 1:])
+                for muster, schluessel in GA_THEMEN:
+                    if muster.search(rest):
+                        return f"kg{schluessel}"
             return f"kg{g}" if g in KG_EBENEN else f"kg{g[:2]}9"
     return None
 

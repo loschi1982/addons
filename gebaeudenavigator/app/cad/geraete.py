@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 
 from .aks import ist_datenblock, ist_kennzeichnung, tag_normal
-from .medien import KG_EBENEN, medium
+from .medien import KG_EBENEN, glieder, medium
 
 #: höchstens so viele Geräte je Plan (Sicherung gegen entartete Pläne)
 MAX_GERAETE = 40000
@@ -71,25 +71,61 @@ _WOERTER = [
     (re.compile(r"^Wechsel\b", re.I), "Wechselschalter"),
     (re.compile(r"\bFR\b", re.I), "Fluchtweg"),
 ]
-_ART = {"kg445": "Leuchte", "kg445s": "Sicherheitsleuchte"}
+#: Gebäudeautomation (Ebenen ``kg48…``): Kurzformen der Feldgeräte und Schränke
+_WOERTER_GA = [
+    (re.compile(r"^SS[- ]ERR\b", re.I), "Schaltschrank ERR"),
+    (re.compile(r"^SS\b", re.I), "Schaltschrank"),
+    (re.compile(r"\bT-Feuchte-F\b", re.I), "Temperatur-/Feuchtefühler"),
+    (re.compile(r"\bT-LQ-F(?:ühler)?(?!\w)", re.I), "Temperatur-/Luftqualitätsfühler"),
+    (re.compile(r"\bTemp-F\b", re.I), "Temperaturfühler"),
+    (re.compile(r"\bFeuchte-F\b", re.I), "Feuchtefühler"),
+    (re.compile(r"\bLQ-F\b", re.I), "Luftqualitätsfühler"),
+    (re.compile(r"\bDruck-F\b", re.I), "Druckfühler"),
+    (re.compile(r"\bRep-Schalter\b", re.I), "Reparaturschalter"),
+    (re.compile(r"^EZR\b", re.I), "Einzelraumregler"),
+    (re.compile(r"\bCO Fühler\b", re.I), "CO-Fühler"),
+    (re.compile(r"\bNach-Strömung\b", re.I), "Nachströmung"),
+    (re.compile(r"\bRevi-Öffnung\b", re.I), "Revisionsöffnung"),
+    (re.compile(r"\b1tür\b", re.I), "1-türig"),
+    (re.compile(r"\bre$", re.I), "rechts"),
+    (re.compile(r"\bli$", re.I), "links"),
+    (re.compile(r"(?<=\d)x(?=\d)", re.I), " × "),
+]
+_ART = {"kg445": "Leuchte", "kg445s": "Sicherheitsleuchte", "kg480ss": "Schaltschrank", "kg480bsk": "BSK-Verteiler",
+        "kg480feld": "Feldgerät", "kg480ezr": "Einzelraumregelung"}
+#: anonyme Blöcke (AutoCAD „*U12“, „A$C42EF401B“) sagen nichts über das Gerät
+_ANONYM = re.compile(r"^\*|^A\$C[0-9A-F]{6,}$", re.IGNORECASE)
+#: Funktionserhalt im Layernamen (``K_480_Schaltschrank_E90``)
+_FUNKTIONSERHALT = re.compile(r"^E(30|60|90)$")
 
 
-def anzeige_name(block: str, eb: str | None) -> str:
+def anzeige_name(block: str, eb: str | None, layer: str = "") -> str:
     """Lesbarer Name aus dem Blocknamen („Inst_SD_2fach“ → „Steckdose 2-fach“,
-    „SiBel_separat“ → „Sicherheitsleuchte separat“, „L42“ auf der Beleuchtung → „Leuchte L42“)."""
+    „SiBel_separat“ → „Sicherheitsleuchte separat“, „L42“ auf der Beleuchtung → „Leuchte L42“,
+    GA: „SS 800x400“ auf einem E90-Layer → „Schaltschrank 800 × 400 (E90)“)."""
     roh = (block or "").strip()
-    sibel = roh.lower().startswith("sibel_")
-    rest = _VORSILBE.sub("", roh).replace("_", " ").strip()
-    for muster, ersatz in _WOERTER:
-        rest = muster.sub(ersatz, rest)
-    rest = " ".join(rest.split()) or roh or "Gerät"
-    if sibel:
-        return f"Sicherheitsleuchte {rest}"
-    art = _ART.get(eb or "")
-    # kryptische Namen („L42“, „33_D“, „96“) bekommen die Art davor
-    if art and not re.search(r"[A-Za-zÄÖÜäöü]{4,}", rest):
-        return f"{art} {rest}"
-    return rest[:80]
+    eb = eb or ""
+    ga = eb.startswith("kg48")
+    if _ANONYM.match(roh):
+        name = _ART.get(eb) or "Gerät"
+    else:
+        sibel = roh.lower().startswith("sibel_")
+        rest = _VORSILBE.sub("", roh).replace("_", " ").strip()
+        for muster, ersatz in (_WOERTER_GA if ga else []) + _WOERTER:
+            rest = muster.sub(ersatz, rest)
+        rest = " ".join(rest.split()).strip(" -") or roh or "Gerät"
+        art = _ART.get(eb)
+        if sibel:
+            name = f"Sicherheitsleuchte {rest}"
+        elif art and not ga and not re.search(r"[A-Za-zÄÖÜäöü]{4,}", rest):
+            name = f"{art} {rest}"      # kryptische Namen („L42“, „33_D“, „96“) bekommen die Art davor
+        else:
+            name = rest
+    if ga:
+        fe = next((g for g in glieder(layer) if _FUNKTIONSERHALT.match(g)), None)
+        if fe and fe not in name:
+            name = f"{name} ({fe})"
+    return name[:80]
 
 
 def _attribute(e) -> dict[str, str]:

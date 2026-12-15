@@ -65,7 +65,19 @@ from conftest import warte_auf_plan
     ("A_443_NSHV-STARKSTROM-allgemein", "kg443"),
     ("X_447_IRGENDWAS", "kg449"),             # unbekannte KG -> sonstiges der Gruppe
     ("A_456_BRANDMELDE", "kg456"),
-    ("H_480_Feldgeraete", "kg480"),
+    # Gebäudeautomation: hinter der Sammel-KG 480 entscheidet das Thema
+    ("H_480_Feldgeraete", "kg480feld"),
+    ("K_480_Einzelraumregelung", "kg480ezr"),
+    ("K_480_Schaltschrank_E0", "kg480ss"),
+    ("W_480_Schaltschrank_E90", "kg480ss"),          # mit Funktionserhalt: dieselbe Ebene
+    ("H_480_BSK-Verteiler", "kg480bsk"),
+    ("P_480_CO-Warnanlage", "kg480co"),
+    ("A_480_Hupe", "kg480hupe"),
+    ("K_480_Nachstroemung", "kg480nach"),
+    ("K_480_MSR_Schraffur Regelzonen", "kg480zone"),
+    ("K_480_Revi-Oeffnungen", "kg480revi"),
+    ("K_480_Sonstwas", "kg480"),                     # unbekanntes Thema → sonstiges
+    ("K_482_SCHALTSCHRAENKE", "kg482"),              # eigene KG bleibt
     ("Verteilerplan$0$K_444_UNTERVERTEILER-AV", "kg444"),   # eingebundener Plan: nur der Layer zählt
     ("439_LUD_Beleuchtung", None),
     ("SWP-Raumstempel", None),        # „SW“ nur als eigenes Namensglied
@@ -81,6 +93,9 @@ def test_tga_layer_und_beschreibung():
     assert ist_tga_layer("A_411_OBJEKT") and ist_tga_layer("K_412_TWK")
     assert beschreibung("kg445s") == {"name": "445 Sicherheitsbeleuchtung", "farbe": "#2e7d32"}
     assert nur_ebene("kg444") and not nur_ebene("twk") and not nur_ebene(None)
+    assert beschreibung("kg480feld")["name"] == "480 Feldgeräte" and nur_ebene("kg480ss")
+    from app.gewerke import MEDIUM_GEWERK
+    assert MEDIUM_GEWERK["kg480feld"] == MEDIUM_GEWERK["kg480ss"] == "msr"
     assert not ist_tga_layer("000_BLO_AKS_KN_S") and not ist_tga_layer("A-WA-CONC")
     assert beschreibung("twk") == {"name": "Trinkwasser kalt", "farbe": "#2e7d32"}
     assert beschreibung("gibtsnicht")["name"] == "Sonstige Leitung"
@@ -118,6 +133,10 @@ def test_layer_vorschlag_tga(layer, anzahl, erwartet):
     ("G_440_Kommentare und Fragen", "tga-elt", "aus"),
     ("W_444_INSTALLATION-BEM", "tga-elt", "aus"),
     ("A_431_RWA-INSTALLATION", "tga-elt", "linie"),             # fremde KG ohne Medium bleibt grau
+    ("H_480_Feldgeraete", "tga-msr", "leitung"),                # GA-Themen: Symbole sind die Ebene
+    ("K_480_MSR_Schraffur Regelzonen", "tga-msr", "leitung"),
+    ("K_480_Text", "tga-msr", "aus"),
+    ("000_BLO_AKS_GA", "tga-msr", "aus"),                       # AKS-Etiketten: über den AKS-Import
     # eingebundener Verteilerplan: eigene KG an, fremde KG und Architektur aus
     ("XY-07-Verteilerplan$0$K_444_UNTERVERTEILER-AV", "tga-elt", "leitung"),
     ("XY-07-Verteilerplan$0$A_443_NSHV-STARKSTROM-allgemein", "tga-elt", "leitung"),

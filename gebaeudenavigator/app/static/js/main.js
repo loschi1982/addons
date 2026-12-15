@@ -336,8 +336,13 @@ const app = {
     overlay.aktualisiere();
     const felder = {};
     if (d.stromkreise.length) felder.Stromkreis = d.stromkreise.map((k) => k.stromkreis).join(', ');
+    // GA-Schaltschrank: Typ „Schaltschrank“ (legt der AKS-Import an), Funktionserhalt aus dem Namen („… (E90)“)
+    const schrank = d.ebene === 'kg480ss' && /^schaltschrank/i.test(d.name || '');
+    const typ = schrank ? [...z.typen.values()].find((x) => x.schluessel === 'schaltschrank') : null;
+    const fe = schrank ? /\((E\d0)\)$/.exec(d.name) : null;
+    if (fe) felder.Funktionserhalt = fe[1];
     panel.formular(null, {
-      name: d.name, geschoss_id: d.geschoss_id, x: round(d.x), y: round(d.y), z: round(d.z ?? 1.0),
+      name: d.name, typ_id: typ?.id, geschoss_id: d.geschoss_id, x: round(d.x), y: round(d.y), z: round(d.z ?? 1.0),
       raum: naechsterRaum(d.geschoss_id, d.x, d.y, 8)?.nummer || '', felder,
     });
   },
@@ -1221,6 +1226,8 @@ function zeichneEbenen() {
     // Starkstrom, Fernmelde, GA: Plan-Ebenen je Kostengruppe statt Leitungen je Medium
     const nurKg = KG_GEWERKE.has(s);
     const ltText = nurKg ? 'Plan-Ebenen' : 'Leitungen';
+    // Gebäudeautomation: Ebenen je Thema der KG 480 (Feldgeräte, Schaltschränke …)
+    const kgText = s === 'msr' ? 'Themen' : 'Kostengruppen';
     const cb = el('input', { type: 'checkbox', checked: !ganzAus, 'aria-label': i.name });
     cb.indeterminate = !ganzAus && teil.length > 0;
     cb.addEventListener('change', () => {
@@ -1240,9 +1247,9 @@ function zeichneEbenen() {
           .sort((a, b) => (nurKg ? a.name.localeCompare(b.name, 'de') : b.segmente - a.segmente))
           .map((m) => haken(`med:${m.schluessel}`, m.name, { farbe: m.farbe, gesperrt: ltAus, klasse: 'medium' })))
         : el('p', { class: 'hinweistext', text: z.leitungenLaden ? `${ltText} werden geladen …`
-          : `Die ${nurKg ? 'Kostengruppen' : 'Medien'} erscheinen, sobald ein Geschoss mit TGA-Plan dieses Gewerks zu sehen ist.` });
+          : `Die ${nurKg ? kgText : 'Medien'} erscheinen, sobald ein Geschoss mit TGA-Plan dieses Gewerks zu sehen ist.` });
       inhalt = el('div', { class: 'gewerk-inhalt' },
-        i.plaene ? el('h5', { text: nurKg ? 'Kostengruppen' : 'Leitungen' }) : null, leitungen,
+        i.plaene ? el('h5', { text: nurKg ? kgText : 'Leitungen' }) : null, leitungen,
         typen.length ? el('h5', { text: 'Bauteile' }) : null,
         typen.length ? el('div', { class: 'ebenen-liste' }, typen.map(([t, n]) => haken(`typ:${s}:${t.id}`, t.name, {
           punkt: el('span', { class: 'typ-punkt klein', style: { '--farbe': t.farbe }, 'aria-hidden': 'true' }), anzahl: n, gesperrt: btAus,

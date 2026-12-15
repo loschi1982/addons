@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -31,6 +32,8 @@ MAX_HERVOR = 5000
 _ZUSATZ = re.compile(r"-(?:UV|HV|SV|GV|AV|NV|SIBE)$")
 #: Bauteil „aus diesem Gerät übernommen“: so nah an der Stelle des Geräts
 UEBERNOMMEN_M = 0.5
+#: … genau auf dem Symbol (Bauteil-Lage auf mm gerundet), dann auch mit anderem Namen
+AUF_SYMBOL_M = 0.005
 
 
 def plan_uebernehmen(conn, plan_id: int, geschoss_id: int, ordner: Path, t, decke, aktiv: bool,
@@ -66,7 +69,7 @@ def plan_uebernehmen(conn, plan_id: int, geschoss_id: int, ordner: Path, t, deck
         cur = conn.execute(
             "INSERT INTO geraete (geschoss_id, plan_id, handle, ebene, layer, block, name, x, y, z, stromkreis, attribute) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (geschoss_id, plan_id, g.get("h", ""), eb, g["layer"], g["block"], cad.anzeige_name(g["block"], eb),
+            (geschoss_id, plan_id, g.get("h", ""), eb, g["layer"], g["block"], cad.anzeige_name(g["block"], eb, g["layer"]),
              round(float(x), 3), round(float(y), 3), round(float(zz), 3) if np.isfinite(zz) else None,
              kreise[0] if kreise else "", json.dumps(a, ensure_ascii=False)),
         )
@@ -145,15 +148,17 @@ def detail(conn, geraet_id: int) -> dict | None:
         ).fetchone()[0]
         kreise.append({"stromkreis": k["stromkreis"], "verteiler": k["verteiler"],
                        "bauteil": vt.finde(k["verteiler"]), "geraete": anzahl})
-    # schon als Bauteil übernommen? (gleiche Stelle, gleicher Name oder Stromkreis)
+    # schon als Bauteil übernommen? (gleiche Stelle, gleicher Name oder Stromkreis – oder genau auf dem
+    # Symbol: der AKS-Import setzt GA-Komponenten dorthin, Name aus dem Katalog)
     bauteil = None
     for b in conn.execute(
-        "SELECT id, kennung, name, felder FROM bauteile WHERE geschoss_id=? AND status<>'entfernt' "
-        "AND abs(x - ?) <= ? AND abs(y - ?) <= ?",
-        (r["geschoss_id"], r["x"], UEBERNOMMEN_M, r["y"], UEBERNOMMEN_M),
+        "SELECT id, kennung, name, felder, x, y FROM bauteile WHERE geschoss_id=? AND status<>'entfernt' "
+        "AND abs(x - ?) <= ? AND abs(y - ?) <= ? ORDER BY abs(x - ?) + abs(y - ?)",
+        (r["geschoss_id"], r["x"], UEBERNOMMEN_M, r["y"], UEBERNOMMEN_M, r["x"], r["y"]),
     ):
         sk = cad.normal((json.loads(b["felder"] or "{}") or {}).get(FELD_STROMKREIS, ""))
-        if b["name"] == r["name"] or (sk and sk == r["stromkreis"]):
+        auf_symbol = math.hypot(b["x"] - r["x"], b["y"] - r["y"]) <= AUF_SYMBOL_M
+        if b["name"] == r["name"] or (sk and sk == r["stromkreis"]) or auf_symbol:
             bauteil = {"id": b["id"], "kennung": b["kennung"], "name": b["name"]}
             break
     e = beschreibung(r["ebene"])

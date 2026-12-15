@@ -888,6 +888,8 @@ async function zeigeAks(ziel) {
         v.zaehler_am_symbol ? el('p', { class: 'hinweistext', text: `Zähler am Symbol: ${zahl(v.zaehler_am_symbol, 0)} Zähler standen nur als Kennzeichnung im Plan und sitzen jetzt auf dem Zählersymbol daneben.` }) : null,
         v.verteiler_beschriftet ? el('p', { class: 'hinweistext', text: `Stromverteiler: ${zahl(v.verteiler_beschriftet, 0)} Verteiler mit AKS haben Namen und Zuleitung aus der Beschriftung daneben (Felder „Verteiler“, „Einspeisung von“ → „versorgt“-Verknüpfungen).` }) : null,
         v.am_bauteil ? el('p', { class: 'hinweistext', text: `Bauteile am Plan-Objekt: ${zahl(v.am_bauteil, 0)} Bauteile (Klappen, Ventilatoren …) standen nur als Kennzeichnung im Plan und sitzen jetzt auf dem Objekt daneben, mit dessen Höhe.` }) : null,
+        v.schaltschraenke ? el('p', { class: 'hinweistext', text: `GA-Schaltschränke: ${zahl(v.schaltschraenke, 0)} Schränke (zweistufige AKS „…SSS…“) werden Bauteile vom Typ „Schaltschrank“; Funktionserhalt (E90) aus dem Layer des Schrank-Symbols.` }) : null,
+        v.am_symbol ? el('p', { class: 'hinweistext', text: `GA am Symbol: ${zahl(v.am_symbol, 0)} Bauteile (Raumbediengeräte, Fühler, Schränke …) standen nur als Kennzeichnung im Plan und sitzen jetzt auf dem GA-Symbol daneben.` }) : null,
         el('h4', { text: 'Pläne' }), plaene,
         anlagen ? el('h4', { text: 'Anlagen' }) : null, anlagen,
         v.warnungen_gesamt ? el('details', {},

@@ -58,7 +58,17 @@ def baue_tga_dxf(pfad) -> None:
     doc.saveas(pfad)
 
 
-def baue_katalog() -> bytes:
+_KATALOG_ZEILEN = [
+    [412, "WSA", "Wasseranlage", "KWL", "Kaltwasserleitung", "KWZ", "Kaltwasserzähler", "X", None, "egal", "ok"],
+    [None, None, None, "ZIL", "Zirkulationsleitung", "PUM", "Pumpe", None, "X"],
+    [None, None, None, None, None, "DLE", "Durchlauferhitzer"],
+    [None, None, None, None, None, "KWZ", "doppelt – zählt nicht"],
+    [420, "HZA", "Heizungsanlage", "VTL", "Verteilung", "PUM", "Heizungspumpe", "X"],
+    [None, None, None, None, None, "LST", "Leistungsschalter"],
+]
+
+
+def baue_katalog(zeilen=_KATALOG_ZEILEN) -> bytes:
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Stammdaten"
@@ -67,12 +77,8 @@ def baue_katalog() -> bytes:
     ws.append(["Kostengruppe nach DIN 276", "Kurzzeichen\n Anlage", " Bezeichnung Anlage", "Kurzzeichen\n Teilanlage",
                "Bezeichnung Teilanlage", "Kurzzeichen\n Komponente", "Klartext Komponente",
                "FM-relevante Komponenten", "Abstimmung 2010", "Bemerkung", "Status"])
-    ws.append([412, "WSA", "Wasseranlage", "KWL", "Kaltwasserleitung", "KWZ", "Kaltwasserzähler", "X", None, "egal", "ok"])
-    ws.append([None, None, None, "ZIL", "Zirkulationsleitung", "PUM", "Pumpe", None, "X"])
-    ws.append([None, None, None, None, None, "DLE", "Durchlauferhitzer"])
-    ws.append([None, None, None, None, None, "KWZ", "doppelt – zählt nicht"])
-    ws.append([420, "HZA", "Heizungsanlage", "VTL", "Verteilung", "PUM", "Heizungspumpe", "X"])
-    ws.append([None, None, None, None, None, "LST", "Leistungsschalter"])
+    for z in zeilen:
+        ws.append(z)
     puffer = io.BytesIO()
     wb.save(puffer)
     return puffer.getvalue()
@@ -475,3 +481,83 @@ def test_stromverteiler_aus_dem_verteilerplan(client, eg_mit_tga):
     # erneuter Import: nichts doppelt
     v = client.post("/api/aks/vorschau", json={"gebaeude_id": 1}).json()
     assert v["zahlen"]["verteiler"] == {"unveraendert": 1} and v["zahlen"]["bauteile"].get("neu", 0) == 0
+
+
+# --- Gebäudeautomation -----------------------------------------------------------
+
+def baue_ga_dxf(pfad) -> None:
+    """GA-Plan (m): Symbole ohne Attribute auf Themen-Layern, AKS-Etiketten daneben."""
+    baue_test_dxf(pfad, mit_xref=False)
+    doc = ezdxf.readfile(pfad)
+    msp = doc.modelspace()
+    kb = doc.blocks.new("OBJEKTBLOCK")
+    for i, t in enumerate(_KENNZ):
+        kb.add_attdef(t, (0, -i * 0.1))
+    for name in ("EZR 2", "Temp-F", "SS 800x400"):
+        doc.blocks.new(name).add_circle((0, 0), 0.1)
+
+    def symbol(x, y, layer, block):
+        msp.add_blockref(block, (UTM_X + x, UTM_Y + y), dxfattribs={"layer": layer})
+
+    def kennz(x, y, anl, an, tei, tn, kom="---", knr="---"):
+        ref = msp.add_blockref("OBJEKTBLOCK", (UTM_X + x, UTM_Y + y), dxfattribs={"layer": "000_BLO_AKS_GA"})
+        ref.add_auto_attribs(dict(zip(_KENNZ, ["A", "00", "020", anl, an, tei, tn, kom, knr])))
+
+    symbol(10, 10, "H_480_Einzelraumregelung", "EZR 2")
+    kennz(10.4, 10.2, "AMS", "901", "EZR", "001", "RBG", "001")     # 0,45 m daneben → aufs Symbol
+    symbol(12, 10, "H_480_Feldgeraete", "Temp-F")
+    kennz(12.3, 10, "AMS", "901", "EZR", "001", "RBG", "002")       # daneben nur ein Fühler → bleibt am Etikett
+    symbol(20, 10, "K_480_Schaltschrank_E90", "SS 800x400")
+    kennz(21.5, 10, "LST", "901", "SSS", "001")                      # Schrank 1,5 m daneben
+    kennz(21.5, 10.5, "LST", "901", "SSS", "001", "LEK", "001")      # Leckagewächter im Schrank
+    kennz(30, 10, "LST", "901", "SSS", "002")                         # ohne Symbol → am Etikett
+    doc.saveas(pfad)
+
+
+_GA_KATALOG = [
+    [482, "LST", "Leistungsteile", "SSS", "Schaltschrank", "LEK", "Leckagewächter"],
+    [481, "AMS", "Automationssysteme", "EZR", "Einzelraumregler", "RBG", "Raumbediengerät"],
+]
+
+
+def test_ga_schaltschraenke_und_symbole(client, test_dxf, tmp_path):
+    """GA: Themen-Ebenen und lesbare Symbole; Schaltschränke (zweistufig …SSS…) werden Bauteile, Komponenten
+    und Schränke nur als Kennzeichnung sitzen auf dem passenden Symbol daneben (Funktionserhalt aus dessen Layer)."""
+    gid = client.post("/api/geschosse", json={"gebaeude_id": 1, "name": "Erdgeschoss", "kurz": "EG"}).json()["id"]
+    _plan(client, gid, test_dxf, "architektur")
+    pfad = tmp_path / "ga.dxf"
+    baue_ga_dxf(pfad)
+    _plan(client, gid, pfad, "tga-msr")
+    d = client.get("/api/geraete", params={"geschoss_id": gid}).json()
+    geraete = {g["name"]: g for g in (dict(zip(d["spalten"], z)) for z in d["geraete"])}
+    assert {n: g["ebene"] for n, g in geraete.items()} == {
+        "Einzelraumregler 2": "kg480ezr", "Temperaturfühler": "kg480feld", "Schaltschrank 800 × 400 (E90)": "kg480ss"}
+
+    client.post("/api/aks/katalog", files={"datei": ("aks.xlsx", baue_katalog(_GA_KATALOG))})
+    v = client.post("/api/aks/vorschau", json={"gebaeude_id": 1}).json()
+    assert v["schaltschraenke"] == 2 and v["am_symbol"] == 2
+    assert v["zahlen"]["bauteile"] == {"neu": 5}
+    client.post("/api/aks/import", json={"gebaeude_id": 1})
+
+    ezr, schrank = geraete["Einzelraumregler 2"], geraete["Schaltschrank 800 × 400 (E90)"]
+    rbg = _bauteil(client, "AMS901EZR001RBG001")
+    assert (rbg["x"], rbg["y"]) == (ezr["x"], ezr["y"]) and rbg["name"] == "Raumbediengerät"
+    weit = _bauteil(client, "AMS901EZR001RBG002")
+    assert weit["x"] == pytest.approx(geraete["Temperaturfühler"]["x"] + 0.3)
+    ss = _bauteil(client, "LST901SSS001")
+    assert (ss["x"], ss["y"]) == (schrank["x"], schrank["y"])
+    assert ss["name"] == "Schaltschrank (E90)" and ss["felder"]["Funktionserhalt"] == "E90"
+    typen = {t["id"]: t for t in client.get("/api/typen").json()}
+    assert typen[ss["typ_id"]]["schluessel"] == "schaltschrank" and typen[ss["typ_id"]]["gewerk"] == "msr"
+    ohne = _bauteil(client, "LST901SSS002")
+    assert ohne["name"] == "Schaltschrank" and "Funktionserhalt" not in ohne["felder"]
+    assert ohne["x"] == pytest.approx(schrank["x"] + 10)
+    lek = _bauteil(client, "LST901SSS001LEK001")
+    assert lek["anlage_id"] == ss["anlage_id"]              # beide in der Teilanlage „SSS001 Schaltschrank“
+
+    # Gerätekarte: das Raumbediengerät sitzt genau auf dem Symbol → „übernommen“ trotz anderem Namen
+    assert client.get(f"/api/geraete/{ezr['id']}").json()["bauteil"]["kennung"] == "AMS901EZR001RBG001"
+    assert client.get(f"/api/geraete/{geraete['Temperaturfühler']['id']}").json()["bauteil"] is None
+    # erneuter Import: nichts doppelt
+    v = client.post("/api/aks/vorschau", json={"gebaeude_id": 1}).json()
+    assert v["zahlen"]["bauteile"] == {"unveraendert": 5}

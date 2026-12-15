@@ -495,7 +495,7 @@ gebaeudenavigator/
     (nach Netz, vor EM; Ausnahmen/Hand-Vorrang wie beim Netz). Stromzähler stehen **nicht** in den Plänen
     (Katalog: ELZ nur bei NSHV/NEA/HMA; Grundrisse und GA-Stichprobe ohne Zähler) → EM-Zähler ans UV-Bauteil.
     GA-Pläne (480): nur KG 480 mit Themen-Layern (Feldgeräte, Schaltschrank, Einzelraumregelung) – je KG
-    eine Ebene reicht dort nicht, Themen-Aufteilung im GA-Schritt.
+    eine Ebene reicht dort nicht → Themen-Ebenen (s. 34).
 
 30. **Legenden als Bild** (0.17.0, Migration v9, Rico: Legende „als Infofenster“, Wahl „DWG als Bild“): Tabelle
     `legenden` (je Gebäude, `gewerke` = JSON-Liste, Status wie Pläne), Dateien unter `/data/legenden/<id>/`.
@@ -595,6 +595,28 @@ gebaeudenavigator/
     zeilenweise gerade-ungerade + Abstand zur Kante); `e.bbox` (Bodenplatte, Einpassen, TGA-Rahmen) wird auf den
     Maskenrahmen beschnitten. `hatPlan` vergleicht `e.schnitt` (Stand der Hülle) → neue/gelöschte Hülle baut die
     Grundrisse beim nächsten `ladePlaene` neu. Nur im Browser, die Plandaten bleiben vollständig.
+
+34. **Gebäudeautomation** (0.21.0, keine Migration). EPH-Plansatz `480 Gebäudeautomation/DWG` (28 DWG UG02…OG25, mm,
+    15–30 s je Plan lokal): nur Sammel-KG 480 mit **Thema** im Layer (`<Bereich>_480_<Thema>`), Architektur als gebundener
+    XREF, MSR-Legende als Block. **Themen-Ebenen** (`medien.GA_THEMEN`, nur hinter Glied `480`, erster Treffer): `kg480feld`
+    Feldgeräte, `kg480ezr` Einzelraumregelung, `kg480ss` Schaltschränke (E0 + E90 **eine** Ebene, Rico), `kg480bsk`,
+    `kg480co`, `kg480hupe`, `kg480nach`, `kg480zone`, `kg480revi`; Rest `kg480` „sonstiges“, 481… bleiben KG-Ebenen. Gewerk
+    über `kg[:2]` → msr. Client: Überschrift „Themen“ statt „Kostengruppen“. **Symbole** haben keine Attribute → Plan-Objekte
+    wie die Elektrogeräte (s. 32); `anzeige_name(block, ebene, layer)`: GA-Kurzformen nur auf `kg48…` (Temp-F, LQ-F,
+    SS 800x400 → „Schaltschrank 800 × 400“), Funktionserhalt `E30/60/90` aus den Layer-Gliedern als „(E90)“, anonyme Blöcke
+    (`*U…`, `A$C…`) → Art der Ebene. Gerätekarte ohne Stromkreis-Abschnitt (Kürzel „GA“).
+    **AKS** (nur Kennzeichnungen, keine Datenblöcke; ~20 je Plan mit Platzhalter statt Anlagennummer → unlesbar, gemeldet):
+    ~2100 dreistufige, davon ~280 schon aus der Lüftung (Ventilatoren …). **Gewerk = Anlage** (Rico): Fühler/Wächter einer
+    RLT-Anlage bleiben Lüftung, nur AMS/LST/ZEN… sind GA. **Schaltschränke** (`_ist_schaltschrank`: Teilanlage „…schaltschr…“
+    einer Anlage KG 48x, ohne Katalog `SSS`) werden Bauteile wie die UV (s. 29; Teilanlage + Bauteil gleicher AKS, Typ
+    `schaltschrank` msr), Feld `Funktionserhalt` (in `PLAN_FELDER`) und Name „… (E90)“ aus dem Layer des Symbols.
+    **Etikett aufs Symbol** (`_kennz_am_symbol`, nach Zähler-Symbol und CATS-Objekt): Kürzel in `SYMBOL_ART` (RBG ↔
+    Einzelraumregler, TPF ↔ Temperaturfühler, MEL ↔ CO-/Gasfühler, OSI ↔ Warntransparent …, Regex auf den Gerätenamen)
+    → nächstes Plan-Objekt (`geraete`, Ebene `kg48%`, gleicher Plan) ≤ 1,5 m, Schrank ≤ 3 m; Paare global nach Abstand.
+    Raumgeräte stehen 0,5 m neben dem Symbol (~90 % treffen), RLT-Komponenten 2–5 m ohne eigenes Symbol (bleiben am Etikett).
+    Gerätekarte: Bauteil ≤ 5 mm neben dem Symbol gilt als übernommen, auch mit anderem Namen (`AUF_SYMBOL_M`).
+    Lokal (6 Geschosse mit Starkstrom): 35 Schränke, 184 am Symbol, 876 neue Bauteile; in OG07 32 von 91 Symbolen belegt.
+    **Zähler: keine** in den GA-Plänen (weder AKS noch Block noch Text) – Zähler kommen aus dem EM.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -697,12 +719,15 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] Auf HA nach 0.16.0 (2026-12-14, e383fba): 29 Starkstrompläne hochgeladen (22 min), dazu Geschoss **DA Dach**
       (Platzhalter 108 m) für die Dachaufsicht. Das Dach fällt von OG26 bis OG20 ab, im Plan stehen keine Höhenkoten
       → Höhe der Dach-Bauteile in 3D nur Platzhalter (Fassadenansichten/Schnitte von Rico möglich)
-- [ ] EPH-Starkstrom: AKS-Import (Vorschau: 647 Bauteile, 40 Verteiler ohne AKS neu), EM-Stromzähler an die UV
+- [x] EPH-Starkstrom auf HA (2026-12-15): AKS-Import, Legende, 103 EM-Stromzähler als Bauteile (80 an der UV mit
+      „versorgt“, 23 im Raum aus der AKS; Zähler ohne AKS bzw. ohne Raum im Plan nicht angelegt)
 - [x] 0.17.0 Legenden als Bild je Gewerk (Migration v9); lokal mit der EPH-Starkstrom-Legende geprüft (PC + Handy)
 - [x] 0.18.0 Höhen aus Deckenspiegeln (Planart, OKFF-Vorschläge, Plan-Ebenen und Bauteile an der Decke, Migration v10)
 - [x] 0.19.0 Elektrogeräte als Plan-Objekte mit Stromkreis → Verteiler (Migration v11), Karten Gerät/Stromkreis/UV
 - [x] 0.20.0 Außenhaut: Fassade, Dachfläche (Delaunay), Fassadenelemente als Bauteile, Geschosse „auf dem Dach“
       (Migration v12); lokal mit der EPH-Hülle geprüft (PC + Handy); auf HA installiert (2026-12-15, 9bb3de2)
-- [x] 0.20.1 Grundrisse auf die Außenhaut zugeschnitten (Detailschnitte neben dem Plan fallen weg)
-- [ ] Gebäudeautomation (480): Themen-Ebenen, Zähler
+- [x] 0.20.1 Grundrisse auf die Außenhaut zugeschnitten (Detailschnitte neben dem Plan fallen weg), auf HA (d26ad30)
+- [x] 0.21.0 Gebäudeautomation: Themen-Ebenen KG 480, lesbare GA-Symbole, Schaltschränke als Bauteile, GA-Etiketten aufs
+      Symbol; lokal mit 6 EPH-GA-Plänen geprüft (PC + Handy). Zähler: keine in den GA-Plänen
+- [ ] EPH-GA-Pläne (28) auf HA hochladen, AKS-Import GA (Vorschau prüfen)
 - [ ] Danach: HA-Live-Werte, Offline

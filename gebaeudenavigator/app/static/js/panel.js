@@ -618,12 +618,15 @@ export class Panel {
       ['Plan', d.plan_datei || '–'],
     ].filter(Boolean);
     const kreise = d.stromkreise || [];
+    // Gebäudeautomation: Symbole ohne Stromkreis – dort ist der Abschnitt nur Rauschen
+    const ga = String(d.ebene || '').startsWith('kg48');
+    const ohneKreis = ga && !kreise.length;
     this.zeige(
-      el('div', { class: 'kopfzeile' }, el('span', { class: 'typ-punkt', style: { '--farbe': d.farbe || '#5f6368' } }, 'E'),
+      el('div', { class: 'kopfzeile' }, el('span', { class: 'typ-punkt', style: { '--farbe': d.farbe || '#5f6368' } }, ga ? 'GA' : 'E'),
         el('div', {}, el('div', { class: 'kennung-gross', text: d.name }),
           el('div', { class: 'unterzeile', text: ['Gerät aus dem Plan', d.geschoss_kurz].filter(Boolean).join(' · ') }))),
-      el('h3', { text: kreise.length > 1 ? `Stromkreise (${kreise.length})` : 'Stromkreis' }),
-      kreise.length ? el('ul', { class: 'liste' }, kreise.map((k) => el('li', {},
+      ohneKreis ? null : el('h3', { text: kreise.length > 1 ? `Stromkreise (${kreise.length})` : 'Stromkreis' }),
+      ohneKreis ? null : kreise.length ? el('ul', { class: 'liste' }, kreise.map((k) => el('li', {},
         el('span', { class: 'typ-punkt', style: { '--farbe': KREIS_FARBE } }, 'S'),
         el('div', { class: 'haupt' },
           el('div', { text: k.stromkreis }),
@@ -639,7 +642,9 @@ export class Panel {
           ? el('button', { class: 'knopf primaer', type: 'button', onclick: () => this.app.zeigeBauteil(d.bauteil.id) }, 'Bauteil öffnen')
           : (this.darf ? el('button', { class: 'knopf', type: 'button', onclick: () => this.app.uebernehmeGeraet(d) }, 'Als Bauteil übernehmen') : null)),
       d.bauteil ? el('p', { class: 'hinweistext', text: `Schon als Bauteil übernommen: ${d.bauteil.kennung} – ${d.bauteil.name}` })
-        : el('p', { class: 'hinweistext', text: 'Nur nötig, wenn das Gerät Fotos, Zugang, QR-Etikett oder Verknüpfungen braucht. Die Verbindung zur UV kommt über den Stromkreis von selbst.' }),
+        : el('p', { class: 'hinweistext', text: ga
+          ? 'Nur nötig, wenn das Gerät Fotos, Zugang, QR-Etikett oder Verknüpfungen braucht. Komponenten mit AKS-Kennzeichnung legt der AKS-Import an.'
+          : 'Nur nötig, wenn das Gerät Fotos, Zugang, QR-Etikett oder Verknüpfungen braucht. Die Verbindung zur UV kommt über den Stromkreis von selbst.' }),
     );
   }
 

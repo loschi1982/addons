@@ -20,6 +20,18 @@ def test_namen_und_stromkreise():
     assert anzeige_name("SiBel_separat", "kg445s") == "Sicherheitsleuchte separat"
     assert anzeige_name("L42", "kg445") == "Leuchte L42"
     assert anzeige_name("Bel_Einbaudownlight X1", "kg445") == "Einbaudownlight X1"
+    # Gebäudeautomation: Kurzformen, Maße, Funktionserhalt aus dem Layer, anonyme Blöcke
+    assert anzeige_name("Temp-F", "kg480feld", "H_480_Feldgeraete") == "Temperaturfühler"
+    assert anzeige_name("T-Feuchte-F", "kg480feld") == "Temperatur-/Feuchtefühler"
+    assert anzeige_name("T-LQ-Fühler", "kg480feld") == "Temperatur-/Luftqualitätsfühler"
+    assert anzeige_name("Rep-Schalter", "kg480feld") == "Reparaturschalter"
+    assert anzeige_name("EZR 2", "kg480ezr") == "Einzelraumregler 2"
+    assert anzeige_name("SS-ERR_125x375", "kg480ezr") == "Schaltschrank ERR 125 × 375"
+    assert anzeige_name("SS 800x400", "kg480ss", "K_480_Schaltschrank_E90") == "Schaltschrank 800 × 400 (E90)"
+    assert anzeige_name("SS 800x400 1tür_re", "kg480ss", "K_480_Schaltschrank_E0") == "Schaltschrank 800 × 400 1-türig rechts"
+    assert anzeige_name("A$C42EF401B", "kg480ss", "K_480_Schaltschrank_E0") == "Schaltschrank"
+    assert anzeige_name("*U12", "kg445") == "Leuchte" and anzeige_name("*U7", "kg444") == "Gerät"
+    assert anzeige_name("SS 2", "kg444") == "SS 2"                 # GA-Kurzformen nur auf GA-Ebenen
     assert stromkreise({"SKN2": "00-x1a-8", "SKN1": " 00-X1A-7 ", "SKN3": "---", "SKN4": "00-X1A-7"}) == ["00-X1A-7", "00-X1A-8"]
     assert verteiler_von("00-X1A-7") == "00-X1A"
     assert verteiler_von("U1-X2A-21+2") == "U1-X2A"

@@ -17,6 +17,11 @@ Quelle sind die aktiven, umgewandelten TGA-Pläne (alle Arten außer Architektur
   sind aber ein Schrank -> Bauteil; Name und Zuleitung aus der Beschriftung daneben („03-B1S SV-Allg.
   Zul. aus 02-B1S-HV“ -> Felder „Verteiler“, „Einspeisung von“; daraus macht ``fluss.abgleichen``
   die „versorgt“-Verknüpfungen). Beschriftete Verteiler ohne AKS werden ebenfalls Bauteile.
+- GA-Schaltschränke (Teilanlage „Schaltschrank“ einer GA-Anlage, KG 48x, wie ``LST901SSS001``) ebenso:
+  zweistufig, aber ein Schrank -> Bauteil (Typ „Schaltschrank“), auch mit Komponenten darunter
+- GA-Komponenten und -Schränke nur als Kennzeichnung: Lage des passenden Symbols daneben, das als
+  Plan-Objekt (``geraete``, GA-Ebene) vorliegt – Raumbediengerät aufs Einzelraumregler-Symbol,
+  Schrank aufs Schaltschrank-Symbol (dessen Layer verrät den Funktionserhalt E30/E90)
 
 Armaturen **ohne** AKS (Datenblöcke ohne STLBNUM) werden nur für die gewählten
 Produkte übernommen, Kennung ``<Kürzel>-0001`` fortlaufend, Herkunft in
@@ -40,6 +45,7 @@ import numpy as np
 from . import db, gewerke, kennung
 from .cad.aks import aus_kennzeichnung, aus_stlb, etage_von_geschoss, normgerecht, ort_schluessel, stufen
 from .cad.geometrie_format import Transformation, lade_meta, lade_netz
+from .cad.medien import glieder
 from .hoehen import an_decke_vorschlag
 from .jobs import plan_ordner
 
@@ -50,7 +56,8 @@ _SCHIEBER = re.compile(r"absperr|kugelhahn|schieber|^klappe", re.IGNORECASE)
 _ZAEHLER = {"KWZ": "Kaltwasser", "WWZ": "Warmwasser", "WMZ": "Wärme", "KMZ": "Kälte", "GAZ": "Gas",
             "ELZ": "Strom", "DFZ": "Durchfluss"}
 #: Felder, die ein erneuter Import aktualisiert (alles andere pflegt man von Hand)
-PLAN_FELDER = ("Ort (AKS)", "Produkt", "DN", "Fabrikat", "Typ", "FM-relevant", "Verteiler", "Einspeisung von")
+PLAN_FELDER = ("Ort (AKS)", "Produkt", "DN", "Fabrikat", "Typ", "FM-relevant", "Verteiler", "Einspeisung von",
+               "Funktionserhalt")
 #: Verteiler (Unterverteiler, NS-Hauptverteiler): Teilanlage einer Starkstromanlage (KG 44x), die ein
 #: Schrank ist. Ohne Katalog über das Kürzel.
 _VERTEILER_TEIL = re.compile(r"verteil", re.IGNORECASE)
@@ -115,6 +122,32 @@ KENNZ_KLASSE: dict[str, re.Pattern] = {
     "KUH": re.compile(r"COOLER|K(?:UE|Ü)HLER", re.I),
 }
 KENNZ_BAUTEIL_M = 2.5       # Etikett höchstens so weit vom Bauteil (Draufsicht)
+#: GA-Schaltschrank: Teilanlage einer GA-Anlage (KG 48x), die ein Schrank ist; ohne Katalog über das Kürzel
+_SCHRANK_TEIL = re.compile(r"schaltschr", re.IGNORECASE)
+_SCHRANK_KUERZEL = frozenset({"SSS"})
+#: GA-Komponenten nur als Kennzeichnung (EPH: Etikett 0,5 m neben dem Raumgerät) -> Name des Plan-Objekts
+#: (``cad.geraete.anzeige_name``) auf einer GA-Ebene; Komponenten an RLT-Geräten haben meist kein Symbol
+SYMBOL_ART: dict[str, re.Pattern] = {
+    "RBG": re.compile(r"einzelraumregler|raumbedien", re.I),
+    "TPF": re.compile(r"^temperaturfühler", re.I),
+    "TFF": re.compile(r"feuchtefühler", re.I),
+    "FTF": re.compile(r"feuchtefühler", re.I),
+    "LGF": re.compile(r"luftqualität", re.I),
+    "TLG": re.compile(r"luftqualität", re.I),
+    "TPW": re.compile(r"taupunkt", re.I),
+    "DFU": re.compile(r"druckfühler", re.I),
+    "MEL": re.compile(r"co-fühler|gas", re.I),
+    "OSI": re.compile(r"warntransparent|signal", re.I),
+    "HUP": re.compile(r"hupe", re.I),
+    "LEK": re.compile(r"leckage", re.I),
+    "RPS": re.compile(r"reparaturschalter", re.I),
+    "FQU": re.compile(r"frequenz", re.I),
+    "VEN": re.compile(r"ventilator", re.I),
+}
+_SCHRANK_SYMBOL = re.compile(r"schaltschrank", re.I)
+SYMBOL_M = 1.5              # Etikett höchstens so weit vom GA-Symbol
+SCHRANK_SYMBOL_M = 3.0      # … vom Schaltschrank-Symbol (EPH: Etikett 1–3 m neben dem Schrank)
+_FUNKTIONSERHALT = re.compile(r"^E(30|60|90)$")
 #: Höhe neuer Bauteile ohne Angabe (wie DB-Vorgabe); nur diese wird beim erneuten Import
 #: durch die Höhe aus dem Plan ersetzt – nie eine von Hand gesetzte
 STANDARD_Z = 1.0
@@ -246,6 +279,8 @@ class Import:
         self.zaehler_symbol: dict[str, Fund] = {}   # AKS -> Lage des Zählersymbols daneben
         self.symbole_belegt: set[int] = set()       # Index in „ohne AKS“ – kein Armaturen-Bauteil
         self.am_bauteil: dict[str, Fund] = {}       # AKS -> Lage des CATS-Objekts neben dem Etikett
+        self.am_symbol: dict[str, Fund] = {}        # AKS -> Lage des GA-Symbols (Plan-Objekt) neben dem Etikett
+        self.schraenke: set[str] = set()            # AKS der GA-Schaltschränke (Bauteile)
         self.beschriftungen: list[Beschriftung] = []  # Verteiler-Beschriftungen (mit Namen)
         self.verteiler_text: dict[str, Beschriftung] = {}   # AKS -> Beschriftung daneben
         self.verteiler_belegt: set[int] = set()             # Index in ``beschriftungen``, schon zugeordnet
@@ -319,6 +354,7 @@ class Import:
 
         self.zaehler_symbol = self._zaehler_symbole(nach_aks, ohne_aks)
         self.am_bauteil = self._kennz_am_bauteil(nach_aks)
+        self.am_symbol = self._kennz_am_symbol(nach_aks)
         self.verteiler_text = self._verteiler_beschriftungen(nach_aks)
         for aks in sorted(nach_aks):
             self._aks(aks, nach_aks[aks])
@@ -557,6 +593,59 @@ class Import:
             belegt.add((pid, i))
         return out
 
+    def _kennz_am_symbol(self, nach_aks: dict[str, list[Fund]]) -> dict[str, Fund]:
+        """GA: Komponenten (Kürzel in ``SYMBOL_ART``) und Schaltschränke ohne Datenblock → Lage des nächsten
+        Plan-Objekts passender Art auf einer GA-Ebene im selben Plan (≤ ``SYMBOL_M`` bzw. ``SCHRANK_SYMBOL_M``).
+        Paare global nach Abstand, je Symbol eine AKS. Der Fund trägt Name und Layer des Symbols."""
+        gesucht: dict[int, list[tuple[str, int, Fund, re.Pattern, float]]] = defaultdict(list)
+        for aks, liste in nach_aks.items():
+            if aks in self.zaehler_symbol or aks in self.am_bauteil or any(f.daten for f in liste):
+                continue
+            t = stufen(aks)
+            if len(t) == 3 and t[2][:3] in SYMBOL_ART:
+                muster, grenze = SYMBOL_ART[t[2][:3]], SYMBOL_M
+            elif len(t) == 2 and self._ist_schaltschrank(t[0][:3], t[1][:3]):
+                muster, grenze = _SCHRANK_SYMBOL, SCHRANK_SYMBOL_M
+            else:
+                continue
+            for j, f in enumerate(liste):
+                gesucht[f.plan["id"]].append((aks, j, f, muster, grenze))
+        if not gesucht:
+            return {}
+        symbole: dict[int, list] = defaultdict(list)
+        for r in self.conn.execute(
+            "SELECT g.id, g.plan_id, g.x, g.y, g.name, g.layer FROM geraete g JOIN geschosse s ON s.id = g.geschoss_id "
+            "WHERE s.gebaeude_id=? AND g.ebene LIKE 'kg48%'", (self.gid,),
+        ):
+            if r["plan_id"] in gesucht:
+                symbole[r["plan_id"]].append(r)
+        paare = []
+        for pid, eintraege in gesucht.items():
+            for aks, j, f, muster, grenze in eintraege:
+                for r in symbole.get(pid, ()):
+                    d = math.hypot(r["x"] - f.x, r["y"] - f.y)
+                    if d <= grenze and muster.search(r["name"]):
+                        paare.append((d, aks, r["id"], j))
+        rows = {r["id"]: r for liste in symbole.values() for r in liste}
+        out: dict[str, Fund] = {}
+        belegt: set[int] = set()
+        for _, aks, sid, j in sorted(paare):
+            if aks in out or sid in belegt:
+                continue
+            f, r = nach_aks[aks][j], rows[sid]
+            out[aks] = Fund(aks, f.plan, float(r["x"]), float(r["y"]), f.h, f.ort,
+                            {"SYMBOL": r["name"], "LAYER": r["layer"]})
+            belegt.add(sid)
+        return out
+
+    def _ist_schaltschrank(self, a_code: str, t_code: str) -> bool:
+        """Teilanlage, die ein GA-Schaltschrank ist (Katalog: Anlage KG 48x, Name „Schaltschrank…“)."""
+        kat_a = self.kat.anlage(a_code)
+        if kat_a is not None and kat_a[1] and not kat_a[1].startswith("48"):
+            return False
+        name = self.kat.teilanlage(a_code, t_code)
+        return bool(_SCHRANK_TEIL.search(name)) if name else t_code in _SCHRANK_KUERZEL
+
     # --- Verteiler (Starkstrom) ----------------------------------------------
 
     def _ist_verteiler(self, a_code: str, t_code: str) -> bool:
@@ -653,6 +742,8 @@ class Import:
             liste = [self.zaehler_symbol[aks], *liste]
         elif aks in self.am_bauteil:
             liste = [self.am_bauteil[aks], *liste]
+        elif aks in self.am_symbol:
+            liste = [self.am_symbol[aks], *liste]
         a_code = teile[0][:3]
         mit_daten = [f for f in liste if f.daten]
         # Komponente auf Teilanlagen-Stufe (WSA001DLE001) – nur bei bekannter Anlage, sonst
@@ -661,7 +752,9 @@ class Import:
                       and self.kat.ist_komponente_statt_teilanlage(a_code, teile[1][:3]))
         # Verteiler-Schrank – auch wenn Komponenten darunter hängen (GA: Leckage-Melder im UV)
         verteiler = len(teile) == 2 and not mit_daten and not abweichung and self._ist_verteiler(a_code, teile[1][:3])
-        if len(teile) == 1 or (len(teile) == 2 and not mit_daten and not abweichung and not verteiler):
+        # GA-Schaltschrank – ebenfalls ein Schrank (Leckage-Melder darunter); Daten kommen nur vom Symbol
+        schrank = len(teile) == 2 and not abweichung and self._ist_schaltschrank(a_code, teile[1][:3])
+        if len(teile) == 1 or (len(teile) == 2 and not mit_daten and not abweichung and not verteiler and not schrank):
             self._anlagen_fuer(teile, len(teile))
             return
         if abweichung:
@@ -705,6 +798,12 @@ class Import:
             felder.update(self._verteiler_felder(b))
             if b is not None:
                 name = anzeige(b.text) or name
+        if schrank:
+            self.schraenke.add(aks)
+            fe = next((g for g in glieder(_w(f.daten, "LAYER")) if _FUNKTIONSERHALT.match(g)), "")
+            if fe:
+                felder["Funktionserhalt"] = fe
+                name = f"{name} ({fe})"
 
         alt = self.conn.execute("SELECT * FROM bauteile WHERE kennung=?", (aks,)).fetchone()
         if alt is not None:
@@ -713,6 +812,10 @@ class Import:
         # Typ nach Komponenten-Kürzel
         if verteiler:
             typ_id = self._verteiler_typ(name, k_code == "NHV" or "haupt" in (kat_name or "").lower())
+        elif schrank:
+            gewerk, _ = _kg_info(kg)
+            typ_id = self._typ("schaltschrank", "Schaltschrank", gewerk or "msr", "SS", "#8e24aa",
+                               ["Funktionserhalt", "Abmessungen"])
         elif k_code in _ZAEHLER or (k_code.endswith("Z") and "zähler" in (name or "").lower()):
             typ_id = self._typ("zaehler", "Zähler")
             if k_code in _ZAEHLER:
@@ -879,6 +982,8 @@ class Import:
             "hoehen": self.hoehen,
             "zaehler_am_symbol": len(self.zaehler_symbol),
             "am_bauteil": len(self.am_bauteil),
+            "am_symbol": len(self.am_symbol),
+            "schaltschraenke": len(self.schraenke),
             "verteiler_beschriftet": len(self.verteiler_text),
         }
 

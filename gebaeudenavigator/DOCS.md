@@ -132,6 +132,16 @@ Was dabei entsteht:
   eingebundenen Verteilerplan – dafür die Starkstrompläne mit Version 0.16 umwandeln.
   Aus „Einspeisung von“ entstehen „versorgt“-Verknüpfungen (siehe *Schema und Fließrichtung*);
   an die Verteiler kommt über das Feld **EM-Zähler** der Stromzähler aus dem Energiemanager.
+- **GA-Schaltschränke** (Gebäudeautomationspläne, Art **TGA Gebäudeautomation**): ein Schrank
+  steht im Plan nur als Teilanlage „Schaltschrank“ einer GA-Anlage (z. B. `LST901SSS001`) – er wird
+  ein Bauteil vom Typ **Schaltschrank** (Kennung = AKS), auch wenn Komponenten darunter hängen
+  (Leckagewächter im Schrank). Sitzt das Schrank-Symbol auf einer Funktionserhalt-Ebene (E90), heißt
+  das Bauteil „Schaltschrank (E90)“ und bekommt das Feld **Funktionserhalt**.
+- **GA-Komponenten am Symbol**: Raumbediengeräte, Fühler, CO-Melder, Hupen, Leckage-Melder,
+  Reparaturschalter … haben im GA-Plan nur ein Etikett neben dem Symbol. Sie sitzen auf dem
+  passenden Symbol bis 1,5 m daneben, Schaltschränke auf dem Schrank-Symbol bis 3 m („GA am
+  Symbol“). Komponenten an Lüftungsgeräten haben meist kein eigenes Symbol und bleiben am Etikett.
+  Gewerk ist das der Anlage: der Temperaturfühler einer Zuluftanlage gehört zur Lüftung.
 
 Erneut importieren (z. B. nach einer neuen Planrevision) legt nur Neues an und frischt die
 Plan-Felder auf. Lage, Name, Typ, Anlage, Zugang und eigene Felder bleiben, entfernte
@@ -174,7 +184,7 @@ echten Höhe; die Brandschutzbekleidung (`…PROMAT`) ist ausgeblendet.
   **445 Sicherheitsbeleuchtung** (eigene Ebene), 446 Blitzschutz; 451 Telekommunikation …
   457 Übertragungsnetze; 480 Gebäudeautomation. Die Kostengruppe kommt aus dem Layernamen
   (`H_445_BELEUCHTUNG`, `K_444_INSTALLATIONSGERAETE`). Im Ebenen-Fenster heißen sie
-  **Plan-Ebenen** bzw. **Kostengruppen**. Steckt im Plan ein eingebundener Plan derselben
+  **Plan-Ebenen** bzw. **Kostengruppen** (bei der Gebäudeautomation **Themen**, siehe unten). Steckt im Plan ein eingebundener Plan derselben
   Kostengruppen (EPH: Verteilerplan mit NSHV, Unterverteilern, Trassen), bleiben dessen Layer
   an; Architektur und fremde Kostengruppen darin bleiben aus. Ein Leitungsnetz („Bereich
   dahinter“) gibt es für diese Ebenen nicht.
@@ -242,6 +252,33 @@ Sicherheitsbeleuchtung, 45x …); Kennzeichnungs- und Datenblöcke zählen nicht
 - Starkstrom- und Fernmeldepläne, die **vor Version 0.19** hochgeladen wurden, einmal **neu
   umwandeln** – vorher wurden die Geräte nicht gelesen. Die Anzahl steht danach am Plan
   (**Geräte n**).
+
+## Gebäudeautomation (GA-Pläne)
+GA-Pläne (Art **TGA Gebäudeautomation**) stehen oft nur unter der Kostengruppe 480, dafür mit
+dem Thema im Layernamen (`H_480_Feldgeraete`, `K_480_Schaltschrank_E90`). Jedes Thema ist eine
+eigene Ebene im Gewerk **Gebäudeautomation** (im Ebenen-Fenster unter **Themen**):
+
+| Ebene | Inhalt (Beispiele) |
+|---|---|
+| 480 Feldgeräte | Temperatur-, Feuchte-, Luftqualitätsfühler, Ventilatoren, Leckage-Melder, Reparaturschalter |
+| 480 Einzelraumregelung | Einzelraumregler, Raumbediengeräte, ERR-Schränkchen |
+| 480 Schaltschränke | Schaltschränke mit und ohne Funktionserhalt (E90 steht im Namen) |
+| 480 BSK-Verteiler | Verteiler für die Brandschutzklappen |
+| 480 CO-Warnanlage | CO- und Gasmessfühler, Warntransparente |
+| 480 Hupen / Not-Aus | Hupen, Warnhupen, Not-Aus-Schalter |
+| 480 Nachströmung, Regelzonen, Revisionsöffnungen | Nachström-Öffnungen, Zonen-Schraffur, Revisionsöffnungen |
+
+Andere Themen landen in **480 Gebäudeautomation sonstiges**; Layer mit eigener Kostengruppe
+(481 …) behalten ihre Kostengruppen-Ebene. Beschriftung bleibt aus.
+
+- Die **Symbole** sind anklickbar wie die Elektrogeräte (siehe oben), mit lesbarem Namen
+  („Temp-F“ → Temperaturfühler, „SS 800x400“ → Schaltschrank 800 × 400). Einen Stromkreis
+  haben GA-Symbole nicht.
+- Die **AKS-Kennzeichnungen** der GA-Pläne übernimmt der AKS-Import (siehe dort): Schaltschränke
+  werden Bauteile, Komponenten sitzen auf ihrem Symbol. Ein Symbol, auf dem ein Bauteil sitzt,
+  zeigt auf seiner Karte **Bauteil öffnen**. Wird ein Schrank-Symbol von Hand übernommen, sind
+  Typ **Schaltschrank** und Funktionserhalt vorbelegt.
+- GA-Pläne enthalten keine Zähler; die Zähler kommen aus dem Energiemanager (Feld **EM-Zähler**).
 
 ## Außenhaut (Fassade und Dach)
 Ein Gebäude kann eine **Außenhaut** bekommen: Fassade, Dachfläche und Fassadenelemente
