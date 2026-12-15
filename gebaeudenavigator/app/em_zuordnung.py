@@ -1,0 +1,355 @@
+"""Vorschläge EM-Zähler ↔ Zähler-Bauteil (0.21.1).
+
+Zähler-Bauteile werden über das Feld „EM-Zähler“ mit dem Energiemanager verbunden. Steht im EM-Namen
+dieselbe AKS wie in der Kennung, ist das eindeutig. Oft nummerieren EM und Pläne aber verschieden: der EM
+nach der Zähleranlage (``X03010-ZAE901LST005KMZ007`` = Ort + AKS der Aufschaltung), die Pläne nach der
+versorgten Anlage (``KAE901KKS001WMZ001``). Für diese Zähler bewertet ``vorschlaege`` jedes Paar
+(EM-Zähler ohne Bauteil, Zähler-Bauteil ohne EM-Zähler) gleichen Mediums nach Hinweisen:
+
+- **Standort-Text** des EM-Zählers (Feld ``location``, z. B. „Trafostationen 3.OG“) gegen Raumnamen,
+  Bauteilnamen, Typen und Anlagen hinter dem Plan-Zähler (``versorgt`` bis zum nächsten Zähler) und am
+  Zähler selbst – Wörter nach Seltenheit gewichtet (ein Wort, das bei allen Kandidaten vorkommt, zählt nicht);
+- **Geschosse** im Standort-Text („2.UG-04.OG“) gegen die Geschosse dahinter;
+- **Raum** aus dem EM-Namen gegen den Raum des Plan-Zählers;
+- **gleiche Zählernummer** (KMZ013) bei Plan-Zählern einer Zähleranlage, die anders aufgeschaltet sind;
+- **EM-Elternzähler** = Zähler davor im Netz.
+
+Je Bauteil und je EM-Zähler höchstens ein Vorschlag (global nach Punkten). Geschrieben wird nur auf
+Knopfdruck im Browser (Feld „EM-Zähler“ per Bauteil-PATCH – Historie, Abgleich wie bei Hand-Änderungen).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import sqlite3
+import unicodedata
+from collections import defaultdict, deque
+
+from . import em, fluss, gewerke
+from .cad.aks import aus_stlb, etage_von_geschoss, ort_schluessel, stufen
+
+#: EM-Energieart → Medium
+ART_MEDIUM = {
+    "electricity": "strom", "district_heating": "waerme", "heating": "waerme", "heat": "waerme",
+    "district_cooling": "kaelte", "cooling": "kaelte", "water": "wasser", "gas": "gas", "natural_gas": "gas",
+}
+#: Zähler-Kürzel (letzte AKS-Stufe) → Medium
+KUERZEL_MEDIUM = {
+    "WMZ": "waerme", "KMZ": "kaelte", "KWZ": "wasser", "WWZ": "wasser", "WAZ": "wasser", "WZA": "wasser",
+    "ELZ": "strom", "GAZ": "gas", "GZA": "gas",
+}
+GEWERK_MEDIUM = {"hzg": "waerme", "klt": "kaelte", "san": "wasser", "elt": "strom", "fm": "strom"}
+#: erste AKS-Stufe einer Zähleranlage – deren Nummern zählen durchs ganze Haus (KMZ013 ist eindeutig)
+ZAEHLERANLAGE = re.compile(r"^Z[A-Z]{2}\d{3}")
+MEDIUM_NAME = {"waerme": "Wärme", "kaelte": "Kälte", "wasser": "Wasser", "strom": "Strom", "gas": "Gas"}
+
+#: ab so vielen Punkten ein Vorschlag; „sicher“ mit Abstand zum nächstbesten
+MIN_PUNKTE = 3.0
+SICHER_PUNKTE = 6.0
+SICHER_ABSTAND = 2.5
+MAX_DAHINTER = 3000           # Bauteile je Zähler, die für den Text betrachtet werden
+MAX_ALTERNATIVEN = 4
+_STOPP = {"zahler", "zaehler", "anlage", "anlagen", "bereich", "bereiche", "gebaude", "gesamt", "summe"}
+_AKS_IM_TEXT = re.compile(r"[A-Z]{3}\d{3}(?:[A-Z]{3}[0-9A-Z]{3}){0,2}")
+
+
+def _norm(text: str) -> str:
+    t = (text or "").casefold().replace("ß", "ss")
+    return "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.combining(c))
+
+
+def woerter(text: str) -> dict[str, str]:
+    """Stamm → Wort. Stamm = die ersten 7 Buchstaben (Aufzugsmaschinenräume ≈ Aufzugsmaschinenraum,
+    Trafostationen ≈ Trafostation); Wörter unter 4 Zeichen und reine Zahlen fallen weg."""
+    out: dict[str, str] = {}
+    roh = _AKS_IM_TEXT.sub(" ", text or "")
+    for w in re.findall(r"[a-z0-9]+", _norm(roh)):
+        if len(w) < 4 or sum(c.isdigit() for c in w) >= 3 or w in _STOPP:
+            continue                           # kurz, Zahl, Ort-Code (x01005) oder Füllwort
+        out.setdefault(w[:7], w)
+    return out
+
+
+_GESCHOSS = re.compile(r"\b(\d{1,2})\s*\.?\s*(UG|OG)\b|\b(UG|OG)\s*0?(\d{1,2})\b|\b(EG)\b")
+_BEREICH_BIS = re.compile(r"\s*(?:-|–|bis)\s*", re.I)
+
+
+def _etage(m: re.Match) -> str:
+    if m.group(5):
+        return "00"
+    zahl, art = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+    return f"U{int(zahl)}" if art == "UG" else f"{int(zahl):02d}"
+
+
+def geschosse_im_text(text: str, etagen: dict[str, tuple[int, int]]) -> set[int]:
+    """Geschoss-ids zu „3.OG“, „2.UG-04.OG“, „EG bis 2.OG“, „OG07“. ``etagen``: AKS-Etage → (id, sortierung)."""
+    t = (text or "").upper()
+    treffer = list(_GESCHOSS.finditer(t))
+    out: set[int] = set()
+    i = 0
+    while i < len(treffer):
+        a = treffer[i]
+        ea = etagen.get(_etage(a))
+        if i + 1 < len(treffer) and _BEREICH_BIS.fullmatch(t[a.end():treffer[i + 1].start()]):
+            eb = etagen.get(_etage(treffer[i + 1]))
+            if ea and eb:
+                lo, hi = sorted((ea[1], eb[1]))
+                out |= {gid for gid, s in etagen.values() if lo <= s <= hi}
+            i += 2
+            continue
+        if ea:
+            out.add(ea[0])
+        i += 1
+    return out
+
+
+def medium_bauteil(kennung: str, gewerk: str | None) -> str | None:
+    st = stufen(kennung or "")
+    k = st[-1][:3] if st else ""
+    if k == "WMZ" and gewerk == "klt":
+        return "kaelte"          # Wärmemengenzähler einer Kälteanlage misst Kälte
+    if k in KUERZEL_MEDIUM:
+        return KUERZEL_MEDIUM[k]
+    return GEWERK_MEDIUM.get(gewerk or "")
+
+
+def medium_em(m: dict) -> str | None:
+    if m.get("art") in ART_MEDIUM:
+        return ART_MEDIUM[m["art"]]
+    aks, _ = aus_stlb(m.get("name", ""))
+    st = stufen(aks)
+    return KUERZEL_MEDIUM.get(st[-1][:3]) if st else None
+
+
+def _echte_eltern(m: dict, nach_id: dict[str, dict]) -> list[dict]:
+    out, gesehen = [], {m["id"]}
+    p = nach_id.get(m.get("eltern_id") or "")
+    while p is not None and p["id"] not in gesehen:
+        gesehen.add(p["id"])
+        if not p.get("virtuell"):
+            out.append(p)
+        p = nach_id.get(p.get("eltern_id") or "")
+    return out
+
+
+def _klartext(name: str) -> str:
+    """EM-Name ohne Ort + AKS („X03010-ZAE901LST005KMZ007 - Kühlung“ → „Kühlung“)."""
+    aks, _ = aus_stlb(name)
+    t = name
+    if aks:
+        t = t[t.find(aks) + len(aks):]
+    return _AKS_IM_TEXT.sub(" ", t).strip(" -–")
+
+
+def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: dict[int, dict]) -> dict:
+    """Vorschläge für alle EM-Zähler ohne Bauteil (``treffer`` = {Bauteil: EM-Zähler} aus dem Feld)."""
+    nach_id = {m["id"]: m for m in liste}
+    zugeordnet = {m["id"] for m in treffer.values()}
+    bauteil_von_em = {m["id"]: b for b, m in treffer.items()}
+
+    geschosse = {r["id"]: dict(r) for r in conn.execute(
+        "SELECT id, kurz, sortierung FROM geschosse WHERE gebaeude_id=?", (gid,))}
+    etagen = {}
+    for g in geschosse.values():
+        e = etage_von_geschoss(g["kurz"])
+        if e and e not in etagen:
+            etagen[e] = (g["id"], g["sortierung"])
+    raumname: dict[tuple, str] = {}
+    for r in conn.execute("SELECT r.nummer, r.name FROM raeume r JOIN geschosse g ON g.id = r.geschoss_id "
+                          "WHERE g.gebaeude_id=?", (gid,)):
+        k = ort_schluessel(r["nummer"])
+        if k and r["name"]:
+            raumname.setdefault(k, r["name"])
+    typen = {r["id"]: dict(r) for r in conn.execute("SELECT id, name, schluessel FROM bauteiltypen")}
+    anlagen = {r["id"]: dict(r) for r in conn.execute(
+        "SELECT id, name, aks, eltern_id FROM anlagen WHERE gebaeude_id=?", (gid,))}
+    rows = {r["id"]: r for r in conn.execute(
+        "SELECT * FROM bauteile WHERE gebaeude_id=? AND status<>'entfernt'", (gid,))}
+    zuordnung = gewerke.Zuordnung(conn, gid)
+    nach, von = defaultdict(list), defaultdict(list)
+    for v in conn.execute("SELECT von_id, zu_id FROM verknuepfungen WHERE art='versorgt'"):
+        if v["von_id"] in rows and v["zu_id"] in rows:
+            nach[v["von_id"]].append(v["zu_id"])
+            von[v["zu_id"]].append(v["von_id"])
+    ist_z = {bid for bid, r in rows.items() if fluss.ist_zaehler(typen.get(r["typ_id"]))}
+
+    def anlagen_text(aid) -> list[str]:
+        out, gesehen = [], set()
+        while aid in anlagen and aid not in gesehen and len(out) < 4:
+            gesehen.add(aid)
+            out.append(anlagen[aid]["name"])
+            aid = anlagen[aid]["eltern_id"]
+        return out
+
+    def raum_text(r) -> str:
+        k = ort_schluessel(r["raum"] or "")
+        return raumname.get(k, "") if k else ""
+
+    # Kandidaten: Zähler-Bauteile ohne EM-Treffer, mit Kontext (am Zähler + dahinter) und Zählern davor
+    kandidaten = []
+    wcache: dict[str, dict[str, str]] = {}
+    for bid in sorted(ist_z - set(treffer)):
+        r = rows[bid]
+        g, _ = zuordnung(r)
+        medium = medium_bauteil(r["kennung"], g)
+        texte = [r["name"], raum_text(r), *anlagen_text(r["anlage_id"])]
+        stock = set()
+        gesehen, q = {bid}, deque(nach[bid])
+        while q and len(gesehen) < MAX_DAHINTER:
+            x = q.popleft()
+            if x in gesehen:
+                continue
+            gesehen.add(x)
+            if x in ist_z:
+                continue                       # dahinter beginnt der nächste Zählerbereich
+            rx = rows[x]
+            stock.add(rx["geschoss_id"])
+            texte += [rx["name"], (typen.get(rx["typ_id"]) or {}).get("name", ""), raum_text(rx),
+                      *anlagen_text(rx["anlage_id"])[:2]]
+            q.extend(nach[x])
+        davor, gesehen, q = set(), {bid}, deque(von[bid])
+        while q and len(gesehen) < MAX_DAHINTER:
+            x = q.popleft()
+            if x in gesehen:
+                continue
+            gesehen.add(x)
+            if x in ist_z:
+                davor.add(x)
+                continue
+            q.extend(von[x])
+        w: dict[str, str] = {}
+        for t in texte:
+            if t not in wcache:
+                wcache[t] = woerter(t)
+            for s, wort in wcache[t].items():
+                w.setdefault(s, wort)
+        st = stufen(r["kennung"])
+        kandidaten.append({
+            "bauteil_id": bid, "kennung": r["kennung"], "name": r["name"], "raum": r["raum"] or "",
+            "raum_name": raum_text(r), "geschoss": (geschosse.get(r["geschoss_id"]) or {}).get("kurz", ""),
+            "gewerk": g, "medium": medium, "woerter": w, "stock": stock or {r["geschoss_id"]},
+            "ort": ort_schluessel(r["raum"] or ""), "davor": davor,
+            "nummer": st[-1] if st and ZAEHLERANLAGE.match(r["kennung"]) else None,
+            "em_feld": (json.loads(r["felder"] or "{}") or {}).get(em.FELD) or "",
+        })
+
+    # Seltenheit je Medium: Wörter, die bei vielen Kandidaten stehen, zählen wenig
+    df: dict[str | None, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    anzahl: dict[str | None, int] = defaultdict(int)
+    for k in kandidaten:
+        anzahl[k["medium"]] += 1
+        for s in k["woerter"]:
+            df[k["medium"]][s] += 1
+
+    def gewicht(medium, s) -> float:
+        n = max(anzahl[medium], 2)
+        d = df[medium].get(s, 0)
+        return 0.0 if d == 0 else max(0.0, 1.0 - math.log(d) / math.log(n))
+
+    offen = [m for m in liste if not m.get("virtuell") and m["id"] not in zugeordnet]
+    paare = []
+    em_info = {}
+    for m in offen:
+        medium = medium_em(m)
+        aks, ort = aus_stlb(m["name"])
+        st = stufen(aks)
+        eltern = _echte_eltern(m, nach_id)
+        text = " ".join([m.get("ort", ""), _klartext(m["name"])])
+        ew = woerter(text)
+        ew_eltern = {s: w for p in eltern[:2] for s, w in woerter(_klartext(p["name"])).items() if s not in ew}
+        stock = geschosse_im_text(text, etagen)
+        em_info[m["id"]] = {"medium": medium, "eltern": eltern}
+        eltern_bauteil = next((bauteil_von_em[p["id"]] for p in eltern if p["id"] in bauteil_von_em), None)
+        for k in kandidaten:
+            if medium is None or k["medium"] not in (medium, None):
+                continue
+            if k["medium"] is None and medium not in ("waerme", "kaelte"):
+                continue
+            punkte, gruende = 0.0, []
+            if k["medium"] is None:
+                punkte -= 1.0
+            gleich = [(s, w) for s, w in ew.items() if s in k["woerter"]]
+            tp = sum(3.0 * gewicht(medium if k["medium"] else None, s) for s, _ in gleich)
+            tp += sum(1.5 * gewicht(medium if k["medium"] else None, s) for s in ew_eltern if s in k["woerter"])
+            tp = min(tp, 6.0)
+            if tp >= 0.5:
+                punkte += tp
+                worte = [k["woerter"][s] for s, _ in gleich] + [k["woerter"][s] for s in ew_eltern if s in k["woerter"]]
+                gruende.append(f"Begriffe: {', '.join(dict.fromkeys(worte))}")
+            if stock:
+                schnitt = stock & k["stock"]
+                if schnitt:
+                    anteil = len(schnitt) / len(stock | k["stock"])
+                    punkte += 3.0 * anteil
+                    namen = sorted((geschosse[g]["sortierung"], geschosse[g]["kurz"]) for g in schnitt if g in geschosse)
+                    gruende.append(f"Geschosse: {', '.join(n for _, n in namen[:6])}{' …' if len(namen) > 6 else ''}")
+                else:
+                    punkte -= 1.0
+            ok = ort_schluessel(ort) if ort else None
+            if ok and k["ort"]:
+                if ok == k["ort"]:
+                    punkte += 3.0
+                    gruende.append(f"gleicher Raum {k['raum']}")
+                elif ok[:2] == k["ort"][:2]:
+                    punkte += 0.5
+            if st and k["nummer"] and st[-1] == k["nummer"]:
+                punkte += 4.0
+                gruende.append(f"gleiche Zählernummer {k['nummer']}")
+            if eltern_bauteil is not None and eltern_bauteil in k["davor"]:
+                punkte += 3.0
+                gruende.append(f"im Netz hinter {rows[eltern_bauteil]['kennung']} (EM-Elternzähler)")
+            if punkte >= MIN_PUNKTE:
+                paare.append((round(punkte, 2), m["id"], k["bauteil_id"], gruende))
+
+    # global nach Punkten, je Bauteil und EM-Zähler einmal
+    paare.sort(key=lambda p: (-p[0], p[1], p[2]))
+    vergeben_em: dict[str, int] = {}
+    vergeben_bt: dict[int, str] = {}
+    for punkte, mid, bid, _ in paare:
+        if mid in vergeben_em or bid in vergeben_bt:
+            continue
+        vergeben_em[mid], vergeben_bt[bid] = bid, mid
+    je_em: dict[str, list] = defaultdict(list)
+    for p in paare:
+        je_em[p[1]].append(p)
+    kand_von = {k["bauteil_id"]: k for k in kandidaten}
+
+    def kurz_kand(p) -> dict:
+        k = kand_von[p[2]]
+        anderer = vergeben_bt.get(p[2])
+        return {"bauteil_id": k["bauteil_id"], "kennung": k["kennung"], "name": k["name"], "raum": k["raum"],
+                "raum_name": k["raum_name"], "geschoss": k["geschoss"], "punkte": p[0], "gruende": p[3],
+                "em_feld": k["em_feld"],
+                "vergeben_an": nach_id[anderer]["name"] if anderer and anderer != p[1] else None}
+
+    out = []
+    for m in offen:
+        info = em_info[m["id"]]
+        liste_m = je_em.get(m["id"], [])
+        bester = vergeben_em.get(m["id"])
+        erste = [p for p in liste_m if p[2] == bester]
+        rest = [p for p in liste_m if p[2] != bester][:MAX_ALTERNATIVEN]
+        kand = [kurz_kand(p) for p in erste + rest]
+        sicher = False
+        if erste:
+            naechster = max((p[0] for p in liste_m if p[2] != bester), default=0.0)
+            sicher = erste[0][0] >= SICHER_PUNKTE and erste[0][0] - naechster >= SICHER_ABSTAND
+        out.append({
+            "em": {"id": m["id"], "name": m["name"], "nummer": m.get("nummer", ""), "art": m.get("art", ""),
+                   "einheit": m.get("einheit", ""), "standort": m.get("ort", ""),
+                   "eltern": [p["name"] for p in info["eltern"][:2]]},
+            "medium": info["medium"], "medium_name": MEDIUM_NAME.get(info["medium"] or "", "?"),
+            "vorschlag": bester, "sicher": sicher, "kandidaten": kand,
+        })
+    out.sort(key=lambda e: (e["vorschlag"] is None, not e["sicher"],
+                            -(e["kandidaten"][0]["punkte"] if e["kandidaten"] else 0), e["em"]["name"]))
+    return {
+        "em_gesamt": len([m for m in liste if not m.get("virtuell")]),
+        "em_mit_bauteil": len(zugeordnet),
+        "kandidaten": len(kandidaten),
+        "vorschlaege": sum(1 for e in out if e["vorschlag"] is not None),
+        "sicher": sum(1 for e in out if e["sicher"]),
+        "offen": out,
+    }

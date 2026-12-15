@@ -32,7 +32,8 @@ export function oeffneVerwaltung(a, start) {
   const darf = !!app.z.info?.darf_bearbeiten;
   const reiterListe = darf
     ? [['gebaeude', 'Gebäude'], ['plaene', 'Geschosse & Pläne'], ['typen', 'Bauteiltypen'], ['anlagen', 'Anlagen'],
-      ['aks', 'AKS-Import'], ['etiketten', 'Etiketten'], ['diagnose', 'Diagnose']]
+      ['aks', 'AKS-Import'], app.z.info?.em_konfiguriert ? ['zaehler', 'EM-Zähler'] : null,
+      ['etiketten', 'Etiketten'], ['diagnose', 'Diagnose']].filter(Boolean)
     : [['etiketten', 'Etiketten'], ['diagnose', 'Diagnose']];
   const vb = $('#vollbild');
   const leiste = el('div', { class: 'reiter', role: 'tablist' });
@@ -53,7 +54,7 @@ export function oeffneVerwaltung(a, start) {
     clearTimeout(abfrage);
     setze(inhalt, el('p', { class: 'hinweistext', text: 'Lade …' }));
     const f = { gebaeude: zeigeGebaeude, plaene: zeigePlaene, typen: zeigeTypen, anlagen: zeigeAnlagen, aks: zeigeAks,
-      etiketten: zeigeEtiketten, diagnose: zeigeDiagnose }[schluessel];
+      zaehler: zeigeEmZuordnung, etiketten: zeigeEtiketten, diagnose: zeigeDiagnose }[schluessel];
     f(inhalt).catch((e) => { fehler(e); setze(inhalt, el('p', { class: 'warnung', text: e.message })); });
   };
   setze(leiste, reiterListe.map(([k, t]) => el('button', { type: 'button', role: 'tab', dataset: { r: k }, onclick: () => zeigeReiter(k) }, t)));
@@ -707,6 +708,95 @@ async function layerDialog(planId, ziel) {
         tbody)),
       el('div', { class: 'knoepfe' }, speichern)));
   zaehle();
+  zeichne();
+}
+
+// --- EM-Zähler zuordnen --------------------------------------------------------
+
+// Feld „EM-Zähler“ an einem Bauteil setzen (wie im Formular: Version mitschicken, übrige Felder behalten)
+async function emFeldSetzen(bauteilId, emName) {
+  const b = await api.get(`/api/bauteile/${bauteilId}`);
+  await api.patch(`/api/bauteile/${bauteilId}`, { version: b.version, felder: { ...(b.felder || {}), 'EM-Zähler': emName } });
+}
+
+async function zeigeEmZuordnung(ziel) {
+  const d = await api.get(`/api/em/zuordnung${api.qs({ gebaeude_id: app.z.gebaeude.id })}`);
+  if (reiter !== 'zaehler') return;
+  const medien = [...new Set(d.offen.map((e) => e.medium_name))].sort();
+  const filter = auswahl([['', 'alle Medien'], ...medien.map((m) => [m, m])], speicher('emz_medium') || '');
+  const nurVorschlag = el('input', { type: 'checkbox', checked: speicher('emz_nur') !== '0' });
+  const tbody = el('tbody');
+  const zaehlerText = el('span', { class: 'hinweistext' });
+
+  const zeile = (e) => {
+    const k = e.kandidaten;
+    const wahl = k.length ? auswahl(k.map((c) => [c.bauteil_id,
+      `${c.kennung}${c.name && c.name !== c.kennung ? ` – ${c.name}` : ''}${c.raum ? ` (${c.raum}${c.raum_name ? ` ${c.raum_name}` : ''})` : ''} · ${zahl(c.punkte, 1)} P.`
+      + (c.vergeben_an ? ' · auch Vorschlag für anderen' : '')]), e.vorschlag ?? k[0].bauteil_id) : null;
+    const gruende = el('ul', { class: 'gruende' });
+    const zeigeGruende = () => {
+      const c = k.find((x) => String(x.bauteil_id) === wahl.value);
+      setze(gruende, c ? [...c.gruende.map((g) => el('li', { text: g })),
+        c.em_feld ? el('li', { class: 'warnung', text: `Feld EM-Zähler steht schon auf „${c.em_feld}“ (ohne Treffer) – wird ersetzt` }) : null,
+        c.vergeben_an ? el('li', { class: 'warnung', text: `passt auch zu ${c.vergeben_an}` }) : null] : []);
+    };
+    if (wahl) { wahl.addEventListener('change', zeigeGruende); zeigeGruende(); }
+    const uebernehmen = wahl ? knopf('Übernehmen', async () => mitSperre(uebernehmen, async () => {
+      try {
+        await emFeldSetzen(Number(wahl.value), e.em.name);
+        geaendert = true;
+        toast(`${e.em.name} → ${k.find((x) => String(x.bauteil_id) === wahl.value)?.kennung}`);
+        zeigeEmZuordnung(ziel);
+      } catch (err) { fehler(err); }
+    }), 'primaer') : null;
+    const zeigen = wahl ? knopf('Im Plan', async () => { const id = Number(wahl.value); await schliessen(); app.zeigeBauteil(id); }) : null;
+    return el('tr', {},
+      el('td', {},
+        el('div', { text: e.em.name }),
+        e.em.standort ? el('div', { class: 'hinweistext', text: e.em.standort }) : null,
+        e.em.eltern?.length ? el('div', { class: 'hinweistext', text: `unter: ${e.em.eltern.join(' → ')}` }) : null),
+      el('td', {}, el('span', { class: 'badge', text: e.medium_name }),
+        e.vorschlag != null ? el('span', { class: `badge ${e.sicher ? 'ok' : ''}`.trim(), text: e.sicher ? 'sicher' : 'möglich' }) : null),
+      el('td', {}, wahl || el('span', { class: 'hinweistext', text: 'kein passender Plan-Zähler' }), gruende),
+      el('td', {}, el('div', { class: 'knoepfe' }, uebernehmen, zeigen)));
+  };
+  const zeichne = () => {
+    speicher('emz_medium', filter.value);
+    speicher('emz_nur', nurVorschlag.checked ? '1' : '0');
+    const liste = d.offen.filter((e) => (!filter.value || e.medium_name === filter.value) && (!nurVorschlag.checked || e.kandidaten.length));
+    zaehlerText.textContent = `${liste.length} von ${d.offen.length}`;
+    setze(tbody, liste.map(zeile));
+  };
+  filter.addEventListener('change', zeichne);
+  nurVorschlag.addEventListener('change', zeichne);
+
+  const sichere = d.offen.filter((e) => e.sicher);
+  const alleSicheren = sichere.length ? knopf(`Alle sicheren übernehmen (${sichere.length})`, async () => mitSperre(alleSicheren, async () => {
+    if (!confirm(`${sichere.length} Zuordnungen mit „sicher“ übernehmen? Das Feld „EM-Zähler“ wird an den Bauteilen gesetzt.`)) return;
+    let ok = 0;
+    for (const e of sichere) {
+      try { await emFeldSetzen(e.vorschlag, e.em.name); ok += 1; } catch (err) { fehler(err); }
+    }
+    geaendert = true;
+    toast(`${ok} von ${sichere.length} übernommen.`);
+    zeigeEmZuordnung(ziel);
+  }), 'primaer') : null;
+
+  setze(ziel, abschnitt('EM-Zähler zuordnen',
+    el('p', { class: 'hinweistext', text: 'Zähler-Bauteile sind über das Feld „EM-Zähler“ mit dem Energiemanager verbunden. '
+      + 'Für EM-Zähler ohne Bauteil schlägt das Add-on Plan-Zähler gleichen Mediums vor: nach dem Standort-Text im EM '
+      + '(Raumnamen und Geschosse der Bauteile dahinter), dem Raum im EM-Namen, gleicher Zählernummer und dem EM-Elternzähler '
+      + '(Zähler davor im Netz). „Sicher“ = deutlich mehr Punkte als der nächstbeste. Erst „Übernehmen“ schreibt das Feld.' }),
+    el('dl', { class: 'eigenschaften' },
+      el('dt', { text: 'EM-Zähler' }), el('dd', { text: `${d.em_gesamt} (ohne virtuelle), davon ${d.em_mit_bauteil} mit Bauteil` }),
+      el('dt', { text: 'Ohne Bauteil' }), el('dd', { text: `${d.offen.length} – Vorschläge ${d.vorschlaege}, davon sicher ${d.sicher}` }),
+      el('dt', { text: 'Plan-Zähler ohne EM' }), el('dd', { text: String(d.kandidaten) })),
+    el('div', { class: 'knoepfe' }, filter,
+      el('label', { style: { display: 'flex', gap: '6px', alignItems: 'center' } }, nurVorschlag, 'nur mit Vorschlag'),
+      zaehlerText, alleSicheren),
+    el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle em-zuordnung' },
+      el('thead', {}, el('tr', {}, ['EM-Zähler', '', 'Vorschlag', ''].map((t) => el('th', { text: t })))),
+      tbody))));
   zeichne();
 }
 

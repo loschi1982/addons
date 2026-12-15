@@ -405,6 +405,12 @@ table.tabelle { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tabelle .vorschlag { color: var(--primaer); font-weight: 600; white-space: nowrap; }
 .tabelle td.mitte { text-align: center; }
 .tabelle input[type=checkbox] { width: auto; min-width: 0; }
+/* EM-Zähler zuordnen: Gründe unter dem Vorschlag, Spalten nicht zu schmal */
+.em-zuordnung td:first-child { min-width: 180px; word-break: break-word; }
+.em-zuordnung td:nth-child(3) { min-width: 260px; }
+.em-zuordnung .badge { margin: 0 4px 4px 0; }
+.gruende { margin: 4px 0 0; padding-left: 18px; font-size: 12px; color: var(--grau); }
+.gruende li.warnung { color: var(--fehler); }
 .tabelle tr.aus td:not(:last-child) { opacity: .55; }
 .tabelle tr.aktiv td { background: var(--primaer-hell); }
 .tabelle td { vertical-align: middle; }

@@ -30,6 +30,7 @@ ZAEHLER = [
 
 
 class FakeEm(BaseHTTPRequestHandler):
+    zaehler = ZAEHLER           # Zählerbaum (Tests können ihn ersetzen)
     logins = 0
     abgelaufen = False          # nächste Anfrage mit Token → 401 (Token abgelaufen)
     kaputt = False              # Zeitreihen → 500
@@ -66,7 +67,7 @@ class FakeEm(BaseHTTPRequestHandler):
             FakeEm.abgelaufen = False
             return self._json(401, {})
         if u.path == "/api/v1/meters/tree":
-            return self._json(200, {"items": ZAEHLER, "total": len(ZAEHLER)})
+            return self._json(200, {"items": FakeEm.zaehler, "total": len(FakeEm.zaehler)})
         if u.path == "/api/v1/analytics/timeseries":
             if FakeEm.kaputt:
                 return self._json(500, {})
@@ -103,6 +104,7 @@ def em_server(monkeypatch):
     monkeypatch.setenv("GN_EM_BENUTZER", "gn-lesen")
     monkeypatch.setenv("GN_EM_PASSWORT", PASSWORT)
     FakeEm.logins, FakeEm.abgelaufen, FakeEm.kaputt, FakeEm.anfragen, FakeEm.pakete = 0, False, False, [], []
+    FakeEm.zaehler = ZAEHLER
     em.leere_zwischenspeicher()
     em._token.clear()
     yield srv
@@ -298,3 +300,94 @@ def test_zaehlerschema_mit_netz(client, em_server, monkeypatch):
     assert set(k) == {f"b{zaehler}", f"b{haupt}", f"em:{M0}"} and f"b{strom}" not in k   # anderer EM-Teilbaum
     assert k[f"b{zaehler}"]["eltern"] == f"b{haupt}" and k[f"b{haupt}"]["eltern"] == f"em:{M0}"
     assert k[f"b{haupt}"]["teile"] == 0 and k[f"b{haupt}"]["index"] is None
+
+
+# --- Zuordnungsvorschläge EM ↔ Bauteil (0.21.1) ------------------------------------------------
+
+K0, K1, K2, K3, K4, KV = (f"22222222-0000-0000-0000-00000000000{i}" for i in "01234f")
+KAELTE = [
+    {"id": KV, "name": "Summe Kälte", "meter_number": "", "energy_type": "district_cooling", "unit": "kWh",
+     "parent_meter_id": None, "location": "", "is_virtual": True},
+    {"id": K0, "name": "Kälte Einspeisung", "meter_number": "", "energy_type": "district_cooling", "unit": "kWh",
+     "parent_meter_id": KV, "location": "", "is_virtual": False},
+    {"id": K1, "name": "X01005-ZAE901LST001KMZ011", "meter_number": "", "energy_type": "district_cooling", "unit": "kWh",
+     "parent_meter_id": K0, "location": "Trafostationen 1.OG", "is_virtual": False},
+    {"id": K2, "name": "X01005-ZAE901LST001KMZ012", "meter_number": "", "energy_type": "district_cooling", "unit": "kWh",
+     "parent_meter_id": K0, "location": "Aufzugsmaschinenräume EG-1.OG", "is_virtual": False},
+    {"id": K3, "name": "X02001-ZAE901LST007KMZ013", "meter_number": "", "energy_type": "district_cooling", "unit": "kWh",
+     "parent_meter_id": None, "location": "", "is_virtual": False},
+    {"id": K4, "name": "X05009-ZAE901LST001KMZ099", "meter_number": "", "energy_type": "district_cooling", "unit": "kWh",
+     "parent_meter_id": None, "location": "Büros 5.OG", "is_virtual": False},
+]
+
+
+def test_woerter_und_geschosse():
+    from app import em_zuordnung as ez
+    w = ez.woerter("Aufzugsmaschinenräume 1.UG-02.OG, NSHV-Raum X01005-ZAE901LST001KMZ011")
+    assert set(w) == {"aufzugs", "nshv", "raum"} and w["aufzugs"] == "aufzugsmaschinenraume"
+    assert ez.woerter("Aufzugsmaschinenraum")["aufzugs"]                         # Singular ≈ Plural
+    etagen = {"U1": (1, 0), "00": (2, 1), "01": (3, 2), "02": (4, 3), "05": (5, 4)}
+    assert ez.geschosse_im_text("Aufzugsmaschinenräume 1.UG-02.OG", etagen) == {1, 2, 3, 4}
+    assert ez.geschosse_im_text("NSHV 5.OG", etagen) == {5}
+    assert ez.geschosse_im_text("EG bis 1.OG und OG05", etagen) == {2, 3, 5}
+    assert ez.geschosse_im_text("Trafostationen", etagen) == set()
+    assert ez.medium_bauteil("KAE901UKA001WMZ001", "klt") == "kaelte"
+    assert ez.medium_bauteil("RLT901ZUA001WMZ001", "rlt") == "waerme"
+    assert ez.medium_bauteil("LH-0001", "rlt") is None
+
+
+def test_zuordnung_vorschlaege(client, em_server, monkeypatch):
+    from app import db, fluss
+    monkeypatch.setattr(fluss, "plane_abgleich", lambda gid, verzoegerung=0: None)
+    FakeEm.zaehler = ZAEHLER + KAELTE
+    gid = client.get("/api/gebaeude").json()[0]["id"]
+    gs = {k: client.post("/api/geschosse", json={"gebaeude_id": gid, "name": k, "kurz": k, "sortierung": i}).json()["id"]
+          for i, k in enumerate(["EG", "OG01", "OG02"])}
+    with db.verbindung() as conn:
+        for g, nr, name in [("OG01", "X-01-005", "Kältezentrale"), ("OG01", "X-01-010", "Trafostation"),
+                            ("EG", "X-00-020", "Aufzugsmaschinenraum"), ("OG01", "X-01-021", "Aufzugsmaschinenraum"),
+                            ("OG02", "X-02-001", "Technik")]:
+            conn.execute("INSERT INTO raeume (geschoss_id, nummer, name, x, y) VALUES (?, ?, ?, 0, 0)", (gs[g], nr, name))
+    typen = client.get("/api/typen").json()
+    zt = next(t["id"] for t in typen if t["schluessel"] == "zaehler")
+    andere = next(t["id"] for t in typen if t["schluessel"] != "zaehler")
+    anl = client.post("/api/anlagen", json={"gebaeude_id": gid, "name": "Kälteanlage", "gewerk": "klt"}).json()["id"]
+
+    def bt(kennung, g, raum, typ=zt, anlage=anl, felder=None):
+        r = client.post("/api/bauteile", json={"kennung": kennung, "name": kennung, "typ_id": typ, "geschoss_id": gs[g],
+                                               "x": 0, "y": 0, "raum": raum, "zugang": "frei", "anlage_id": anlage,
+                                               "felder": felder or {}})
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    h = bt("KAE901KKS001WMZ001", "OG01", "X-01-005", felder={"EM-Zähler": "Kälte Einspeisung"})
+    a = bt("KAE901UKA001WMZ001", "OG01", "X-01-005")
+    b = bt("KAE901UKA002WMZ001", "OG01", "X-01-005")
+    c = bt("ZAE901LST002KMZ013", "OG02", "X-2-1", anlage=None)
+    w = bt("WSA901KWL001KWZ001", "OG01", "X-01-005", anlage=None)
+    u1 = bt("U1", "OG01", "X-01-010", typ=andere)
+    u2 = bt("U2", "EG", "X-00-020", typ=andere)
+    u3 = bt("U3", "OG01", "X-01-021", typ=andere)
+    for von, zu in [(h, a), (h, b), (a, u1), (b, u2), (b, u3)]:
+        assert client.post("/api/verknuepfungen", json={"von_id": von, "zu_id": zu}).status_code == 201
+
+    d = client.get("/api/em/zuordnung", params={"gebaeude_id": gid}).json()
+    e = {x["em"]["id"]: x for x in d["offen"]}
+    assert KV not in e and K0 not in e                                # virtuell bzw. schon zugeordnet
+    assert d["em_mit_bauteil"] == 1 and d["kandidaten"] == 4          # a, b, c, w (h hat EM)
+    assert e[K1]["vorschlag"] == a and e[K1]["sicher"] and e[K1]["medium"] == "kaelte"
+    g1 = " | ".join(e[K1]["kandidaten"][0]["gruende"])
+    assert "trafostation" in g1 and "OG01" in g1 and "gleicher Raum" in g1 and "KAE901KKS001WMZ001" in g1
+    assert e[K2]["vorschlag"] == b and e[K2]["sicher"] and e[K2]["kandidaten"][1]["bauteil_id"] == a
+    assert e[K3]["vorschlag"] == c and any("Zählernummer KMZ013" in g for g in e[K3]["kandidaten"][0]["gruende"])
+    assert e[K4]["vorschlag"] is None and e[K4]["kandidaten"] == []
+    assert all(k["bauteil_id"] != w for x in d["offen"] if x["medium"] == "kaelte" for k in x["kandidaten"])
+    assert d["sicher"] == 3 and {x["em"]["id"] for x in d["offen"][:3]} == {K1, K2, K3}   # sichere zuerst
+
+    # übernommen (Feld am Bauteil) → fällt aus den offenen heraus, b ist kein Kandidat mehr
+    v = client.get(f"/api/bauteile/{b}").json()
+    assert client.patch(f"/api/bauteile/{b}", json={"version": v["version"], "felder": {"EM-Zähler": KAELTE[3]["name"]}}).status_code == 200
+    d2 = client.get("/api/em/zuordnung", params={"gebaeude_id": gid}).json()
+    e2 = {x["em"]["id"]: x for x in d2["offen"]}
+    assert K2 not in e2 and d2["em_mit_bauteil"] == 2 and e2[K1]["vorschlag"] == a
+    assert client.get("/api/em/zuordnung", params={"gebaeude_id": 999}).status_code == 404

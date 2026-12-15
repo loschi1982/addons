@@ -431,6 +431,26 @@ Minuten dauern; solange steht dort „Werte werden geholt (x von y)“. Ist der 
 nicht erreichbar, läuft der Gebäudenavigator ohne die Werte weiter. Der Status steht unter
 **Verwaltung → Geschosse & Pläne → Verknüpfungen aus dem Netz**.
 
+### EM-Zähler zuordnen
+**Verwaltung → EM-Zähler** (nur mit eingerichtetem Energiemanager) listet die EM-Zähler, die
+noch an keinem Bauteil hängen, und schlägt je Zähler einen Plan-Zähler gleichen Mediums vor
+(Wärme, Kälte, Wasser, Strom), der selbst noch keinen EM-Zähler hat. Das hilft, wenn
+Energiemanager und Pläne verschieden nummerieren – etwa der EM nach der Zähleranlage
+(`X03010-ZAE901LST005KMZ007`) und der Plan nach der versorgten Anlage (`KAE901KKS001WMZ001`).
+Bewertet werden:
+- der **Standort-Text** des EM-Zählers (z. B. „Trafostationen 3.OG“) gegen Raumnamen,
+  Bauteile und Anlagen **hinter** dem Plan-Zähler (über die „versorgt“-Verknüpfungen bis zum
+  nächsten Zähler) und am Zähler selbst – seltene Begriffe zählen mehr als häufige,
+- die **Geschosse** im Standort-Text („2.UG-04.OG“) gegen die Geschosse dahinter,
+- der **Raum** im EM-Namen gegen den Raum des Plan-Zählers,
+- eine **gleiche Zählernummer** (KMZ013) bei anders aufgeschalteten Zählern einer Zähleranlage,
+- der **EM-Elternzähler**, wenn er im Netz vor dem Plan-Zähler liegt.
+
+Jeder Vorschlag zeigt seine Gründe und Punkte, die Auswahlliste die Alternativen. **Sicher**
+heißt: deutlich mehr Punkte als der nächstbeste Kandidat. **Übernehmen** trägt den EM-Namen in
+das Feld **EM-Zähler** des Bauteils ein (mit Historie, wie beim Bearbeiten); „Alle sicheren
+übernehmen“ macht das für alle sicheren auf einmal. Ohne Klick wird nichts geschrieben.
+
 ## Schema und Fließrichtung
 Grundlage sind die „versorgt“-Verknüpfungen zwischen Bauteilen. Daraus entsteht ohne
 Zeichnen ein Fließschema; im Plan erscheinen dieselben Verbindungen als Pfeile.

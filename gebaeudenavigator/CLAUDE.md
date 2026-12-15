@@ -32,6 +32,7 @@ gebaeudenavigator/
 │   ├── db.py models.py kennung.py jobs.py aks_katalog.py aks_import.py netz.py
 │   ├── fluss.py       # Fließrichtung, automatische „versorgt“-Verknüpfungen, Zählerbereiche
 │   ├── em.py          # Energiemanager-Client (Login, Zählerbaum, Zeitreihen, Cache)
+│   ├── em_zuordnung.py # Vorschläge EM-Zähler ↔ Zähler-Bauteil (Standort-Text, Bauteile dahinter, Raum, Nummer)
 │   ├── gewerke.py     # Gewerke nach DIN 276: Liste, Medium/Planart/KG → Gewerk, Rangfolge je Bauteil
 │   ├── hoehen.py      # Deckenspiegel: OKFF-Vorschläge je Geschoss, Deckenhöhe (Plan-Ebenen, Bauteile an der Decke)
 │   ├── geraete.py     # Elektrogeräte als Plan-Objekte: Stromkreis → Verteiler-Bauteil, Suche, Karte
@@ -618,6 +619,24 @@ gebaeudenavigator/
     Lokal (6 Geschosse mit Starkstrom): 35 Schränke, 184 am Symbol, 876 neue Bauteile; in OG07 32 von 91 Symbolen belegt.
     **Zähler: keine** in den GA-Plänen (weder AKS noch Block noch Text) – Zähler kommen aus dem EM.
 
+35. **EM-Zähler zuordnen** (0.21.1, keine Migration, Rico: „anhand der dahinterliegenden Bauteile oder versorgenden
+    Anlagen zuordnen, im EM gibt es Beschreibungen“). Abgleich EPH: EM-Namen = Ort + AKS der **Zähleranlage**
+    (ZAE…LST…WMZnnn, Nummer durchs Haus), Pläne meist AKS der **versorgten Anlage** (RLT…ZUA…WMZ001, KAE…KKS…WMZ001) –
+    gleiche AKS nur bei wenigen; Raum allein ist mehrdeutig (Zentralen mit vielen Zählern je Raum). Die „Beschreibung“
+    im EM ist das Feld `location` (zweite Zeile im EM-Zählerbaum, z. B. „Aufzugsräume 2.UG-04.OG“) – kommt
+    schon über `/meters/tree` (`em.zaehler_liste` `ort`); `display_name`/`notes` liefert der Baum nicht (bräuchte
+    `/api/v1/meters`). `em_zuordnung.vorschlaege`: Paare (EM-Zähler ohne Bauteil, nicht virtuell) × (Zähler-Bauteil ohne
+    EM-Treffer) gleichen Mediums (EM-Art; Plan: letzte AKS-Stufe, WMZ in Kälteanlage = Kälte, sonst Gewerk; rlt/msr ohne
+    Kürzel = Wärme oder Kälte mit −1). Punkte: Wörter aus Standort + Klartext des Namens (Stamm = 7 Buchstaben,
+    Ort-Codes/Zahlen raus) gegen Raumnamen/Namen/Typen/Anlagen am Zähler und **dahinter** (`versorgt` bis zum nächsten
+    Zähler, max. 3000), je Wort 3 × (1 − log df / log n) je Medium, höchstens 6; Wörter der EM-Eltern halb; Geschosse
+    im Text (`2.UG-04.OG`, `EG bis 2.OG`, `OG03`) gegen Geschosse dahinter 3 × Jaccard, keine Überschneidung −1; Raum aus
+    dem EM-Namen (`aus_stlb`) +3 (gleicher Bereich+Etage +0,5); gleiche Zählernummer bei Kennung `Z..nnn…` +4; EM-Elternzähler
+    (zugeordnet) liegt im Netz davor +3. Ab 3 Punkten Vorschlag, global nach Punkten je Bauteil/EM einmal; „sicher“ ab
+    6 Punkten und 2,5 Abstand. Verwaltung → **EM-Zähler** (nur mit EM): Tabelle mit Gründen, Alternativen, Übernehmen =
+    Bauteil-PATCH des Felds (Historie, Abgleich), „Alle sicheren übernehmen“. `/api/em/liste` liefert jetzt auch
+    `standort`, `eltern_id`, `virtuell`.
+
 ## Entwicklung (lokal, Windows)
 ```bash
 PY=/c/Users/rico.loschwitz/tools/gn-venv/Scripts/python.exe
@@ -729,5 +748,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.20.1 Grundrisse auf die Außenhaut zugeschnitten (Detailschnitte neben dem Plan fallen weg), auf HA (d26ad30)
 - [x] 0.21.0 Gebäudeautomation: Themen-Ebenen KG 480, lesbare GA-Symbole, Schaltschränke als Bauteile, GA-Etiketten aufs
       Symbol; lokal mit 6 EPH-GA-Plänen geprüft (PC + Handy). Zähler: keine in den GA-Plänen
-- [ ] EPH-GA-Pläne (28) auf HA hochladen, AKS-Import GA (Vorschau prüfen)
+- [x] EPH-GA-Pläne auf HA (2026-12-15, 0.21.0): 28 Pläne als tga-msr (14 min, = lokal), AKS-Import 55 Anlagen,
+      372 Teilanlagen, 1924 Bauteile (115 Schaltschränke, 14 E90; 731 Etiketten am Symbol), 38 Typen neu
+- [x] EM-Zähler auf HA (2026-12-15): 144 von 295 zugeordnet (Strom 104, Wasser 22, Wärme 12, Kälte 6 – die 18 Wärme/Kälte
+      über gleiche AKS); 0.21.1 Zuordnungsvorschläge für den Rest (Verwaltung → EM-Zähler)
 - [ ] Danach: HA-Live-Werte, Offline

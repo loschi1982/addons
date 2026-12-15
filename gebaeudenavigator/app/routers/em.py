@@ -1,5 +1,5 @@
 """Energiemanager: Status, Zählerliste (Auswahl im Formular), Kennzahlen je Zähler-Bauteil,
-Zählerschema (Baum aus EM-Zählerbaum + Zählern im Leitungsnetz)."""
+Zählerschema (Baum aus EM-Zählerbaum + Zählern im Leitungsnetz), Zuordnungsvorschläge EM ↔ Bauteil."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from datetime import date
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse
 
-from .. import db, em, fluss, netz
+from .. import db, em, em_zuordnung, fluss, netz
 
 router = APIRouter(prefix="/api/em")
 
@@ -91,7 +91,9 @@ def status():
 
 @router.get("/liste")
 def liste():
-    return [_kurz(m) for m in sorted(_liste(), key=lambda m: m["name"])]
+    """Alle EM-Zähler (Auswahl im Formular) mit Standort-Text, Elternzähler und „virtuell“."""
+    return [{**_kurz(m), "standort": m.get("ort", ""), "eltern_id": m.get("eltern_id"), "virtuell": m.get("virtuell", False)}
+            for m in sorted(_liste(), key=lambda m: m["name"])]
 
 
 def _vorfahren(treffer: dict[int, dict], nach_id: dict[str, dict]) -> dict[str, dict]:
@@ -230,6 +232,18 @@ def schema(gebaeude_id: int = Query(...), medium: str | None = None):
         n.pop("netz_eltern", None)
     return {"medium": bereiche["medium"], "medien": bereiche["medien"], "em": em_info,
             "knoten": sorted(knoten.values(), key=lambda n: (n["kennung"] or "", n["name"] or ""))}
+
+
+@router.get("/zuordnung")
+def zuordnung(gebaeude_id: int = Query(...)):
+    """Vorschläge für EM-Zähler ohne Bauteil (Standort-Text, Räume/Anlagen dahinter, Raum, Nummer,
+    Elternzähler) – nur lesend; übernommen wird im Browser per Bauteil-PATCH (Feld „EM-Zähler“)."""
+    liste = _liste()
+    treffer, _ = _zuordnung(gebaeude_id, liste)
+    with db.verbindung() as conn:
+        if conn.execute("SELECT 1 FROM gebaeude WHERE id=?", (gebaeude_id,)).fetchone() is None:
+            raise HTTPException(404, "Gebäude nicht gefunden.")
+        return em_zuordnung.vorschlaege(conn, gebaeude_id, liste, treffer)
 
 
 @router.get("/zaehler/{bauteil_id}")
