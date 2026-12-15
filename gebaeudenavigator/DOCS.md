@@ -273,6 +273,10 @@ ist sie aus, weil sie dann zu keinem Geschoss passt.
     angeben, sonst schneidet die Fläche quer darüber.
   - `elemente`: Fassadenelemente als senkrechte Rechtecke von (x0, y0) bis (x1, y1), Höhe
     z0 … z1; `name`, `typ` und `bereich` (Nutzungsbereich) sind frei.
+- **Zuschnitt der Grundrisse**: Sobald es eine Außenhaut gibt, fällt in den Architektur-Grundrissen alles
+  weg, was mehr als 3 m außerhalb der Dachkante liegt – Detailschnitte, Ansichten und Legenden, die im
+  Plan neben dem Grundriss gezeichnet sind und sonst in 3D als Wandstücke herumstehen. Das gilt in 2D und
+  3D und unabhängig davon, ob die Ebene Außenhaut zu sehen ist; die Bodenplatte schrumpft mit.
 - **Höhenpunkte** lassen sich in der Verwaltung einzeln ergänzen und löschen (aufklappbare
   Liste im Abschnitt Außenhaut), etwa wenn die Dachfläche an einer Stelle nicht stimmt.
 - **Auf Dach** (Haken in der Geschosstabelle): die Plan-Ebenen, Geräte und Bauteile dieses

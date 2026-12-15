@@ -589,6 +589,12 @@ gebaeudenavigator/
     Fassade/Elementtyp/Nutzungsbereich); „schon übernommen“ = Bauteil im Geschoss ≤ 0,5 m mit „fassade“ im Namen.
     **Falle**: der Hinweis „noch kein Plan“ (`#leer`) lag über der ganzen Bühne und schluckte jedes Antippen – auch
     „Bauteil setzen“ in Geschossen ohne Grundriss (Dachaufsicht) → `pointer-events: none`.
+    **Zuschnitt** (0.20.1, Rico: Detailschnitte neben dem Grundriss, z. B. EPH-OG12, standen in 3D als Wandfragmente
+    herum, liegen auf denselben Wand-Layern; „können entfallen“, kein Schalter): `viewer.setzePlan` behält von
+    Architektur-Strecken/-Dreiecken nur die mit einem Punkt in `huelle.innen` (Kantenring + 3 m, Maske 0,5 m,
+    zeilenweise gerade-ungerade + Abstand zur Kante); `e.bbox` (Bodenplatte, Einpassen, TGA-Rahmen) wird auf den
+    Maskenrahmen beschnitten. `hatPlan` vergleicht `e.schnitt` (Stand der Hülle) → neue/gelöschte Hülle baut die
+    Grundrisse beim nächsten `ladePlaene` neu. Nur im Browser, die Plandaten bleiben vollständig.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -696,6 +702,7 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.18.0 Höhen aus Deckenspiegeln (Planart, OKFF-Vorschläge, Plan-Ebenen und Bauteile an der Decke, Migration v10)
 - [x] 0.19.0 Elektrogeräte als Plan-Objekte mit Stromkreis → Verteiler (Migration v11), Karten Gerät/Stromkreis/UV
 - [x] 0.20.0 Außenhaut: Fassade, Dachfläche (Delaunay), Fassadenelemente als Bauteile, Geschosse „auf dem Dach“
-      (Migration v12); lokal mit der EPH-Hülle geprüft (PC + Handy)
+      (Migration v12); lokal mit der EPH-Hülle geprüft (PC + Handy); auf HA installiert (2026-12-15, 9bb3de2)
+- [x] 0.20.1 Grundrisse auf die Außenhaut zugeschnitten (Detailschnitte neben dem Plan fallen weg)
 - [ ] Gebäudeautomation (480): Themen-Ebenen, Zähler
 - [ ] Danach: HA-Live-Werte, Offline

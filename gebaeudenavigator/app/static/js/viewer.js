@@ -269,7 +269,13 @@ export class Viewer {
 
   hatPlan(geschossId, hash) {
     const e = this.ebenen.get(geschossId);
-    return !!(e && e.hash === hash);
+    return !!(e && e.hash === hash && e.schnitt === this._schnittSchluessel());
+  }
+
+  // Grundrisse werden auf die Außenhaut zugeschnitten (wenn es eine gibt): Stand, mit dem ein Plan gebaut wurde.
+  // Neue oder gelöschte Außenhaut → hatPlan false → main.js ladePlaene baut die Grundrisse neu.
+  _schnittSchluessel() {
+    return this.dach ? this.dach.stand : '';
   }
 
   hatIrgendeinPlan() {
@@ -290,14 +296,23 @@ export class Viewer {
     if (!e || !g) return;
     this._entsorge(e, false);
     e.hash = hash;
+    e.schnitt = this._schnittSchluessel();
     e.bbox = daten.header.bbox;
+    // Zuschnitt: Teile ganz außerhalb der Außenhaut (Detailschnitte, Legenden neben dem Grundriss) fallen weg
+    const d = e.schnitt ? this.dach : null;
+    const innen = d ? (x, y) => d.innen(x, y) : null;
+    if (d && e.bbox) {
+      const r = d.zuschnittRahmen(), b = e.bbox;
+      const s = [Math.max(b[0], r[0]), Math.max(b[1], r[1]), Math.min(b[2], r[2]), Math.min(b[3], r[3])];
+      if (s[0] < s[2] && s[1] < s[3]) e.bbox = s;
+    }
 
     const sammle = { wand: [[], []], linie: [[], []], detail: [[], []] };
     for (const gr of daten.header.gruppen) {
       const ziel = sammle[gr.rolle];
       if (!ziel) continue;
-      if (gr.sn) ziel[0].push(daten.seg.subarray(gr.s0 * 4, (gr.s0 + gr.sn) * 4));
-      if (gr.tn) ziel[1].push(daten.tri.subarray(gr.t0 * 6, (gr.t0 + gr.tn) * 6));
+      if (gr.sn) ziel[0].push(schneide(daten.seg.subarray(gr.s0 * 4, (gr.s0 + gr.sn) * 4), 4, innen));
+      if (gr.tn) ziel[1].push(schneide(daten.tri.subarray(gr.t0 * 6, (gr.t0 + gr.tn) * 6), 6, innen));
     }
     const mat = (m) => { e.materialien.push(m); return m; };
     const t = {};
@@ -862,6 +877,19 @@ export class Viewer {
 }
 
 // --- Geometrie-Bausteine ----------------------------------------------------
+
+// Strecken (schritt 4) bzw. Dreiecke (schritt 6) behalten, von denen ein Punkt `innen` liegt; ohne Prüfung alle
+function schneide(werte, schritt, innen) {
+  if (!innen) return werte;
+  const out = new Float32Array(werte.length);
+  let n = 0;
+  for (let s = 0; s < werte.length; s += schritt) {
+    let drin = false;
+    for (let k = s; k < s + schritt && !drin; k += 2) drin = innen(werte[k], werte[k + 1]);
+    if (drin) { out.set(werte.subarray(s, s + schritt), n); n += schritt; }
+  }
+  return n === werte.length ? werte : out.slice(0, n);
+}
 
 function verbinde(teile) {
   const n = teile.reduce((s, t) => s + t.length, 0);

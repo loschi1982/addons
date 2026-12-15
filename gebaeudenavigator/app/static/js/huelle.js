@@ -5,6 +5,8 @@
 // Bauteile auf diese Fläche: Höhe = dach(x, y) statt Geschosshöhe.
 
 const ZELLE = 4;   // m – Rasterweite des Index
+const RAND_ZUSCHNITT = 3;   // m – so weit darf ein Grundriss über die Dachkante hinausragen (Zuschnitt)
+const ZELLE_MASKE = 0.5;    // m – Rasterweite der Zuschnitt-Maske
 
 export class Huelle {
   constructor(daten) {
@@ -71,6 +73,59 @@ export class Huelle {
       if (d < bestD) { bestD = d; best = pz; }
     }
     return bestD < 15 * 15 ? best : null;
+  }
+
+  // Liegt (x, y) in der Draufsicht innerhalb der Dachkante oder höchstens RAND_ZUSCHNITT daneben?
+  // (Zuschnitt der Grundrisse: Detailschnitte und Legenden neben dem Plan fallen weg)
+  innen(x, y) {
+    const m = this._maske || (this._maske = this._baueMaske());
+    const i = Math.floor((x - m.x0) / ZELLE_MASKE), j = Math.floor((y - m.y0) / ZELLE_MASKE);
+    return i >= 0 && j >= 0 && i < m.nx && j < m.ny && m.feld[j * m.nx + i] === 1;
+  }
+
+  // Rahmen der Zuschnitt-Maske [x0, y0, x1, y1]
+  zuschnittRahmen() {
+    const m = this._maske || (this._maske = this._baueMaske());
+    return [m.x0, m.y0, m.x0 + m.nx * ZELLE_MASKE, m.y0 + m.ny * ZELLE_MASKE];
+  }
+
+  _baueMaske() {
+    const k = this.daten.kante, r = RAND_ZUSCHNITT, Z = ZELLE_MASKE;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of k) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    x0 -= r; y0 -= r; x1 += r; y1 += r;
+    const nx = Math.ceil((x1 - x0) / Z), ny = Math.ceil((y1 - y0) / Z);
+    const feld = new Uint8Array(nx * ny);
+    // innen: zeilenweise Schnittpunkte mit der Kante (gerade-ungerade), Zellmitte zählt
+    for (let j = 0; j < ny; j++) {
+      const y = y0 + (j + 0.5) * Z;
+      const xs = [];
+      for (let a = 0; a < k.length; a++) {
+        const p = k[a], q = k[(a + 1) % k.length];
+        if ((p[1] > y) !== (q[1] > y)) xs.push(p[0] + ((y - p[1]) * (q[0] - p[0])) / (q[1] - p[1]));
+      }
+      xs.sort((a, b) => a - b);
+      for (let s = 0; s + 1 < xs.length; s += 2) {
+        const ia = Math.max(0, Math.ceil((xs[s] - x0) / Z - 0.5)), ib = Math.min(nx - 1, Math.floor((xs[s + 1] - x0) / Z - 0.5));
+        for (let i = ia; i <= ib; i++) feld[j * nx + i] = 1;
+      }
+    }
+    // Rand: Zellen, deren Mitte höchstens r von einer Kantenstrecke entfernt ist
+    for (let a = 0; a < k.length; a++) {
+      const [px, py] = k[a], [qx, qy] = k[(a + 1) % k.length];
+      const dx = qx - px, dy = qy - py, l2 = dx * dx + dy * dy || 1;
+      const ia = Math.max(0, Math.floor((Math.min(px, qx) - r - x0) / Z)), ib = Math.min(nx - 1, Math.floor((Math.max(px, qx) + r - x0) / Z));
+      const ja = Math.max(0, Math.floor((Math.min(py, qy) - r - y0) / Z)), jb = Math.min(ny - 1, Math.floor((Math.max(py, qy) + r - y0) / Z));
+      for (let j = ja; j <= jb; j++) {
+        const cy = y0 + (j + 0.5) * Z;
+        for (let i = ia; i <= ib; i++) {
+          const cx = x0 + (i + 0.5) * Z;
+          const t = Math.max(0, Math.min(1, ((cx - px) * dx + (cy - py) * dy) / l2));
+          if ((cx - px - t * dx) ** 2 + (cy - py - t * dy) ** 2 <= r * r) feld[j * nx + i] = 1;
+        }
+      }
+    }
+    return { x0, y0, nx, ny, feld };
   }
 
   // Mitte eines Fassadenelements, ein Stück nach innen versetzt (dort steht das Bauteil)
