@@ -386,9 +386,25 @@ CREATE INDEX ix_geraet_kreise_verteiler ON geraet_kreise(verteiler);
 """
 
 
+#: v12: Außenhaut je Gebäude (Dachkante, Höhenpunkte der Dachfläche, Fassadenelemente – JSON aus dem Import,
+#: ``huelle.py``) und Geschosse „auf der Dachfläche“ (Plan-Ebenen, Geräte und Bauteile folgen dem Dach).
+_V12 = """
+CREATE TABLE huelle (
+    gebaeude_id   INTEGER PRIMARY KEY REFERENCES gebaeude(id) ON DELETE CASCADE,
+    daten         TEXT NOT NULL,
+    stand         TEXT NOT NULL,
+    geaendert_von TEXT,
+    geaendert_am  TEXT NOT NULL
+);
+ALTER TABLE geschosse ADD COLUMN auf_dach INTEGER NOT NULL DEFAULT 0;
+INSERT OR IGNORE INTO bauteiltypen (schluessel, name, gewerk, symbol, farbe, felder, sortierung)
+VALUES ('fassade', 'Fassadenelement / Fenster', 'bau', 'F', '#6f8aa1', '["Fassade", "Elementtyp", "Nutzungsbereich"]', 96);
+"""
+
+
 def migrationen() -> list[str]:
     """Liste der Migrationsskripte; Index i hebt von Version i auf i+1."""
-    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5, _v6(), _v7(), _v8(), _V9, _V10, _V11]
+    return [_V1 + _seed_v1(), _V2, _V3, _V4, _V5, _v6(), _v7(), _v8(), _V9, _V10, _V11, _V12]
 
 
 def jetzt() -> str:

@@ -13,6 +13,7 @@ import { oeffneSchema } from './schema.js';
 import { kurzEm } from './em.js';
 import { zeigeZaehlerschema } from './zaehlerschema.js';
 import { zeigeLegende, schliesseLegende } from './legende.js';
+import { Huelle } from './huelle.js';
 
 // --- Zustand ------------------------------------------------------------------
 
@@ -25,6 +26,7 @@ const GEBAEUDE_EBENEN = [
   ['details', 'Möblierung', 'Möbel, Sanitärobjekte, Sitze … (Layer-Rolle „Detail“)'],
   ['raeume', 'Raumnummern', 'Raumnummern im 2D-Plan'],
   ['tueren', 'Türnummern', 'Türnummern im 2D-Plan (beim Hineinzoomen)'],
+  ['huelle', 'Außenhaut', 'Fassade und Dachfläche in 3D – Fassadenelemente lassen sich antippen'],
 ];
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -56,6 +58,7 @@ const z = {
   geraete: new Map(),
   geraeteFarben: {},         // KG-Ebene -> Farbe
   geraetAuswahl: null,
+  elementAuswahl: null,      // gewähltes Fassadenelement (Index in der Außenhaut)
   geraeteHervor: null,       // {titel, liste, ids:Set, uv, linien} – Stromkreis bzw. alle Geräte einer UV
   deepLink: null,
   kette: null,
@@ -126,6 +129,7 @@ const app = {
     }
     viewer.setzeGeschosse(z.geschosse);
     viewer.setzeAktiv(z.aktivGeschoss);
+    await ladeHuelle();
     zeichneGeschossLeiste();
     zeigeLeer();
     overlay.baueMarker();
@@ -200,7 +204,7 @@ const app = {
     }
     if (b.geschoss_id !== z.aktivGeschoss) app.waehleGeschoss(b.geschoss_id);
     z.auswahl = id;
-    if (fliegen) viewer.fliegeZu(b.x, b.y, viewer.hoehe(b.geschoss_id) + (b.z || 0));
+    if (fliegen) viewer.fliegeZu(b.x, b.y, overlay.weltHoehe(b));
     overlay.aktualisiere();
     setTimeout(() => overlay.pulsiere(id), fliegen ? 500 : 0);
     panel.zeigeBauteil(id);
@@ -260,7 +264,7 @@ const app = {
     z.auswahl = null;
     z.tuerAuswahl = null;
     z.geraetAuswahl = id;
-    if (fliegen) viewer.fliegeZu(d.x, d.y, viewer.hoehe(d.geschoss_id) + (d.z ?? 0), { naheM: 10 });
+    if (fliegen) viewer.fliegeZu(d.x, d.y, viewer.bodenHoehe(d.geschoss_id, d.x, d.y) + (d.z ?? 0), { naheM: 10 });
     overlay.aktualisiere();
     panel.zeigeGeraet(d);
   },
@@ -307,7 +311,7 @@ const app = {
       app.waehleGeschoss(geschosse[0]);
     }
     const xs = punkte.map((p) => p.x), ys = punkte.map((p) => p.y);
-    const hs = punkte.map((p) => viewer.hoehe(p.geschoss_id) + (p.z || 0));
+    const hs = punkte.map((p) => viewer.bodenHoehe(p.geschoss_id, p.x, p.y) + (p.z || 0));
     const mitte = (w) => (Math.min(...w) + Math.max(...w)) / 2;
     const spanne = (w) => Math.max(...w) - Math.min(...w);
     viewer.fliegeZu(mitte(xs), mitte(ys), mitte(hs), { naheM: Math.max(spanne(xs), spanne(ys), spanne(hs)) * 1.2 + 10, exakt: true });
@@ -335,6 +339,46 @@ const app = {
     panel.formular(null, {
       name: d.name, geschoss_id: d.geschoss_id, x: round(d.x), y: round(d.y), z: round(d.z ?? 1.0),
       raum: naechsterRaum(d.geschoss_id, d.x, d.y, 8)?.nummer || '', felder,
+    });
+  },
+
+  // --- Außenhaut: Fassadenelemente ------------------------------------------------
+
+  zeigeFassadenelement(index) {
+    const h = viewer.dach;
+    const e = h?.elemente[index];
+    if (!e) return;
+    z.auswahl = null;
+    z.tuerAuswahl = null;
+    z.geraetAuswahl = null;
+    z.elementAuswahl = index;
+    viewer.hebeElementHervor(index);
+    overlay.aktualisiere();
+    panel.zeigeFassadenelement(e, app.elementLage(e));
+  },
+
+  // Geschoss, Lage und Höhe über dem Boden, an der ein Bauteil für das Element stünde (etwas hinter der Fassade)
+  elementLage(e) {
+    const m = viewer.dach.elementMitte(e);
+    const kandidaten = z.geschosse.filter((g) => !g.auf_dach && g.hoehe_m <= m.z + 0.5);
+    const g = kandidaten.length ? kandidaten.reduce((a, b) => (b.hoehe_m > a.hoehe_m ? b : a)) : z.geschosse[0];
+    return { geschoss: g, x: m.x, y: m.y, z: g ? m.z - g.hoehe_m : m.z };
+  },
+
+  uebernehmeFassadenelement(e) {
+    const l = app.elementLage(e);
+    if (!l.geschoss) return;
+    if (l.geschoss.id !== z.aktivGeschoss) app.waehleGeschoss(l.geschoss.id);
+    z.vorschau = { x: l.x, y: l.y, geschoss_id: l.geschoss.id };
+    overlay.aktualisiere();
+    const felder = { Fassade: e.name || '' };
+    if (e.typ) felder.Elementtyp = e.typ;
+    if (e.bereich) felder.Nutzungsbereich = e.bereich;
+    const typ = [...z.typen.values()].find((x) => x.schluessel === 'fassade');
+    panel.formular(null, {
+      name: ['Fassadenelement', e.typ, e.name].filter(Boolean).join(' '), typ_id: typ?.id, geschoss_id: l.geschoss.id,
+      x: round(l.x), y: round(l.y), z: round(Math.max(0, l.z)),
+      raum: naechsterRaum(l.geschoss.id, l.x, l.y, 8)?.nummer || '', felder,
     });
   },
 
@@ -386,6 +430,7 @@ const app = {
     z.auswahl = null;
     z.tuerAuswahl = null;
     z.geraetAuswahl = null;
+    if (z.elementAuswahl != null) { z.elementAuswahl = null; viewer.hebeElementHervor(null); }
     z.geraeteHervor = null;
     z.kette = null;
     z.hervorgehoben = null;
@@ -520,7 +565,7 @@ const app = {
       app.waehleGeschoss(geschosse[0]);
     }
     const xs = liste.map((b) => b.x), ys = liste.map((b) => b.y);
-    const hs = liste.map((b) => viewer.hoehe(b.geschoss_id) + (b.z || 0));
+    const hs = liste.map((b) => overlay.weltHoehe(b));
     const mitte = (w) => (Math.min(...w) + Math.max(...w)) / 2;
     const spanne = (w) => Math.max(...w) - Math.min(...w);
     const naheM = Math.max(spanne(xs), spanne(ys), spanne(hs)) * 1.2 + 12;
@@ -729,6 +774,22 @@ overlay = new Overlay(viewer, z, {
 
 // --- Pläne laden ----------------------------------------------------------
 
+// Außenhaut des Gebäudes (Fassade, Dach, Fassadenelemente) – nur bei geändertem Stand neu laden
+async function ladeHuelle() {
+  const k = z.gebaeude?.huelle;
+  const gid = z.gebaeude?.id;
+  if (!k) { if (viewer.dach) viewer.setzeHuelle(null); return; }
+  if (viewer.dach && viewer.dach.stand === k.stand && viewer.dach.gebaeude === gid) return;
+  try {
+    const d = await api.get(`/api/huelle${api.qs({ gebaeude_id: gid })}`);
+    if (z.gebaeude?.id !== gid) return;
+    const h = new Huelle(d);
+    h.gebaeude = gid;
+    z.elementAuswahl = null;
+    viewer.setzeHuelle(h);
+  } catch (e) { fehler(e); }
+}
+
 async function ladePlaene() {
   const reihenfolge = [...z.geschosse].sort((a, b) => (a.id === z.aktivGeschoss ? -1 : b.id === z.aktivGeschoss ? 1 : 0));
   let ersterPlan = !viewer.hatIrgendeinPlan();
@@ -779,7 +840,8 @@ function wendeEbenenAn() {
   const mit = (praefix) => new Set([...aus].filter((k) => k.startsWith(praefix)).map((k) => k.slice(praefix.length)));
   z.filter.raeume = !aus.has('geb:raeume');
   z.filter.tueren = !aus.has('geb:tueren');
-  viewer.setzeGebaeudeEbenen({ waende: !aus.has('geb:waende'), grundriss: !aus.has('geb:grundriss'), details: !aus.has('geb:details') });
+  viewer.setzeGebaeudeEbenen({ waende: !aus.has('geb:waende'), grundriss: !aus.has('geb:grundriss'), details: !aus.has('geb:details'),
+    huelle: !aus.has('geb:huelle') });
   const gewerkeAus = new Set([...z.gewerke.map((g) => g.schluessel), ...mit('gew:')].filter((g) => !leitungenAn(g)));
   viewer.setzeLeitungsFilter({ an: true, aus: mit('med:'), gewerkeAus, alle: z.leitungenAlle });
   $('#btn-ebenen').classList.toggle('angepasst', aus.size > 0 || z.optionen.andereBauteile || !z.filter.ausserBetrieb);
@@ -1135,7 +1197,9 @@ function zeichneEbenen() {
   };
 
   const gebaeude = el('section', { class: 'ebenen-gruppe' }, el('h4', { text: 'Gebäude' }),
-    el('div', { class: 'ebenen-liste zweispaltig' }, GEBAEUDE_EBENEN.map(([k, text, titel]) => haken(`geb:${k}`, text, { titel }))));
+    el('div', { class: 'ebenen-liste zweispaltig' }, GEBAEUDE_EBENEN
+      .filter(([k]) => k !== 'huelle' || z.gebaeude?.huelle)
+      .map(([k, text, titel]) => haken(`geb:${k}`, text, { titel }))));
 
   // Teilschalter Bauteile/Leitungen (je Gewerk und für alle); gesperrt, wenn das Ganze aus ist
   const teilSchalter = (schluessel, text, { gesperrt = false, an = !aus.has(schluessel), titel = null } = {}) => {
@@ -1281,6 +1345,9 @@ function naechsterRaum(geschossId, x, y, maxM = 12) {
 async function tippen(cx, cy) {
   const a = z.aktion;
   if (!a) {
+    // Fassadenelement der Außenhaut angetippt (nur 3D, Hülle sichtbar)
+    const i = viewer.elementBei(cx, cy);
+    if (i !== null) { app.zeigeFassadenelement(i); return; }
     if (z.kette) app.setzeKette(null);
     return;
   }

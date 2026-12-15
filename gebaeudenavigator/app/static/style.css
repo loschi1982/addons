@@ -286,8 +286,10 @@ svg { fill: currentColor; }
 .leer {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 12px; text-align: center; padding: 24px; color: var(--grau);
+  pointer-events: none;   /* Tippen geht durch zur Bühne (Bauteil setzen, Außenhaut) */
 }
 .leer strong { color: var(--text); font-size: 17px; }
+.leer button { pointer-events: auto; }
 
 /* Panel (rechts am PC, unten am Handy) ------------------------------------- */
 #panel {

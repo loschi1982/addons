@@ -7,7 +7,7 @@ import unicodedata
 
 from fastapi import APIRouter, HTTPException
 
-from .. import db, geraete, gewerke
+from .. import db, geraete, gewerke, huelle
 from .bauteile import bauteil_kurz, verknuepfungen_liste
 from .legenden import legende_kurz
 
@@ -87,6 +87,9 @@ def szene(gebaeude_id: int | None = None):
         legenden = [legende_kurz(r) for r in conn.execute(
             "SELECT * FROM legenden WHERE gebaeude_id=? AND status='fertig' ORDER BY titel, id", (gid,))]
         verknuepfungen = verknuepfungen_liste(conn, gid)
+        # Außenhaut nur als Kurzform – die Geometrie lädt der Browser bei geändertem Stand (/api/huelle)
+        h = huelle.lade(conn, gid)
+        geb["huelle"] = huelle.zusammenfassung(h) if h else None
     return {
         "gebaeude": geb, "alle_gebaeude": alle_gebaeude, "geschosse": geschosse,
         "typen": typen, "anlagen": anlagen, "bauteile": bauteile, "raeume": raeume, "tueren": tueren,

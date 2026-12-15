@@ -128,8 +128,10 @@ def geschoss_neu(daten: models.GeschossNeu, _: Benutzer = Depends(bearbeiter)):
         ).fetchone():
             raise HTTPException(409, f"Geschoss „{daten.kurz}“ gibt es schon.")
         cur = conn.execute(
-            "INSERT INTO geschosse (gebaeude_id, name, kurz, sortierung, hoehe_m, geschosshoehe_m) VALUES (?,?,?,?,?,?)",
-            (daten.gebaeude_id, daten.name, daten.kurz, daten.sortierung, daten.hoehe_m, daten.geschosshoehe_m),
+            "INSERT INTO geschosse (gebaeude_id, name, kurz, sortierung, hoehe_m, geschosshoehe_m, auf_dach) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (daten.gebaeude_id, daten.name, daten.kurz, daten.sortierung, daten.hoehe_m, daten.geschosshoehe_m,
+             int(daten.auf_dach)),
         )
         return dict(conn.execute("SELECT * FROM geschosse WHERE id=?", (cur.lastrowid,)).fetchone())
 

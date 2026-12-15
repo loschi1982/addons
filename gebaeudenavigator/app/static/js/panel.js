@@ -560,6 +560,40 @@ export class Panel {
     );
   }
 
+  // --- Fassadenelemente (Außenhaut) ---------------------------------------------
+
+  zeigeFassadenelement(e, lage) {
+    const g = lage.geschoss;
+    const breite = Math.hypot(e.x1 - e.x0, e.y1 - e.y0);
+    // schon übernommen? Bauteil im selben Geschoss ≤ 0,5 m von der Stelle, an der es stünde
+    const bauteil = [...this.z.bauteile.values()].find((b) => b.geschoss_id === g?.id
+      && Math.hypot(b.x - lage.x, b.y - lage.y) <= 0.5 && /fassade/i.test(b.name));
+    const r = g ? this.app.raumBei(g.id, lage.x, lage.y) : null;
+    const eig = [
+      ['Fassade', e.name || '–'],
+      e.typ ? ['Elementtyp', e.typ] : null,
+      e.bereich ? ['Nutzungsbereich', e.bereich] : null,
+      ['Breite', `${zahl(breite)} m`],
+      ['Höhe', `${zahl(e.z0)} … ${zahl(e.z1)} m (${zahl(e.z1 - e.z0)} m hoch)`],
+      ['Geschoss', g ? `${g.kurz} – ${g.name}` : '–'],
+      ['Raum (nächster)', r ? el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); this.app.zeigeRaum(r.nummer, r.geschoss_id); } },
+        `${r.nummer}${r.name ? ` (${r.name})` : ''}`) : '–'],
+    ].filter(Boolean);
+    this.zeige(
+      el('div', { class: 'kopfzeile' }, el('span', { class: 'typ-punkt', style: { '--farbe': '#6f8aa1' } }, 'F'),
+        el('div', {}, el('div', { class: 'kennung-gross', text: e.typ ? `Fassadenelement ${e.typ}` : 'Fassadenelement' }),
+          el('div', { class: 'unterzeile', text: ['Außenhaut', e.name].filter(Boolean).join(' · ') }))),
+      el('dl', { class: 'eigenschaften' }, eig.map(([k, w]) => [el('dt', { text: k }), el('dd', {}, w)])),
+      el('p', { class: 'hinweistext', text: 'Höhen wie die Geschosshöhen (relativ zum Bezug des Gebäudes).' }),
+      el('div', { class: 'knoepfe' },
+        bauteil
+          ? el('button', { class: 'knopf primaer', type: 'button', onclick: () => this.app.zeigeBauteil(bauteil.id) }, 'Bauteil öffnen')
+          : (this.darf && g ? el('button', { class: 'knopf', type: 'button', onclick: () => this.app.uebernehmeFassadenelement(e) }, 'Als Bauteil übernehmen') : null)),
+      bauteil ? el('p', { class: 'hinweistext', text: `Schon als Bauteil übernommen: ${bauteil.kennung} – ${bauteil.name}` })
+        : el('p', { class: 'hinweistext', text: 'Als Bauteil bekommt das Element eine eigene Karte mit Fotos, Zugang, QR-Etikett und Verknüpfungen (Pin knapp hinter der Fassade im Geschoss).' }),
+    );
+  }
+
   // --- Elektrogeräte (aus dem Plan) -------------------------------------------
 
   // Verweis auf das UV-Bauteil eines Stromkreises (oder Hinweis, wenn es keins gibt)

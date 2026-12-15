@@ -44,6 +44,7 @@ export async function api(pfad, { methode = 'GET', json, form, signal } = {}) {
 export const get = (p) => api(p);
 export const post = (p, json) => api(p, { methode: 'POST', json });
 export const patch = (p, json) => api(p, { methode: 'PATCH', json });
+export const put = (p, json) => api(p, { methode: 'PUT', json });
 export const del = (p) => api(p, { methode: 'DELETE' });
 
 export function qs(obj) {

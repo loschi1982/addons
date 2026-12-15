@@ -60,6 +60,7 @@ class GeschossNeu(BaseModel):
     sortierung: int = 0
     hoehe_m: float = Field(default=0.0, ge=-50, le=200)
     geschosshoehe_m: float = Field(default=3.5, gt=0.5, le=40)
+    auf_dach: bool = False
 
 
 class GeschossAenderung(BaseModel):
@@ -68,6 +69,8 @@ class GeschossAenderung(BaseModel):
     sortierung: Optional[int] = None
     hoehe_m: Optional[float] = Field(default=None, ge=-50, le=200)
     geschosshoehe_m: Optional[float] = Field(default=None, gt=0.5, le=40)
+    #: Plan-Ebenen, Geräte und Bauteile liegen auf der Dachfläche der Außenhaut (``huelle.py``)
+    auf_dach: Optional[bool] = None
 
 
 class PlanAenderung(BaseModel):

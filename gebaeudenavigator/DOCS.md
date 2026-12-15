@@ -243,6 +243,48 @@ Sicherheitsbeleuchtung, 45x …); Kennzeichnungs- und Datenblöcke zählen nicht
   umwandeln** – vorher wurden die Geräte nicht gelesen. Die Anzahl steht danach am Plan
   (**Geräte n**).
 
+## Außenhaut (Fassade und Dach)
+Ein Gebäude kann eine **Außenhaut** bekommen: Fassade, Dachfläche und Fassadenelemente
+(Fenster, Paneele). In 3D steht sie halb durchsichtig um die Geschosse; **Ebenen → Gebäude →
+Außenhaut** schaltet sie ein und aus. Oben wird sie über dem höchsten sichtbaren Geschoss
+abgeschnitten, damit man von oben in das gewählte Geschoss sieht. Ist ein Geschoss „auf dem
+Dach“ zu sehen, erscheint die ganze Hülle. Mit **Abstand** (Geschosse auseinandergezogen)
+ist sie aus, weil sie dann zu keinem Geschoss passt.
+
+- **Einlesen**: unter **Verwaltung → Geschosse & Pläne → Außenhaut** eine JSON-Datei hochladen
+  (ersetzt die vorhandene nach Rückfrage). Alle Lagen in Gebäudekoordinaten (Meter, wie die
+  Position eines Bauteils), Höhen relativ wie die Geschosshöhen:
+  ```json
+  {
+    "format": "gn-huelle-1",
+    "quelle": "Fassadenansichten 2024",
+    "unten": 0,
+    "kante": [[-20, -10, 10], [20, -10, 10], [20, 10, 10], [-20, 10, 10]],
+    "punkte": [{"name": "First 1", "x": -15, "y": 0, "z": 15},
+               {"name": "First 2", "x": 15, "y": 0, "z": 15}],
+    "elemente": [{"x0": -20, "y0": -10, "x1": -18, "y1": -10, "z0": 3, "z1": 6,
+                  "name": "Süd 1", "typ": "F1", "bereich": "Büro"}]
+  }
+  ```
+  - `kante`: Dachrand (Traufe/Attika) als Ring [x, y, Höhe], mindestens 3 Punkte. Die
+    Fassade läuft senkrecht von `unten` (sonst vom tiefsten Geschoss) bis zu dieser Kante.
+  - `punkte`: Höhenpunkte auf dem Dach (First, Kehlen, Tiefpunkte). Zwischen Kante und
+    Punkten wird die Fläche aus Dreiecken gebildet. **Grate und Firste als Punktreihe**
+    angeben, sonst schneidet die Fläche quer darüber.
+  - `elemente`: Fassadenelemente als senkrechte Rechtecke von (x0, y0) bis (x1, y1), Höhe
+    z0 … z1; `name`, `typ` und `bereich` (Nutzungsbereich) sind frei.
+- **Höhenpunkte** lassen sich in der Verwaltung einzeln ergänzen und löschen (aufklappbare
+  Liste im Abschnitt Außenhaut), etwa wenn die Dachfläche an einer Stelle nicht stimmt.
+- **Auf Dach** (Haken in der Geschosstabelle): die Plan-Ebenen, Geräte und Bauteile dieses
+  Geschosses liegen in 3D auf der Dachfläche statt auf einer festen Höhe – für die
+  Dachaufsicht eines Hauses mit schrägem oder gewölbtem Dach. In 2D ändert sich nichts.
+- **Fassadenelement antippen** (3D) öffnet seine Karte: Fassade, Elementtyp,
+  Nutzungsbereich, Breite, Höhe, das Geschoss dahinter und der nächste Raum. **Als Bauteil
+  übernehmen** legt ein Bauteil vom Typ **Fassadenelement / Fenster** an. Der Pin steht knapp
+  hinter der Fassade in dem Geschoss, in dem die Mitte des Elements liegt. Name und die
+  Felder Fassade, Elementtyp und Nutzungsbereich sind vorbelegt. Danach zeigt die Karte des
+  Elements **Bauteil öffnen**.
+
 ## Bereich hinter einem Bauteil (Zählerbereich, Strang)
 Aus den Rohren aller TGA-Pläne setzt der Gebäudenavigator ein zusammenhängendes
 **Leitungsnetz über alle Geschosse** zusammen (je Medium). Damit lässt sich zu einem
@@ -402,7 +444,8 @@ Zeichnen ein Fließschema; im Plan erscheinen dieselben Verbindungen als Pfeile.
   die anderen nur als blasse Wände. Am Handy öffnet der Knopf mit dem Geschossnamen
   (z. B. **OG07 ▾**) dieselbe Liste; am PC klappt er die Leiste ein und aus.
 - **Ebenen** (Knopf rechts oben) schaltet ein und aus, was zu sehen ist:
-  - **Gebäude**: Wände, Grundriss, Möblierung, Raum- und Türnummern.
+  - **Gebäude**: Wände, Grundriss, Möblierung, Raum- und Türnummern, Außenhaut (wenn
+    eingelesen, siehe oben).
   - **Gewerke** nach DIN 276 (Sanitär, Heizung, Lüftung, Kälte, Elektro, …): der Haken vor dem
     Namen schaltet das ganze Gewerk, darunter getrennt **Bauteile** (die Pins) und **Leitungen**.
     **Alle:** Bauteile / Leitungen schaltet sie für alle Gewerke auf einmal – z. B. alle Pins

@@ -10,6 +10,9 @@
 //     sichtbaren Geschossen, sonst nur im gewählten); solange sie sichtbar sind, tritt der
 //     Grundriss zurück. In 3D in echter Höhe über dem Fußboden (aus dem Plan), in 2D flach
 //   - eine Netz-Ebene über allem: „Bereich dahinter“ bzw. die Zählerbereiche (je Zähler eine Farbe)
+// Außenhaut (setzeHuelle, nur 3D): Fassade bis zur Dachkante, Dachfläche, Fassadenelemente (antippbar) –
+// über dem höchsten sichtbaren Geschoss abgeschnitten. Geschosse mit `auf_dach` folgen der Dachfläche
+// (Plan-Ebenen, Geräte, Pins: bodenHoehe).
 // Ebenen (Fenster „Ebenen“): Gebäude (Wände, Grundriss, Details) und Leitungen je Gewerk/Medium
 // lassen sich einzeln ausblenden (setzeGebaeudeEbenen, setzeLeitungsFilter).
 // Gerendert wird nur bei Änderungen (Akku am Handy).
@@ -24,6 +27,7 @@ const FARBE = {
   hintergrund: 0xeef0f3, linie: 0x2f3742, detail: 0x9aa3ae, flaeche: 0xcdd6e0,
   wand: 0xdcd6cc, kappe: 0x3a3f47, boden: 0xffffff,
   linieBlass: 0xbcc3cb, detailBlass: 0xdde1e6, tgaLinie: 0x56606b, tgaDetail: 0xa7b0ba,
+  dach: 0x8fa3b5, fassade: 0xb9d3e6, traufe: 0x3d4b59, element: 0x6f8aa1, elementWahl: 0xd6008f,
 };
 const HOEHE_LEITUNG = 0.04;     // über Grundrisslinien (0,02), damit sie obenauf liegen (2D, ohne Höhe)
 const FLACH = 1e-4;             // 2D: Leitungshöhen so weit gestaucht, dass alles auf HOEHE_LEITUNG liegt
@@ -68,7 +72,7 @@ export class Viewer {
     this.spreizung = 0;                    // zusätzlicher Abstand je Geschoss in 3D (m)
     // TGA-Leitungen: Schalter, ausgeblendete Medien und Gewerke, 3D alle sichtbaren Geschosse
     this.leitungen = { an: true, aus: new Set(), gewerkeAus: new Set(), alle: true };
-    this.gebaeude = { waende: true, grundriss: true, details: true };   // Ebene „Gebäude“
+    this.gebaeude = { waende: true, grundriss: true, details: true, huelle: true };   // Ebene „Gebäude“
     this.netz = { da: false, an: true };   // Netzbereich geladen / eingeschaltet
     this.aktiv = null;
     this.bbox = null;                      // [minx, miny, maxx, maxy] in Gebäudekoordinaten
@@ -76,6 +80,10 @@ export class Viewer {
     this._flug = null;
     this._verdeckt = [0, 0];              // vom Panel verdeckt: [rechts, unten] in px
     this._verdecktAnim = null;
+    this.dach = null;                      // Huelle (huelle.js) – Dachfläche für Geschosse `auf_dach`
+    this.huelleObj = null;                 // three-Objekte der Außenhaut
+    this.renderer.localClippingEnabled = true;
+    this._schnitt = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6);   // schneidet die Hülle oben ab
 
     this.setzeModus('3d', false);
     new ResizeObserver(() => this.groesse()).observe(canvas.parentElement);
@@ -103,6 +111,7 @@ export class Viewer {
       for (const t of e.tga.values()) for (const { o } of t.objekte) if (o.material.isLineMaterial) yield o.material;
       for (const o of e.netz?.objekte || []) yield o.material;
     }
+    if (this.huelleObj?.wahl) yield this.huelleObj.wahl.material;
   }
 
   // Panel überdeckt rechts bzw. unten einen Teil der Bühne: die Bildmitte (Ziel
@@ -180,11 +189,19 @@ export class Viewer {
   }
 
   setzeAktiv(geschossId) {
-    const vorher = this.aktiv != null && this._index(this.aktiv) >= 0 ? this.hoehe(this.aktiv) : null;
+    const vorher = this.aktiv != null && this._index(this.aktiv) >= 0 ? this.blickHoehe(this.aktiv) : null;
     this.aktiv = geschossId;
     this.aktualisiereDarstellung();
     // 3D: Kamera fährt mit auf die Höhe des neuen Geschosses (Blickwinkel bleibt)
-    if (vorher !== null && this.modus === '3d' && this.steuerung) this._hebe(this.hoehe(geschossId) - vorher);
+    if (vorher !== null && this.modus === '3d' && this.steuerung) this._hebe(this.blickHoehe(geschossId) - vorher);
+  }
+
+  // Höhe, auf die die Kamera blickt: bei Geschossen auf dem Dach (3D) die mittlere Dachhöhe
+  blickHoehe(geschossId) {
+    const h = this.hoehe(geschossId);
+    const g = this.geschosse[this._index(geschossId)];
+    if (this.modus !== '3d' || !this.dach || !g?.auf_dach) return h;
+    return h + this.dach.zMitte - g.hoehe_m;
   }
 
   _hebe(d) {
@@ -238,7 +255,13 @@ export class Viewer {
       if (!this.ebenen.has(g.id)) {
         const gruppe = new THREE.Group();
         this.scene.add(gruppe);
-        this.ebenen.set(g.id, { gruppe, teile: {}, materialien: [], hash: null, tga: new Map() });
+        this.ebenen.set(g.id, { gruppe, teile: {}, materialien: [], hash: null, tga: new Map(), aufDach: !!g.auf_dach });
+      }
+      const e = this.ebenen.get(g.id);
+      // „auf der Dachfläche“ umgeschaltet: Plan-Ebenen neu bauen lassen (main.js lädt bei anderem Hash)
+      if (e.aufDach !== !!g.auf_dach) {
+        e.aufDach = !!g.auf_dach;
+        for (const t of e.tga.values()) t.hash = null;
       }
     }
     this.aktualisiereDarstellung();
@@ -329,6 +352,15 @@ export class Viewer {
     this._entsorgeLeitungen(e, planId);
     const gruppe = new THREE.Group();
     const eintrag = { hash, gruppe, objekte: [], medien: daten.header.medien || {}, gewerk };
+    // Geschoss auf der Dachfläche: Linien ohne eigene Höhe liegen auf dem Dach (Höhe je Punkt);
+    // Daten merken, damit eine neue Außenhaut sie neu legen kann
+    const g = this.geschosse.find((x) => x.id === geschossId);
+    let aufDach = null;
+    if (g?.auf_dach) {
+      eintrag.quelle = { daten, optionen: { gewerk, medienGewerk } };
+      const d = this.dach;
+      if (d) aufDach = (x, y) => { const h = d.hoeheOderRand(x, y); return h === null ? 0 : h - g.hoehe_m; };
+    }
     const gewerkVon = (medium) => (medium && medienGewerk[medium]) || gewerk;
     const nachMedium = new Map(), sonst = { linie: [], detail: [] };
     for (const gr of daten.header.gruppen) {
@@ -346,7 +378,7 @@ export class Viewer {
     // Die Gruppe wird in 2D gestaucht (aktualisiereDarstellung): dort liegt alles auf
     // HOEHE_LEITUNG, in 3D jede Leitung auf ihrer Höhe aus dem Plan (ohne Höhe: HOEHE_LEITUNG).
     const neu = (seg, farbe, y, medium) => {
-      const o = linienObjekt(verbinde(seg), y, new THREE.LineBasicMaterial({ color: farbe }));
+      const o = linienObjekt(verbinde(seg), y, new THREE.LineBasicMaterial({ color: farbe }), aufDach);
       if (!o) return;
       o.renderOrder = 2;
       gruppe.add(o);
@@ -357,7 +389,7 @@ export class Viewer {
     for (const [medium, { seg, z }] of nachMedium) {
       const o = breiteLinien(verbinde(seg), verbinde(z), HOEHE_LEITUNG, new LineMaterial({
         color: new THREE.Color(eintrag.medien[medium]?.farbe || '#546e7a'), linewidth: BREITE_LEITUNG,
-      }));
+      }), aufDach);
       if (!o) continue;
       o.material.resolution.set(this.breite, this.hoehePx);
       o.renderOrder = 3;
@@ -395,9 +427,145 @@ export class Viewer {
   }
 
   // Ebene „Gebäude“: Wände (3D-Wände, Kappen, Wandlinien), Grundriss (Linien, Flächen, Boden), Details
-  setzeGebaeudeEbenen({ waende = this.gebaeude.waende, grundriss = this.gebaeude.grundriss, details = this.gebaeude.details } = {}) {
-    this.gebaeude = { waende: !!waende, grundriss: !!grundriss, details: !!details };
+  setzeGebaeudeEbenen({ waende = this.gebaeude.waende, grundriss = this.gebaeude.grundriss, details = this.gebaeude.details,
+    huelle = this.gebaeude.huelle } = {}) {
+    this.gebaeude = { waende: !!waende, grundriss: !!grundriss, details: !!details, huelle: !!huelle };
     this.aktualisiereDarstellung();
+  }
+
+  // --- Außenhaut ------------------------------------------------------------
+
+  // h: Huelle (huelle.js) oder null. Baut Fassade, Dachfläche, Traufe, Elemente; legt die Plan-Ebenen der
+  // Geschosse „auf dem Dach“ neu.
+  setzeHuelle(h) {
+    this._entsorgeHuelle();
+    this.dach = h;
+    if (h) {
+      const gruppe = new THREE.Group();
+      const mats = [];
+      const mat = (m) => { m.clippingPlanes = [this._schnitt]; mats.push(m); return m; };
+      const v = h.punkte;
+      // Dachfläche
+      const dp = new Float32Array(h.dreiecke.length * 9);
+      h.dreiecke.forEach((t, i) => t.forEach((k, j) => dp.set([v[k][0], v[k][2], -v[k][1]], i * 9 + j * 3)));
+      const dg = new THREE.BufferGeometry();
+      dg.setAttribute('position', new THREE.BufferAttribute(dp, 3));
+      dg.computeVertexNormals();
+      const dachMesh = new THREE.Mesh(dg, mat(new THREE.MeshLambertMaterial({
+        color: FARBE.dach, side: THREE.DoubleSide, transparent: true, opacity: 0.6, depthWrite: false, forceSinglePass: true })));
+      dachMesh.renderOrder = 5;
+      // Fassade: senkrecht von unten (Daten, sonst tiefstes Geschoss) bis zur Dachkante
+      const k = h.daten.kante;
+      const unten = h.unten ?? Math.min(0, ...this.geschosse.map((g) => g.hoehe_m));
+      const fp = new Float32Array(k.length * 18), lp = new Float32Array(k.length * 6);
+      k.forEach((a, i) => {
+        const b = k[(i + 1) % k.length];
+        fp.set([a[0], unten, -a[1], b[0], unten, -b[1], b[0], b[2], -b[1],
+          a[0], unten, -a[1], b[0], b[2], -b[1], a[0], a[2], -a[1]], i * 18);
+        lp.set([a[0], a[2], -a[1], b[0], b[2], -b[1]], i * 6);
+      });
+      const fg = new THREE.BufferGeometry();
+      fg.setAttribute('position', new THREE.BufferAttribute(fp, 3));
+      fg.computeVertexNormals();
+      const fassade = new THREE.Mesh(fg, mat(new THREE.MeshLambertMaterial({
+        color: FARBE.fassade, side: THREE.DoubleSide, transparent: true, opacity: 0.22, depthWrite: false, forceSinglePass: true })));
+      fassade.renderOrder = 4;
+      const lg = new THREE.BufferGeometry();
+      lg.setAttribute('position', new THREE.BufferAttribute(lp, 3));
+      const traufe = new THREE.LineSegments(lg, mat(new THREE.LineBasicMaterial({ color: FARBE.traufe })));
+      gruppe.add(fassade, dachMesh, traufe);
+      // Fassadenelemente: Umrisse + unsichtbare Flächen zum Antippen (2 Dreiecke je Element)
+      let pick = null;
+      if (h.elemente.length) {
+        const n = h.elemente.length;
+        const ep = new Float32Array(n * 24), pp = new Float32Array(n * 18);
+        h.elemente.forEach((e, i) => {
+          const a0 = [e.x0, e.z0, -e.y0], b0 = [e.x1, e.z0, -e.y1], b1 = [e.x1, e.z1, -e.y1], a1 = [e.x0, e.z1, -e.y0];
+          ep.set([...a0, ...b0, ...b0, ...b1, ...b1, ...a1, ...a1, ...a0], i * 24);
+          pp.set([...a0, ...b0, ...b1, ...a0, ...b1, ...a1], i * 18);
+        });
+        const eg = new THREE.BufferGeometry();
+        eg.setAttribute('position', new THREE.BufferAttribute(ep, 3));
+        const umriss = new THREE.LineSegments(eg, mat(new THREE.LineBasicMaterial({
+          color: FARBE.element, transparent: true, opacity: 0.55, depthWrite: false })));
+        umriss.renderOrder = 6;
+        const pg = new THREE.BufferGeometry();
+        pg.setAttribute('position', new THREE.BufferAttribute(pp, 3));
+        pick = new THREE.Mesh(pg, mat(new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, depthWrite: false })));
+        gruppe.add(umriss, pick);
+      }
+      this.scene.add(gruppe);
+      this.huelleObj = { gruppe, mats, dachMesh, pick, wahl: null };
+    }
+    // Plan-Ebenen der Geschosse auf dem Dach neu legen
+    for (const g of this.geschosse) {
+      if (!g.auf_dach) continue;
+      const e = this.ebenen.get(g.id);
+      for (const [planId, t] of [...(e?.tga || [])]) {
+        if (t.quelle) this.setzeLeitungen(g.id, planId, t.quelle.daten, t.hash, t.quelle.optionen);
+      }
+    }
+    this.aktualisiereDarstellung();
+  }
+
+  _entsorgeHuelle() {
+    const h = this.huelleObj;
+    if (!h) return;
+    h.gruppe.traverse((o) => o.geometry?.dispose());
+    for (const m of h.mats) m.dispose();
+    if (h.wahl) { h.wahl.geometry.dispose(); h.wahl.material.dispose(); }
+    this.scene.remove(h.gruppe);
+    this.huelleObj = null;
+  }
+
+  huelleSichtbar() {
+    return !!this.huelleObj && this.huelleObj.gruppe.visible;
+  }
+
+  // Höhe des Bodens an (x, y): Geschosshöhe, bei Geschossen auf dem Dach (3D) die Dachfläche
+  bodenHoehe(geschossId, x, y) {
+    const h = this.hoehe(geschossId);
+    if (this.modus !== '3d' || !this.dach) return h;
+    const g = this.geschosse[this._index(geschossId)];
+    if (!g?.auf_dach) return h;
+    const d = this.dach.hoeheOderRand(x, y);
+    return d === null ? h : h + d - g.hoehe_m;
+  }
+
+  _treffer(clientX, clientY, objekte) {
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.strahl.setFromCamera(ndc, this.kamera);
+    // abgeschnittene Teile (über dem höchsten sichtbaren Geschoss) zählen nicht
+    return this.strahl.intersectObjects(objekte.filter(Boolean), false)
+      .filter((t) => t.point.y <= this._schnitt.constant + 1e-6);
+  }
+
+  // Fassadenelement unter dem Finger (Index) oder null – nur, wenn die Außenhaut zu sehen ist
+  elementBei(clientX, clientY) {
+    const h = this.huelleObj;
+    if (!this.huelleSichtbar() || !h.pick) return null;
+    const t = this._treffer(clientX, clientY, [h.pick, h.dachMesh])[0];
+    return t && t.object === h.pick ? Math.floor(t.faceIndex / 2) : null;
+  }
+
+  // gewähltes Fassadenelement hervorheben (null = keins)
+  hebeElementHervor(index) {
+    const h = this.huelleObj;
+    if (!h) return;
+    if (h.wahl) { h.gruppe.remove(h.wahl); h.wahl.geometry.dispose(); h.wahl.material.dispose(); h.wahl = null; }
+    const e = index == null ? null : this.dach?.elemente[index];
+    if (e) {
+      const a0 = [e.x0, e.z0, -e.y0], b0 = [e.x1, e.z0, -e.y1], b1 = [e.x1, e.z1, -e.y1], a1 = [e.x0, e.z1, -e.y0];
+      const geo = new LineSegmentsGeometry();
+      geo.setPositions([...a0, ...b0, ...b0, ...b1, ...b1, ...a1, ...a1, ...a0]);
+      const m = new LineMaterial({ color: FARBE.elementWahl, linewidth: 4, depthTest: false });
+      m.resolution.set(this.breite, this.hoehePx);
+      h.wahl = new LineSegments2(geo, m);
+      h.wahl.renderOrder = 30;
+      h.gruppe.add(h.wahl);
+    }
+    this.anfordern();
   }
 
   // Zeigt dieses Geschoss gerade Leitungen? (gewähltes immer; in 3D alle sichtbaren, wenn gewünscht)
@@ -584,6 +752,18 @@ export class Viewer {
       t.linien?.material.color.setHex(sichtbar ? FARBE.linieBlass : FARBE.linie);
       t.details?.material.color.setHex(sichtbar ? FARBE.detailBlass : FARBE.detail);
     }
+    if (this.huelleObj) {
+      // nur 3D, ohne Spreizung (sonst passt sie zu keinem Geschoss); oben abgeschnitten über dem höchsten
+      // sichtbaren Geschoss – ist ein Geschoss auf dem Dach zu sehen, die ganze Hülle
+      this.huelleObj.gruppe.visible = dreiD && this.gebaeude.huelle && !this.spreizung;
+      let oben = -Infinity, dach = false;
+      for (const g of this.geschosse) {
+        if (!this.istSichtbar(g.id)) continue;
+        if (g.auf_dach) dach = true;
+        oben = Math.max(oben, g.hoehe_m + (g.geschosshoehe_m || 3.5));
+      }
+      this._schnitt.constant = dach || !Number.isFinite(oben) ? 1e6 : oben;
+    }
     this.anfordern();
   }
 
@@ -604,7 +784,7 @@ export class Viewer {
     const b = (this.modus === '2d' && e?.bbox) ? e.bbox : this.gesamtBox();
     const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
     const w = Math.max(10, b[2] - b[0]), d = Math.max(10, b[3] - b[1]);
-    const y = this.hoehe(this.aktiv);
+    const y = this.blickHoehe(this.aktiv);
     if (this.modus === '2d') {
       this.ortho.position.set(cx, y + 500, -cy);
       this.ortho.zoom = Math.min(this.breite / (PX_JE_M * w * 1.08), this.hoehePx / (PX_JE_M * d * 1.08));
@@ -655,6 +835,10 @@ export class Viewer {
   // --- Umrechnung Bildschirm <-> Gebäude ----------------------------------
 
   bodenPunkt(clientX, clientY, geschossId) {
+    if (this.modus === '3d' && this.huelleObj && this.geschosse[this._index(geschossId)]?.auf_dach) {
+      const t = this._treffer(clientX, clientY, [this.huelleObj.dachMesh])[0];
+      if (t) return { x: t.point.x, y: -t.point.z };
+    }
     const r = this.canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     this.strahl.setFromCamera(ndc, this.kamera);
@@ -689,14 +873,16 @@ function verbinde(teile) {
   return out;
 }
 
-function linienObjekt(seg, y, material) {
+// boden(x, y): Höhe des Bodens an der Stelle (Geschoss auf der Dachfläche), sonst 0
+function linienObjekt(seg, y, material, boden = null) {
   if (!seg) return null;
   const n = seg.length / 4;
   const pos = new Float32Array(n * 6);
   for (let i = 0; i < n; i++) {
     const s = i * 4, p = i * 6;
-    pos[p] = seg[s]; pos[p + 1] = y; pos[p + 2] = -seg[s + 1];
-    pos[p + 3] = seg[s + 2]; pos[p + 4] = y; pos[p + 5] = -seg[s + 3];
+    const y1 = boden ? y + boden(seg[s], seg[s + 1]) : y, y2 = boden ? y + boden(seg[s + 2], seg[s + 3]) : y;
+    pos[p] = seg[s]; pos[p + 1] = y1; pos[p + 2] = -seg[s + 1];
+    pos[p + 3] = seg[s + 2]; pos[p + 4] = y2; pos[p + 5] = -seg[s + 3];
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -725,15 +911,15 @@ function imRahmen(seg, z, bbox, rand) {
 
 // Linien mit fester Bildschirmbreite (three.js LineSegments2) – für die Leitungen.
 // z: je Segment zwei Höhen (NaN = keine -> y)
-function breiteLinien(seg, z, y, material) {
+function breiteLinien(seg, z, y, material, boden = null) {
   if (!seg) return null;
   const n = seg.length / 4;
   const pos = new Float32Array(n * 6);
-  const h = (k) => (z && Number.isFinite(z[k]) ? z[k] : y);
+  const h = (k, px, py) => (z && Number.isFinite(z[k]) ? z[k] : boden ? y + boden(px, py) : y);
   for (let i = 0; i < n; i++) {
     const s = i * 4, p = i * 6;
-    pos[p] = seg[s]; pos[p + 1] = h(i * 2); pos[p + 2] = -seg[s + 1];
-    pos[p + 3] = seg[s + 2]; pos[p + 4] = h(i * 2 + 1); pos[p + 5] = -seg[s + 3];
+    pos[p] = seg[s]; pos[p + 1] = h(i * 2, seg[s], seg[s + 1]); pos[p + 2] = -seg[s + 1];
+    pos[p + 3] = seg[s + 2]; pos[p + 4] = h(i * 2 + 1, seg[s + 2], seg[s + 3]); pos[p + 5] = -seg[s + 3];
   }
   const geo = new LineSegmentsGeometry();
   geo.setPositions(pos);

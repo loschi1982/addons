@@ -63,8 +63,9 @@ export class Overlay {
     this.aktualisiere();
   }
 
+  // auf dem Dach (Geschoss `auf_dach`, 3D) zählt z ab der Dachfläche an der Stelle
   weltHoehe(b) {
-    return this.viewer.hoehe(b.geschoss_id) + (b.z || 0);
+    return this.viewer.bodenHoehe(b.geschoss_id, b.x, b.y) + (b.z || 0);
   }
 
   aktualisiere() {
@@ -175,7 +176,7 @@ export class Overlay {
     this.geraetPos.clear();
     let n = 0;
     const zeige = (g, klasse) => {
-      const p = v.projiziere(g.x, g.y, v.hoehe(g.geschoss_id) + (dreiD ? (g.z ?? HOEHE_PLAN) : 0));
+      const p = v.projiziere(g.x, g.y, v.bodenHoehe(g.geschoss_id, g.x, g.y) + (dreiD ? (g.z ?? HOEHE_PLAN) : 0));
       if (!p || p.x < -20 || p.y < -20 || p.x > v.breite + 20 || p.y > v.hoehePx + 20) return;
       let e = this.geraetPool[n];
       if (!e) { e = el('div', { class: 'geraet', role: 'button' }); this.geraetPool.push(e); this.raumEbene.append(e); }
@@ -256,7 +257,7 @@ export class Overlay {
       }
     }
     if (z.vorschau) {
-      const p = v.projiziere(z.vorschau.x, z.vorschau.y, v.hoehe(z.vorschau.geschoss_id));
+      const p = v.projiziere(z.vorschau.x, z.vorschau.y, v.bodenHoehe(z.vorschau.geschoss_id, z.vorschau.x, z.vorschau.y));
       if (p) {
         const c = kreis(p);
         c.setAttribute('r', 10);
@@ -273,7 +274,7 @@ export class Overlay {
     if (positionen.has(id)) return positionen.get(id);
     const b = this.z.bauteile.get(id) || this.z.kette?.knoten.find((x) => x.id === id);
     if (!b || !this.viewer.istSichtbar(b.geschoss_id)) return null;
-    return this.viewer.projiziere(b.x, b.y, this.viewer.hoehe(b.geschoss_id) + (b.z || 0));
+    return this.viewer.projiziere(b.x, b.y, this.weltHoehe(b));
   }
 }
 

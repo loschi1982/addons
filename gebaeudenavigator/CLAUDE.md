@@ -35,11 +35,12 @@ gebaeudenavigator/
 │   ├── gewerke.py     # Gewerke nach DIN 276: Liste, Medium/Planart/KG → Gewerk, Rangfolge je Bauteil
 │   ├── hoehen.py      # Deckenspiegel: OKFF-Vorschläge je Geschoss, Deckenhöhe (Plan-Ebenen, Bauteile an der Decke)
 │   ├── geraete.py     # Elektrogeräte als Plan-Objekte: Stromkreis → Verteiler-Bauteil, Suche, Karte
+│   ├── huelle.py      # Außenhaut: Prüfung gn-huelle-1, Delaunay-Dachfläche, Höhenpunkte, Speicher je Gebäude
 │   ├── cad/           # dxf_lesen (Rekursion, Einheiten, Räume), layer_vorschlag, aks, medien,
 │   │                  # koten (Höhenkoten), geraete (Elektrogeräte), geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz, legende (Unterprozesse)
-│   ├── routers/       # system stamm plaene legenden hoehen geraete bauteile szene etiketten aks netz em
+│   ├── routers/       # system stamm plaene legenden hoehen geraete huelle bauteile szene etiketten aks netz em
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
-│                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck,em,zaehlerschema,legende}.js vendor/
+│                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck,em,zaehlerschema,legende,huelle}.js vendor/
 └── tests/             # conftest baut synthetische DXF (UTM-Versatz, Bulges, Blöcke, Raumstempel, XREF)
 ```
 
@@ -565,6 +566,30 @@ gebaeudenavigator/
     UV) zeigt die Geräte auf allen sichtbaren Geschossen (3D `stapel: eigene` über die betroffenen), Linien vom UV-Pin
     (`line.stromkreis`, nur beim einzelnen Stromkreis), übrige Geräte blass; „Hervorhebung aus“ im Ebenen-Fenster.
 
+33. **Außenhaut** (0.20.0, Migration v12, Rico: „Fassadenabwicklungen dazu, dann können wir die Außenhaut korrekt
+    darstellen“, „Fenster und Fassadenelemente können auch als Bauteile übernommen werden“). Tabelle `huelle` (je Gebäude
+    ein JSON `gn-huelle-1`, `stand` = sha1[:12]). **Kein DWG-Import**: die Daten entstehen außerhalb (Abwicklung und
+    Dachaufsicht ausgewertet, EPH-Datei bleibt außerhalb des Repos) und kommen als Datei über die Verwaltung
+    (`PUT /api/huelle`); Höhenpunkte einzeln (`POST`/`DELETE /api/huelle/punkte`, Löschen mit Name gegen Verrutschen → 409).
+    `huelle.pruefe`: Kante ≥ 3 Punkte (Duplikate ≤ 1 cm zusammengefasst, Schlusspunkt weg, Fläche ≥ 1 m²), Elemente z1 > z0
+    und ≥ 5 cm breit, `unten` unter der Kante, Obergrenzen `MAX_*`. Dachfläche = **Delaunay** (Bowyer-Watson in numpy,
+    Superdreieck 100× – bei 20× fehlten Randdreiecke) über Kante + Punkte, nur Dreiecke mit Schwerpunkt im Kantenring.
+    **Keine Bruchkanten** → Grate als Punktreihe angeben (sonst sackt der First zwischen zwei Punkten durch).
+    Szene liefert `gebaeude.huelle` (Zusammenfassung), der Client lädt `/api/huelle` nur bei neuem Stand (`main.js
+    ladeHuelle`). `huelle.js`: Höhe per 4-m-Raster, `hoeheOderRand` (außerhalb: nächste Kantenhöhe ≤ 15 m – Plan-Linien
+    knapp neben der Attika), `zMitte` (Median, Blickhöhe der Kamera). Viewer `setzeHuelle`: Dach (Deckkraft 0,6),
+    Fassade von `unten` (sonst tiefstes Geschoss) bis zur Kante (0,22), Traufe, Element-Umrisse + unsichtbare Pick-Fläche
+    (`colorWrite: false`). **Schnittebene** über dem höchsten sichtbaren Geschoss (sonst sieht man in 3D von oben nur die
+    Hülle), ganz, sobald ein `auf_dach`-Geschoss sichtbar ist; bei Spreizung aus. **`geschosse.auf_dach`**: Plan-Ebenen ohne
+    eigene Höhe (`linienObjekt`/`breiteLinien` mit `boden(x, y)`), Geräte und Pins (`viewer.bodenHoehe`,
+    `overlay.weltHoehe`) liegen auf der Dachfläche, `bodenPunkt` trifft das Dach, Kamera blickt auf `zMitte`
+    (`blickHoehe`). Die Leitungsdaten bleiben im Eintrag (`quelle`), damit eine neue Hülle sie neu legt.
+    **Fassadenelement antippen** (`viewer.elementBei`; liegt das Dach davor → keins): Karte; Geschoss = höchstes
+    Nicht-Dach-Geschoss mit `hoehe_m ≤ z + 0,5`, Pin 30 cm nach innen (`elementMitte`), Typ `fassade` (v12, Felder
+    Fassade/Elementtyp/Nutzungsbereich); „schon übernommen“ = Bauteil im Geschoss ≤ 0,5 m mit „fassade“ im Namen.
+    **Falle**: der Hinweis „noch kein Plan“ (`#leer`) lag über der ganzen Bühne und schluckte jedes Antippen – auch
+    „Bauteil setzen“ in Geschossen ohne Grundriss (Dachaufsicht) → `pointer-events: none`.
+
 ## Entwicklung (lokal, Windows)
 ```bash
 PY=/c/Users/rico.loschwitz/tools/gn-venv/Scripts/python.exe
@@ -670,5 +695,7 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.17.0 Legenden als Bild je Gewerk (Migration v9); lokal mit der EPH-Starkstrom-Legende geprüft (PC + Handy)
 - [x] 0.18.0 Höhen aus Deckenspiegeln (Planart, OKFF-Vorschläge, Plan-Ebenen und Bauteile an der Decke, Migration v10)
 - [x] 0.19.0 Elektrogeräte als Plan-Objekte mit Stromkreis → Verteiler (Migration v11), Karten Gerät/Stromkreis/UV
+- [x] 0.20.0 Außenhaut: Fassade, Dachfläche (Delaunay), Fassadenelemente als Bauteile, Geschosse „auf dem Dach“
+      (Migration v12); lokal mit der EPH-Hülle geprüft (PC + Handy)
 - [ ] Gebäudeautomation (480): Themen-Ebenen, Zähler
 - [ ] Danach: HA-Live-Werte, Offline

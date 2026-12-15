@@ -155,13 +155,14 @@ async function zeigeGebaeude(ziel) {
 
 async function zeigePlaene(ziel) {
   const z = app.z;
-  const [geschosse, plaene, netz, em, legenden, hoehen] = await Promise.all([
+  const [geschosse, plaene, netz, em, legenden, hoehen, huelle] = await Promise.all([
     api.get(`/api/szene${api.qs({ gebaeude_id: z.gebaeude.id })}`).then((s) => s.geschosse),
     api.get(`/api/plaene${api.qs({ gebaeude_id: z.gebaeude.id })}`),
     api.get(`/api/netz${api.qs({ gebaeude_id: z.gebaeude.id })}`).catch(() => null),
     z.info?.em_konfiguriert ? api.get('/api/em/status').catch(() => null) : Promise.resolve({ konfiguriert: false }),
     api.get(`/api/legenden${api.qs({ gebaeude_id: z.gebaeude.id })}`).catch(() => []),
     api.get(`/api/hoehen${api.qs({ gebaeude_id: z.gebaeude.id })}`).catch(() => null),
+    api.get(`/api/huelle/kurz${api.qs({ gebaeude_id: z.gebaeude.id })}`).catch(() => null),
   ]);
   if (reiter !== 'plaene') return;
 
@@ -173,12 +174,14 @@ async function zeigePlaene(ziel) {
       sortierung: el('input', { type: 'number', value: g.sortierung, step: 1 }),
       hoehe_m: el('input', { type: 'number', value: g.hoehe_m, step: 0.01 }),
       geschosshoehe_m: el('input', { type: 'number', value: g.geschosshoehe_m, step: 0.01, min: 0.6 }),
+      auf_dach: el('input', { type: 'checkbox', checked: !!g.auf_dach,
+        title: 'Plan-Ebenen, Geräte und Bauteile liegen auf der Dachfläche der Außenhaut (Höhe je Stelle)' }),
     };
     const speichern = knopf('Speichern', async () => mitSperre(speichern, async () => {
       try {
         await api.patch(`/api/geschosse/${g.id}`, {
           name: f.name.value.trim(), kurz: f.kurz.value.trim(), sortierung: Number(f.sortierung.value),
-          hoehe_m: Number(f.hoehe_m.value), geschosshoehe_m: Number(f.geschosshoehe_m.value),
+          hoehe_m: Number(f.hoehe_m.value), geschosshoehe_m: Number(f.geschosshoehe_m.value), auf_dach: f.auf_dach.checked,
         });
         geaendert = true;
         toast(`${f.kurz.value} gespeichert.`);
@@ -189,7 +192,8 @@ async function zeigePlaene(ziel) {
       try { await api.del(`/api/geschosse/${g.id}`); geaendert = true; zeigePlaene(ziel); } catch (e) { fehler(e); }
     }, 'gefahr');
     return el('tr', {}, el('td', {}, f.name), el('td', {}, f.kurz), el('td', {}, f.sortierung),
-      el('td', {}, f.hoehe_m), el('td', {}, f.geschosshoehe_m), el('td', {}, el('div', { class: 'knoepfe' }, speichern, loeschen)));
+      el('td', {}, f.hoehe_m), el('td', {}, f.geschosshoehe_m), el('td', { class: 'mitte' }, f.auf_dach),
+      el('td', {}, el('div', { class: 'knoepfe' }, speichern, loeschen)));
   });
 
   const neu = {
@@ -230,12 +234,12 @@ async function zeigePlaene(ziel) {
 
   const geschossTabelle = abschnitt('Geschosse',
     vorlage,
-    el('p', { class: 'hinweistext', text: 'Höhe = Oberkante Fertigfußboden (OKFF) in m relativ zum EG; Geschosshöhe = Wandhöhe in 3D. Sortierung bestimmt die Reihenfolge von unten nach oben.' }),
+    el('p', { class: 'hinweistext', text: 'Höhe = Oberkante Fertigfußboden (OKFF) in m relativ zum EG; Geschosshöhe = Wandhöhe in 3D. Sortierung bestimmt die Reihenfolge von unten nach oben. „Auf Dach“: das Geschoss liegt auf der Dachfläche der Außenhaut (z. B. die Dachaufsicht).' }),
     el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle' },
-      el('thead', {}, el('tr', {}, ['Name', 'Kürzel', 'Sortierung', 'Höhe OKFF (m)', 'Geschosshöhe (m)', ''].map((t) => el('th', { text: t })))),
+      el('thead', {}, el('tr', {}, ['Name', 'Kürzel', 'Sortierung', 'Höhe OKFF (m)', 'Geschosshöhe (m)', 'Auf Dach', ''].map((t) => el('th', { text: t })))),
       el('tbody', {}, zeilen,
         el('tr', {}, el('td', {}, neu.name), el('td', {}, neu.kurz), el('td', {}, neu.sortierung), el('td', {}, neu.hoehe_m),
-          el('td', {}, neu.geschosshoehe_m), el('td', {}, anlegen))))));
+          el('td', {}, neu.geschosshoehe_m), el('td', {}), el('td', {}, anlegen))))));
 
   // Pläne je Geschoss
   const planListe = geschosse.map((g) => {
@@ -276,13 +280,76 @@ async function zeigePlaene(ziel) {
   setze(ziel, geschossTabelle, abschnitt('Pläne', el('p', {
     class: 'hinweistext',
     text: 'Je Geschoss den Architektur-Grundriss hochladen (DWG bis 150 MB oder DXF). Danach unter „Layer“ festlegen, was Wand ist und was ausgeblendet wird. Alle Geschosse müssen im selben Koordinatensystem liegen. TGA-Pläne (Art „TGA …“) erscheinen nicht im Modell – aus ihnen übernimmt der Reiter „AKS-Import“ Anlagen und Bauteile.',
-  }), planListe), hoehenAbschnitt(hoehen, ziel), legendenAbschnitt(legenden, ziel), netzAbschnitt(netz, ziel),
+  }), planListe), hoehenAbschnitt(hoehen, ziel), huellenAbschnitt(huelle, ziel), legendenAbschnitt(legenden, ziel), netzAbschnitt(netz, ziel),
   verknuepfungsAbschnitt(netz, em, ziel));
 
   const laeuft = (x) => x.status === 'laeuft' || x.status === 'neu';
   if (plaene.some(laeuft) || legenden.some(laeuft) || netz?.zustand === 'laeuft') {
     abfrage = setTimeout(() => { if (reiter === 'plaene' && !$('#vollbild').hidden) zeigePlaene(ziel); }, 2500);
   }
+}
+
+// Außenhaut: Import (JSON gn-huelle-1), Zusammenfassung, Höhenpunkte der Dachfläche von Hand
+function huellenAbschnitt(k, ziel) {
+  const gid = app.z.gebaeude.id;
+  const datei = el('input', { type: 'file', accept: '.json,application/json', hidden: true });
+  const hoch = knopf(k ? 'Neue Daten importieren …' : 'Außenhaut importieren (JSON) …', () => datei.click(), k ? '' : 'primaer');
+  datei.addEventListener('change', async () => {
+    const d = datei.files[0];
+    datei.value = '';
+    if (!d) return;
+    if (k && !confirm('Die vorhandene Außenhaut wird ersetzt (auch von Hand gesetzte Höhenpunkte). Weiter?')) return;
+    try {
+      const daten = JSON.parse(await d.text());
+      const erg = await mitSperre(hoch, () => api.put(`/api/huelle${api.qs({ gebaeude_id: gid })}`, daten));
+      geaendert = true;
+      toast(`Außenhaut übernommen: ${erg.kante} Kantenpunkte, ${erg.punkte} Höhenpunkte, ${erg.elemente} Fassadenelemente.`, 'info', 6000);
+      zeigePlaene(ziel);
+    } catch (e) { fehler(e instanceof SyntaxError ? new Error('Keine gültige JSON-Datei.') : e); }
+  });
+  const loeschen = k ? knopf('Löschen', async () => {
+    if (!confirm('Außenhaut des Gebäudes löschen?')) return;
+    try { await api.del(`/api/huelle${api.qs({ gebaeude_id: gid })}`); geaendert = true; zeigePlaene(ziel); } catch (e) { fehler(e); }
+  }, 'gefahr') : null;
+  const info = k ? el('dl', { class: 'eigenschaften' },
+    [['Dachkante', `${zahl(k.kante, 0)} Punkte`], ['Höhenpunkte', zahl(k.punkte, 0)], ['Dachfläche', `${zahl(k.dreiecke, 0)} Dreiecke`],
+      ['Höhe', `${zahl(k.z_min)} … ${zahl(k.z_max)} m`], ['Fassadenelemente', zahl(k.elemente, 0)],
+      ['Quelle', k.quelle || '–'], ['Stand', `${datum(k.geaendert_am)} · ${k.geaendert_von || ''}`]]
+      .map(([a, b]) => [el('dt', { text: a }), el('dd', { text: String(b) })]))
+    : el('p', { class: 'hinweistext', text: 'Noch keine Außenhaut.' });
+  // Höhenpunkte: erst beim Aufklappen laden
+  const punkteBox = el('div', {});
+  const ladePunkte = async () => {
+    try {
+      const d = await api.get(`/api/huelle${api.qs({ gebaeude_id: gid })}`);
+      const f = { name: el('input', { type: 'text', placeholder: 'Bezeichnung', maxlength: 80 }),
+        x: el('input', { type: 'number', step: 0.01, placeholder: 'x' }), y: el('input', { type: 'number', step: 0.01, placeholder: 'y' }),
+        z: el('input', { type: 'number', step: 0.01, placeholder: 'Höhe' }) };
+      const neu = knopf('Hinzufügen', async () => mitSperre(neu, async () => {
+        const w = { name: f.name.value.trim(), x: Number(f.x.value), y: Number(f.y.value), z: Number(f.z.value) };
+        if ([f.x, f.y, f.z].some((i) => i.value === '')) { toast('x, y und Höhe angeben.', 'fehler'); return; }
+        try { await api.post(`/api/huelle/punkte${api.qs({ gebaeude_id: gid })}`, w); geaendert = true; zeigePlaene(ziel); } catch (e) { fehler(e); }
+      }), 'primaer');
+      setze(punkteBox,
+        el('p', { class: 'hinweistext', text: 'Lage in Gebäudekoordinaten (m, wie „Messen“), Höhe wie die Geschosshöhen. Grate als Punktreihe angeben – die Fläche wird zwischen den Punkten eben aufgespannt.' }),
+        el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle' },
+          el('thead', {}, el('tr', {}, ['Bezeichnung', 'x', 'y', 'Höhe', ''].map((t) => el('th', { text: t })))),
+          el('tbody', {}, d.punkte.map((p, i) => el('tr', {}, el('td', { text: p.name || '–' }), el('td', { text: zahl(p.x) }),
+            el('td', { text: zahl(p.y) }), el('td', { text: zahl(p.z) }),
+            el('td', {}, knopf('Löschen', async () => {
+              try {
+                await api.del(`/api/huelle/punkte/${i}${api.qs({ gebaeude_id: gid, name: p.name })}`);
+                geaendert = true; zeigePlaene(ziel);
+              } catch (e) { fehler(e); }
+            }, 'klein')))),
+          el('tr', {}, el('td', {}, f.name), el('td', {}, f.x), el('td', {}, f.y), el('td', {}, f.z), el('td', {}, neu))))));
+    } catch (e) { fehler(e); }
+  };
+  const details = k ? el('details', {}, el('summary', { text: `Höhenpunkte der Dachfläche (${k.punkte})` }), punkteBox) : null;
+  details?.addEventListener('toggle', () => { if (details.open && !punkteBox.childElementCount) ladePunkte(); });
+  return abschnitt('Außenhaut (Fassade und Dach)',
+    el('p', { class: 'hinweistext', text: 'Dachkante entlang der Fassade, Höhenpunkte der Dachfläche und Fassadenelemente als JSON (Format gn-huelle-1, Lagen in Gebäudekoordinaten, Höhen wie die Geschosshöhen). In 3D zu sehen als Ebene „Außenhaut“; Geschosse mit „Auf Dach“ folgen der Dachfläche.' }),
+    info, details, el('div', { class: 'knoepfe' }, hoch, loeschen, datei));
 }
 
 // Höhen aus Deckenspiegeln: OKFF-Vorschläge je Geschoss (erst auf Knopfdruck übernommen) und
