@@ -794,5 +794,7 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       über gleiche AKS); 0.21.1 Zuordnungsvorschläge für den Rest (Verwaltung → EM-Zähler), 0.21.2 Anlagennummern + Gleichstand
 - [x] 0.22.0 Zusammenhänge aus der Kennzeichnung (regelt, überwacht, schaltet ab …), MSR/Elektro hängt an keinem Rohr mehr,
       Anlagen mit Sondernummern; lokal mit den HA-Daten geprüft (PC + Handy)
-- [ ] 0.22.0 auf HA: Abgleich läuft nach dem Start von selbst; AKS-Import einmal wiederholen (Sondernummern)
+- [x] 0.22.0 auf HA (2026-12-16, 351cee7): Abgleich lief nach dem Start von selbst (53 s), AKS-Import der Sondernummern
+      25 Anlagen, 88 Teilanlagen, 546 Bauteile (jetzt 15.757); 4.212 Zusammenhänge an 5.417 Bauteilen;
+      EM-Vorschläge 61, davon 47 sicher (noch nicht übernommen)
 - [ ] Danach: HA-Live-Werte, Offline
