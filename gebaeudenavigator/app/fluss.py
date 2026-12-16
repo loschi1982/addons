@@ -20,7 +20,9 @@ dem an seinem nächsten Netzteil auch Rohre hängen (über höchstens ``TIEFE_GE
 Geräte); bei gleichem Abstand gewinnt das mit mehr Anschlüssen. Nur Erzeuger docken in
 mehrere Medien an (Durchlauferhitzer: kalt hinein, warm hinaus). Luft-Bauteile (Klappen,
 Ventilatoren, Volumenstromregler, Filter) docken nur an Luftnetze, alle anderen nie
-(``gewerke.luft_vorgabe``); nennt der Anlagenname eine Luftart, geht sie vor.
+(``gewerke.luft_vorgabe``); nennt der Anlagenname eine Luftart, geht sie vor. Elektro- und
+MSR-Bauteile (Fühler, Wächter, Schalter, Schränke, Stromzähler …) docken nirgends an
+(``gewerke.ohne_rohr``) – was sie regeln oder überwachen, steht in ``zusammenhaenge``.
 
 **Verknüpfung** „versorgt“ = nächstes angedocktes Bauteil stromauf → Bauteil (bei Rücklauf
 und Ablauf umgekehrt, also immer in Fließrichtung). **Zählerbereich** eines Zählers = die
@@ -182,13 +184,16 @@ def dock_medium(n, medium: str, b: dict) -> Andock | None:
 
 
 def andocken(netze: dict, bauteile: list[dict], typen: dict[int, dict],
-             vorgaben: dict[int, tuple[bool, str | None]] | None = None) -> dict[int, list[Andock]]:
+             vorgaben: dict[int, tuple[bool, str | None] | None] | None = None) -> dict[int, list[Andock]]:
     """Je Bauteil die Medien/Netzteile, an denen es hängt (meist genau eins).
     ``vorgaben`` (``gewerke.andock_vorgaben``): Luft-Bauteile nur an Luftnetze, andere nie;
-    bevorzugte Luftart vor dem Abstand."""
+    bevorzugte Luftart vor dem Abstand; None = Elektro-/MSR-Bauteil, hängt an keiner Leitung."""
     out: dict[int, list[Andock]] = {}
     for b in bauteile:
-        luft, luftart = (vorgaben or {}).get(b["id"], (False, None))
+        vorgabe = (vorgaben or {}).get(b["id"], (False, None))
+        if vorgabe is None:
+            continue
+        luft, luftart = vorgabe
         kand = [a for m, n in netze.items()
                 if gewerke.ist_luftnetz(m) == luft and (a := dock_medium(n, m, b)) is not None]
         if not kand:
@@ -347,6 +352,8 @@ QUELLE_NETZ, QUELLE_EM, QUELLE_PLAN = "netz", "em", "plan"
 ERSTELLER = {QUELLE_NETZ: "Leitungsnetz", QUELLE_EM: "Energiemanager", QUELLE_PLAN: "Plan (Zuleitung)"}
 #: Felder der Verteiler (``aks_import``): eigener Name und Name des einspeisenden Verteilers
 FELD_VERTEILER, FELD_EINSPEISUNG = "Verteiler", "Einspeisung von"
+#: Stand der Ableitungsregeln; erhöhen, wenn bestehende Verknüpfungen nach einem Update neu abzuleiten sind
+REGELSTAND = 2           # 2 = Elektro-/MSR-Bauteile docken nicht an, Zusammenhänge (0.22.0)
 WARTEZEIT_S = 30.0       # nach Bauteil-Änderungen so lange warten, dann neu abgleichen
 FARBEN = ("#1e88e5", "#e53935", "#43a047", "#fb8c00", "#8e24aa", "#00897b", "#c0ca33", "#d81b60",
           "#3949ab", "#6d4c41", "#00acc1", "#fdd835", "#5e35b1", "#7cb342", "#f4511e", "#546e7a")
@@ -419,7 +426,7 @@ def ermittle(gebaeude_id: int) -> Lage:
             bauteile = {r["id"]: dict(r) for r in conn.execute(
                 "SELECT id, kennung, name, typ_id, anlage_id, gewerk, geschoss_id, x, y, z, felder FROM bauteile "
                 "WHERE gebaeude_id=? AND status<>'entfernt' ORDER BY id", (gebaeude_id,))}
-            typen = {r["id"]: dict(r) for r in conn.execute("SELECT id, schluessel, name FROM bauteiltypen")}
+            typen = {r["id"]: dict(r) for r in conn.execute("SELECT id, schluessel, name, gewerk FROM bauteiltypen")}
             anlagen = {r["id"]: dict(r) for r in conn.execute(
                 "SELECT id, eltern_id, name, gewerk FROM anlagen WHERE gebaeude_id=?", (gebaeude_id,))}
             geschosse = [dict(r) for r in conn.execute(
@@ -633,6 +640,7 @@ def abgleichen(gebaeude_id: int, em_paare: list[tuple[int, int]] | None = None) 
                 d["unsicher"] += uns
         zusammenfassung = {
             "zeit": zeit, "dauer_s": round(time.time() - t0, 2), "netz_erstellt": lage.info.get("erstellt"),
+            "regelstand": REGELSTAND,
             "bauteile": len(lage.bauteile), "am_netz": len(lage.andock),
             "netz": sum(d["anzahl"] for d in je_medium.values()), "medien": je_medium,
             "em": sum(1 for v in ist.values() if v.get("quelle") == QUELLE_EM),
@@ -735,7 +743,23 @@ def plane_gewerke(verzoegerung: float = 30.0) -> None:
 
 
 def abgleich_jetzt(gebaeude_id: int) -> dict:
-    return abgleichen(gebaeude_id, em_paare(gebaeude_id))
+    from . import zusammenhaenge
+    erg = abgleichen(gebaeude_id, em_paare(gebaeude_id))
+    with db.verbindung() as conn:
+        zusammenhaenge.plan_stapel(conn, gebaeude_id)      # Pläne lesen (Zwischenspeicher), bevor die DB gesperrt ist
+        conn.execute("BEGIN IMMEDIATE")
+        erg["zusammenhaenge"] = zusammenhaenge.abgleichen(conn, gebaeude_id)
+    return erg
+
+
+def plane_regelstand(verzoegerung: float = 60.0) -> None:
+    """Nach einem Update mit geänderten Ableitungsregeln (``REGELSTAND``) alle Gebäude mit Netz, deren letzter
+    Abgleich älter ist, einmal im Hintergrund neu abgleichen."""
+    with db.verbindung() as conn:
+        for r in conn.execute("SELECT id FROM gebaeude ORDER BY id").fetchall():
+            z = zusammenfassung(conn, r["id"])
+            if z is not None and z.get("regelstand") != REGELSTAND:
+                plane_abgleich(r["id"], verzoegerung)
 
 
 def plane_abgleich(gebaeude_id: int, verzoegerung: float = WARTEZEIT_S) -> None:

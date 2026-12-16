@@ -41,6 +41,7 @@ async def lifespan(app: FastAPI):
              __version__, version, s.dwg2dxf or "nicht vorhanden", zurueck)
     if db.vorher and db.vorher < 7 <= version:
         fluss.plane_gewerke()       # bestehende DB: Gewerke aus dem Netz einmal nachtragen (v6, Kälte v7)
+    fluss.plane_regelstand()        # Update mit neuen Ableitungsregeln: Verknüpfungen einmal neu ableiten
     yield
 
 

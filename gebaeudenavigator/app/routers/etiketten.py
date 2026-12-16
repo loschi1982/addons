@@ -96,7 +96,7 @@ def etiketten(request: Request, kennungen: str, groesse_cm: float = 4.0, basis: 
     liste = [k.strip().upper() for k in kennungen.split(",") if k.strip()]
     if not liste or len(liste) > 500:
         raise HTTPException(422, "1 bis 500 Kennungen angeben.")
-    if any(not re.fullmatch(r"[A-Z0-9\-_./]{1,40}", k) for k in liste):
+    if any(not re.fullmatch(r"[A-Z0-9\-_./+]{1,40}", k) for k in liste):
         raise HTTPException(422, "Ungültige Kennung.")
 
     with db.verbindung() as conn:

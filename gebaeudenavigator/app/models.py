@@ -9,10 +9,12 @@ from pydantic import BaseModel, Field, field_validator
 from . import gewerke
 
 BauteilStatus = Literal["in_betrieb", "ausser_betrieb"]
-VerknuepfungsArt = Literal["versorgt", "gehoert_zu", "siehe_auch"]
+VerknuepfungsArt = Literal["versorgt", "gehoert_zu", "siehe_auch",
+                           # Zusammenhänge (``zusammenhaenge.ARTEN``)
+                           "regelt", "ueberwacht", "schaltet_ab", "verstellt", "begrenzt", "misst", "gruppe"]
 Rolle = Literal["wand", "linie", "detail", "aus", "leitung"]
 
-_KENNUNG_ZEICHEN = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./")
+_KENNUNG_ZEICHEN = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./+")
 
 
 def _gewerk_pruefen(v: Optional[str]) -> Optional[str]:
@@ -39,7 +41,7 @@ def _kennung_pruefen(v: Optional[str]) -> Optional[str]:
     if not v:
         return None
     if len(v) > 40 or not set(v) <= _KENNUNG_ZEICHEN:
-        raise ValueError("Kennung: nur Buchstaben, Ziffern und - _ . / (max. 40 Zeichen)")
+        raise ValueError("Kennung: nur Buchstaben, Ziffern und - _ . / + (max. 40 Zeichen)")
     return v
 
 

@@ -256,5 +256,7 @@ def test_andocken_luft_und_wasser_getrennt(monkeypatch):
     assert out[1][0].medium == "abluft"          # nächstes Luftnetz, nicht das nähere Trinkwasser
     assert out[2][0].medium == "zuluft"          # Luftart der Anlage vor dem Abstand
     assert out[3][0].medium == "twk"             # Zähler nie an einen Luftkanal
+    # Fühler, Schalter, Schränke (Vorgabe None) hängen an gar keiner Leitung
+    assert fluss.andocken(netze, bauteile, typen, {1: None, 2: None, 3: None}) == {}
     # nur ein Luftnetz in Reichweite: der Zähler bleibt ohne Andocken
     assert [a.medium for a in fluss.andocken({"zuluft": None}, bauteile[2:], typen, {3: (False, None)}).get(3, [])] == []

@@ -206,6 +206,42 @@ def test_luft_vorgabe_beim_andocken():
     assert v == {10: (True, "abluft"), 11: (False, None), 12: (True, None)}
 
 
+@pytest.mark.parametrize("typ,gewerk,kennung,felder,erwartet", [
+    ({"schluessel": "aks-tpf", "name": "Temperaturfühler"}, "klt", "", None, True),
+    ({"schluessel": "aks-dws", "name": "Druckwächter /-schalter"}, "rlt", "", None, True),
+    ({"schluessel": "aks-rbg", "name": "Raumbediengerät", "gewerk": "msr"}, None, "", None, True),
+    ({"schluessel": "aks-stm", "name": "Stellantrieb (-motor)"}, "hzg", "", None, True),
+    ({"schluessel": "aks-unv", "name": "UNV", "gewerk": "rlt"}, None, "", None, True),
+    ({"schluessel": "uv", "name": "Unterverteilung", "gewerk": "elt"}, None, "", None, True),
+    ({"schluessel": "aks-xyz", "name": "XYZ", "gewerk": "fm"}, None, "", None, True),
+    # Rohr und Kanal – auch mit Antrieb im Namen
+    ({"schluessel": "aks-rgv", "name": "Regelventil (mit mot. Stellantrieb)"}, "klt", "", None, False),
+    ({"schluessel": "aks-jsk", "name": "Jalousieklappe inkl. Endschalter"}, "rlt", "", None, False),
+    ({"schluessel": "aks-ven", "name": "Ventilator inkl Antrieb"}, "rlt", "", None, False),
+    ({"schluessel": "aks-vet", "name": "Verteilung"}, "hzg", "", None, False),
+    ({"schluessel": "schieber", "name": "Schieber / Absperrarmatur", "gewerk": "san"}, None, "", None, False),
+    # Zähler: nur Stromzähler hängen nicht am Rohr
+    ({"schluessel": "zaehler", "name": "Zähler", "gewerk": "msr"}, None, "WSA901KWL001KWZ001", {"Medium": "Kaltwasser"}, False),
+    ({"schluessel": "zaehler", "name": "Zähler", "gewerk": "msr"}, None, "NSI901UNV001ELZ001", None, True),
+    ({"schluessel": "zaehler", "name": "Zähler", "gewerk": "msr"}, None, "X-0001", {"Medium": "Strom"}, True),
+    ({"schluessel": "zaehler", "name": "Zähler", "gewerk": "msr"}, None, "X-0002", {"Medium": "Volumenstrom"}, False),
+    ({"schluessel": "zaehler", "name": "Zähler", "gewerk": "msr"}, "elt", "X-0003", None, True),
+])
+def test_ohne_rohr(typ, gewerk, kennung, felder, erwartet):
+    from app import gewerke
+    assert gewerke.ohne_rohr(typ, gewerk, kennung, felder) is erwartet
+
+
+def test_andock_vorgabe_none_fuer_msr():
+    from app import gewerke
+    typen = {1: {"schluessel": "aks-tpf", "name": "Temperaturfühler", "gewerk": "msr"},
+             2: {"schluessel": "zaehler", "name": "Zähler", "gewerk": "msr"}}
+    v = gewerke.andock_vorgaben([{"id": 1, "typ_id": 1, "kennung": "A"},
+                                 {"id": 2, "typ_id": 2, "kennung": "B", "felder": '{"Medium": "Strom"}'},
+                                 {"id": 3, "typ_id": 2, "kennung": "C", "felder": "{}"}], typen, {})
+    assert v == {1: None, 2: None, 3: (False, None)}
+
+
 def test_fernmelde_und_kostengruppen_ebenen():
     from app import gewerke
     assert gewerke.aus_kg("451") == "fm" and gewerke.aus_kg("444") == "elt" and gewerke.aus_kg("482") == "msr"

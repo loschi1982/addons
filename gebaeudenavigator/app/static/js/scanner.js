@@ -5,7 +5,7 @@
 import { el, $, setze } from './dom.js';
 import { statisch } from './api.js';
 
-const KENNUNG = /^[A-Z0-9][A-Z0-9\-_./]{0,39}$/;
+const KENNUNG = /^[A-Z0-9][A-Z0-9\-_./+]{0,39}$/;
 
 // Kennung aus QR-Inhalt: Link mit ?b=… oder blanke Kennung
 export function kennungAusText(text) {

@@ -377,7 +377,7 @@ def test_zuordnung_vorschlaege(client, em_server, monkeypatch):
     assert d["em_mit_bauteil"] == 1 and d["kandidaten"] == 4          # a, b, c, w (h hat EM)
     assert e[K1]["vorschlag"] == a and e[K1]["sicher"] and e[K1]["medium"] == "kaelte"
     g1 = " | ".join(e[K1]["kandidaten"][0]["gruende"])
-    assert "trafostation" in g1 and "OG01" in g1 and "gleicher Raum" in g1 and "KAE901KKS001WMZ001" in g1
+    assert "trafostation" in g1 and "OG01" not in g1 and "gleicher Raum" in g1 and "KAE901KKS001WMZ001" in g1
     assert e[K2]["vorschlag"] == b and e[K2]["sicher"] and e[K2]["kandidaten"][1]["bauteil_id"] == a
     assert e[K3]["vorschlag"] == c and any("Zählernummer KMZ013" in g for g in e[K3]["kandidaten"][0]["gruende"])
     assert e[K4]["vorschlag"] is None and e[K4]["kandidaten"] == []
@@ -411,10 +411,14 @@ LUEFTUNG = [
 def test_anlagen_im_text():
     from app import em_zuordnung as ez
     assert ez.anlagen_im_text("RLT905 Foyer") == [("RLT905", {"RLT905"})]
-    assert ez.anlagen_im_text("RLT95 Foyer, RLT93a") == [("RLT95", {"RLT095", "RLT905", "RLT950"}),
-                                                          ("RLT93", {"RLT093", "RLT903", "RLT930"})]
+    assert ez.anlagen_im_text("RLT95 Foyer, RLT97") == [("RLT95", {"RLT095", "RLT905", "RLT950"}),
+                                                         ("RLT97", {"RLT097", "RLT907", "RLT970"})]
+    # Sondernummern sind genau eine Anlage
+    assert ez.anlagen_im_text("Kühler RLT 93a, RLTXY9 Zul./Abl., RLT8+9") == [
+        ("RLT93a", {"RLT93A"}), ("RLTXY9", {"RLTXY9"}), ("RLT8+9", {"RLT8+9"})]
     assert [g for g, _ in ez.anlagen_im_text("RLT904/908 Technik")] == ["RLT904", "RLT908"]
-    assert ez.anlagen_im_text("EVU WMZ901, ZAE901LST001, DN15, RLTWC9, X01005") == []
+    assert ez.anlagen_im_text("EVU WMZ901, ZAE901LST001, DN15, X01005") == []
+    assert ez.anlage_code("RLTXY9ZUA001WMZ001") == "RLTXY9" and "rltxy9" not in ez.woerter("RLTXY9 Foyer")
     assert ez.anlage_code("RLT905ZUA001") == "RLT905" and ez.anlage_code("ZAE901LST001") is None
     assert ez.standort({"ort": "NULL"}) == "" and ez.standort({"ort": " Foyer "}) == "Foyer"
 
@@ -453,3 +457,54 @@ def test_zuordnung_anlage_und_gleichstand(client, em_server, monkeypatch):
     assert d["gleichstand"] == 1 and p7 not in {x["vorschlag"] for x in d["offen"]}
     liste = {m["id"]: m for m in client.get("/api/em/liste").json()}
     assert liste[R4]["standort"] == ""
+
+
+S1, S2, S3, S4, S5 = (f"44444444-0000-0000-0000-00000000000{i}" for i in "12345")
+
+
+def _em(mid, nr, art, ort, name=None):
+    return {"id": mid, "name": name or f"X01005-ZAE901LST001{nr}", "meter_number": "", "energy_type": art, "unit": "kWh",
+            "parent_meter_id": None, "location": ort, "is_virtual": False}
+
+
+def test_zuordnung_register_und_regelgruppe(client, em_server, monkeypatch):
+    """Erhitzer, Kühler, Kreislaufverbund derselben Anlage; Zähler ohne eigene Anlage erben sie aus der Regelgruppe;
+    Raum und Geschoss allein sind nie „sicher“."""
+    from app import db, fluss, zusammenhaenge
+    monkeypatch.setattr(fluss, "plane_abgleich", lambda gid, verzoegerung=0: None)
+    FakeEm.zaehler = ZAEHLER + [
+        _em(S1, "WMZ041", "heating", "RLT905 Saal 1.OG"),
+        _em(S2, "WMZ042", "heating", "RLT905 KVS Saal 1.OG"),
+        _em(S3, "KMZ043", "cooling", "RLT905 Saal 1.OG"),
+        _em(S4, "KMZ044", "cooling", "RLTXY9 Küche 2.OG", "X02001-ZAE901LST002KMZ044"),
+        _em(S5, "WMZ045", "heating", "OG03", "X03001-ZAE901LST003WMZ045"),
+    ]
+    gid = client.get("/api/gebaeude").json()[0]["id"]
+    gs = {k: client.post("/api/geschosse", json={"gebaeude_id": gid, "name": k, "kurz": k, "sortierung": i}).json()["id"]
+          for i, k in enumerate(["OG01", "OG02", "OG03"])}
+    typen = {t["schluessel"]: t["id"] for t in client.get("/api/typen").json()}
+
+    def bt(kennung, g, raum, typ="zaehler"):
+        r = client.post("/api/bauteile", json={"kennung": kennung, "name": kennung, "typ_id": typen[typ], "geschoss_id": gs[g],
+                                               "x": 0, "y": 0, "raum": raum, "zugang": "frei"})
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    erh, kuehl, kvs = (bt(f"RLT905ZUA001WMZ00{i}", "OG01", "X-01-005") for i in "123")
+    bt("RLT905ZUA001KUH001", "OG01", "X-01-005", "sonstiges")
+    fremd = bt("ZAE901LST002KMZ001", "OG02", "X-02-001")             # Zähler der Zähleranlage …
+    ukg = bt("RLTXY9UMK001UKG001", "OG02", "X-02-001", "sonstiges")  # … misst laut Plan diesen Umluftkühler
+    nur_ort = bt("WVA901HZK001WMZ001", "OG03", "X-03-001")
+    with db.verbindung() as conn:
+        zusammenhaenge.abgleichen(conn, gid)
+    client.post("/api/verknuepfungen", json={"von_id": fremd, "zu_id": ukg, "art": "misst"})
+
+    e = {x["em"]["id"]: x for x in client.get("/api/em/zuordnung", params={"gebaeude_id": gid}).json()["offen"]}
+    assert (e[S1]["vorschlag"], e[S2]["vorschlag"], e[S3]["vorschlag"]) == (erh, kvs, kuehl)
+    assert e[S1]["sicher"] and e[S2]["sicher"] and e[S3]["sicher"]
+    assert "Register 003 Kreislaufverbund" in e[S2]["kandidaten"][0]["gruende"]
+    k3 = next(k for k in e[S1]["kandidaten"] if k["bauteil_id"] == kvs)
+    assert "anderes Register 003 Kreislaufverbund" in k3["gruende"]
+    assert kuehl not in {k["bauteil_id"] for k in e[S1]["kandidaten"]}                  # Kühler misst Kälte
+    assert e[S4]["vorschlag"] == fremd and e[S4]["sicher"] and "Anlage RLTXY9" in e[S4]["kandidaten"][0]["gruende"]
+    assert e[S5]["kandidaten"][0]["bauteil_id"] == nur_ort and not e[S5]["sicher"]      # nur Raum + Geschoss

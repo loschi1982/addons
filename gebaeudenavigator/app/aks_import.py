@@ -489,6 +489,9 @@ class Import:
         kg = kat_a[1] if kat_a else ""
         name = f"{teile[0]} {kat_a[0]}".strip() if kat_a else teile[0]
         aid = self._anlage(teile[0], None, name, kg, "anlagen")
+        if not normgerecht(teile[0]):
+            self.warne(f"{teile[0]}: Nummer „{teile[0][3:]}“ entspricht nicht dem AKS-Schema "
+                       "(drei Ziffern) – so übernommen.", ("nr", teile[0]))
         self._baum(teile[:1])
         if bis >= 2:
             t_code = teile[1][:3]

@@ -103,6 +103,16 @@ def test_aks_zerlegen():
     assert [etage_von_geschoss(k) for k in ("UG02", "EG", "EG00", "OG07", "1OG", "DG")] == ["U2", "00", "00", "07", None, None]
     assert stufen("WSA005KWL002KWZ003") == ["WSA005", "KWL002", "KWZ003"]
     assert stufen("WSA02") == []
+    # Sondernummern: zwei Buchstaben + Ziffer, Buchstabe + zwei Ziffern, Kleinbuchstabe, zwei Geräte, O statt 0
+    assert aus_kennzeichnung(dict(zip(_KENNZ, ["X", "01", "010", "RLT", "XY9", "ZUA", "001", "VEN", "1"])))[0] == "RLTXY9ZUA001VEN001"
+    assert aus_kennzeichnung({"ANL": "RLT", "AN": "93a", "TEI": "ABK", "TN": "001"})[0] == "RLT93AABK001"
+    assert aus_kennzeichnung({"ANL": "RLT", "AN": "8+9"})[0] == "RLT8+9"
+    assert aus_kennzeichnung({"ANL": "RLT", "AN": "XO1", "TEI": "UMK", "TN": "001"})[0] == "RLTX01UMK001"
+    assert aus_kennzeichnung({"ANL": "WVA", "AN": "901", "TEI": "VOL", "TN": "H01"})[0] == "WVA901VOLH01"
+    assert aus_stlb("X0112bRLTXY9ZUA001PUM001") == ("RLTXY9ZUA001PUM001", "X-01-12b")
+    assert aus_stlb("X01123RLT93aZUA001PUM001") == ("RLT93AZUA001PUM001", "X-01-123")
+    assert stufen("RLTXY9ZUA001PUM001") == ["RLTXY9", "ZUA001", "PUM001"] and stufen("RLT8+9ZUA001") == ["RLT8+9", "ZUA001"]
+    assert aus_kennzeichnung({"ANL": "RLT", "AN": "..."})[0] == "" == aus_kennzeichnung({"ANL": "RLT", "AN": "XYZ"})[0]
     assert ort_schluessel("A-03-021") == ort_schluessel("a-3-21") == ("A", "03", "21")
     assert ort_schluessel("EG-101") is None
 
@@ -561,3 +571,46 @@ def test_ga_schaltschraenke_und_symbole(client, test_dxf, tmp_path):
     # erneuter Import: nichts doppelt
     v = client.post("/api/aks/vorschau", json={"gebaeude_id": 1}).json()
     assert v["zahlen"]["bauteile"] == {"unveraendert": 5}
+
+
+def test_import_sondernummern_und_zusammenhaenge(client, test_dxf, tmp_path):
+    """Anlagen mit Sondernummer kommen mit und werden gemeldet; ein Etiketten-Stapel wird zur Verknüpfung, die nur
+    in der Bauteilkarte steht."""
+    gid = client.post("/api/geschosse", json={"gebaeude_id": 1, "name": "Erdgeschoss", "kurz": "EG"}).json()["id"]
+    _plan(client, gid, test_dxf, "architektur")
+    pfad = tmp_path / "rlt.dxf"
+    baue_test_dxf(pfad, einheit_mm=True, mit_xref=False)
+    doc = ezdxf.readfile(pfad)
+    msp = doc.modelspace()
+    kb = doc.blocks.new("OBJEKTBLOCK")
+    for i, t in enumerate(_KENNZ):
+        kb.add_attdef(t, (0, -i * 100))
+    for x, y, werte in [
+        (4.0, 4.00, ["011", "RLT", "XY9", "UMK", "001", "UKG", "001"]),          # Stapel: Umluftkühler …
+        (4.0, 3.85, ["011", "KAE", "901", "UKA", "001", "RGV", "007"]),          # … und sein Kühlventil
+        (4.0, 3.70, ["011", "AMS", "9O1", "SPS", "001", "RBG", "001"]),          # Raumbediengerät; „9O1“ ist keine Nummer
+        (8.0, 4.00, ["012", "RLT", "XO1", "ABA", "001", "VEN", "001"]),          # Buchstabe O statt Ziffer 0
+        (8.0, 1.00, ["012", "RLT", "X01", "ABA", "001", "RPS", "001"]),          # dieselbe Anlage, gleiche Nummer, gleicher Raum
+        (9.0, 8.00, ["013", "RLT", "93a", "ABA", "001", "VEN", "001"]),
+    ]:
+        ref = msp.add_blockref("OBJEKTBLOCK", (UTM_X * 1000 + x * 1000, UTM_Y * 1000 + y * 1000))
+        ref.add_auto_attribs(dict(zip(_KENNZ, ["A", "00", *werte])))
+    doc.saveas(pfad)
+    _plan(client, gid, pfad, "tga-rlt")
+
+    v = client.post("/api/aks/vorschau", json={"gebaeude_id": 1}).json()
+    assert "zusammenhaenge" not in v
+    assert {a["aks"] for a in v["anlagen"]} == {"RLTXY9", "KAE901", "RLTX01", "RLT93A"}
+    assert any(w.startswith("RLTXY9: Nummer „XY9“ entspricht nicht") for w in v["warnungen"])
+    erg = client.post("/api/aks/import", json={"gebaeude_id": 1}).json()
+    assert erg["zahlen"]["bauteile"] == {"neu": 5}
+    assert (erg["zusammenhaenge"]["neu"], erg["zusammenhaenge"]["arten"]) == (2, {"regelt": 1, "schaltet_ab": 1})
+
+    k = _bauteil(client, "RLTXY9UMK001UKG001")["verknuepfungen"]
+    assert [(x["art"], x["richtung"], x["kennung"]) for x in k] == [("regelt", "ein", "KAE901UKA001RGV007")]
+    assert [x["kennung"] for x in _bauteil(client, "RLTX01ABA001RPS001")["verknuepfungen"]] == ["RLTX01ABA001VEN001"]
+    assert client.get("/api/verknuepfungen", params={"gebaeude_id": 1}).json() == []
+    # zweiter Import: gleicher Stand
+    erg = client.post("/api/aks/import", json={"gebaeude_id": 1}).json()
+    assert erg["zahlen"]["bauteile"] == {"unveraendert": 5}
+    assert (erg["zusammenhaenge"]["neu"], erg["zusammenhaenge"]["entfernt"]) == (0, 0)

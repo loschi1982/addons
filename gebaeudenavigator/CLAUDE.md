@@ -31,6 +31,7 @@ gebaeudenavigator/
 │   ├── auth.py        # Benutzer aus X-Remote-User-*; bearbeiter-Liste (leer = alle)
 │   ├── db.py models.py kennung.py jobs.py aks_katalog.py aks_import.py netz.py
 │   ├── fluss.py       # Fließrichtung, automatische „versorgt“-Verknüpfungen, Zählerbereiche
+│   ├── zusammenhaenge.py # regelt/überwacht/misst … aus der Kennzeichnung (Etiketten-Stapel, Nummer, Zone, Register)
 │   ├── em.py          # Energiemanager-Client (Login, Zählerbaum, Zeitreihen, Cache)
 │   ├── em_zuordnung.py # Vorschläge EM-Zähler ↔ Zähler-Bauteil (Standort-Text, Bauteile dahinter, Raum, Nummer)
 │   ├── gewerke.py     # Gewerke nach DIN 276: Liste, Medium/Planart/KG → Gewerk, Rangfolge je Bauteil
@@ -646,7 +647,35 @@ gebaeudenavigator/
     EM-Zähler oder freier anderer EM-Zähler mit gleichen Punkten für dasselbe Bauteil) → kein Vorschlag, `gleichstand`.
     Wörter von EM-Eltern mit > 8 Kindern (Sammelzähler „…erzeugung“) zählen nicht; Standort „NULL“ = leer.
     Lokal mit den HA-Daten (Szene + EM-Liste + Felder, Scratchpad) nachgerechnet: alt = HA (72/24), neu 54 Vorschläge,
-    37 sicher (alle plausibel), 29 Gleichstand.
+    37 sicher, 29 Gleichstand; auf HA identisch (2026-12-16). 36 davon plausibel, einer zweifelhaft: der Raumname zählte
+    als „Begriff“ zusätzlich zu „gleicher Raum“ und machte den falschen von zwei offenen Zählern im Raum „sicher“.
+    **0.22.0**: Wörter des Raumnamens zählen nicht, wenn derselbe Raum schon zählt; „sicher“ nur mit sachlichem Hinweis
+    (Anlage, Nummer, Begriff, Elternzähler – nicht Raum/Geschoss). Nennt der Text nur das Geschoss des gleichen Raums,
+    gibt es feste +3 ohne eigenen Grund (sonst überholten Kandidaten anderer Geschosse die im Raum). Regelgruppe aus 36
+    (`misst`/`gruppe`): deren Anlage/Texte zählen als eigene. Register des Zuluftgeräts (`register`): 2 = Kälte trotz
+    WMZ, „KVS/WRG“ im Text ↔ 003 ±2 Punkte. Sondernummern im Text (RLTXY9, RLT 93a, RLT8+9). Lokal 48 sicher (37).
+
+36. **Zusammenhänge** (0.22.0, keine Migration: `verknuepfungen.art` ist Freitext; Rico: „auch Bauteile, die miteinander
+    Abhängigkeiten bilden“). Befund EPH: das Andocken hängte Fühler, Raumbediengeräte, Schalter, Schränke an das nächste
+    Rohr (~1370 falsche „versorgt“) und Stromzähler an Wasser/Heizung → `gewerke.ohne_rohr` (Elektro/MSR/FM/Förder/Bau,
+    Fühler/Wächter/Schalter/Antriebe nach Namen; Ventil/Klappe/Schieber/Pumpe/Zähler bleiben) → `andock_vorgaben` None.
+    Wozu diese Teile gehören, leitet `zusammenhaenge.finde` ab – reine Rechnung auf Kennung + Raum + Etiketten:
+    **Stapel** (Kennzeichnungen in gleicher Flucht ≤ 6 cm, Zeilen ≤ 20 cm; 98 % im selben Raum; nur gleichartige Teile im
+    Stapel sagen nichts), **gleiche Nummer** in Teilanlage + Raum (7xx der GA-Pläne = 0xx; ohne Raum-Bedingung falsch:
+    in Kanälen läuft die Nummer bloß durch), **Register** der Zuluft (ZUA: 001 ERH, 002 KUH, 003 WMT/Kreislaufverbund; dort gilt
+    die Nummernregel für Ventile nicht), **Zone** (EZRnnn ↔ RULnnn, ab 100, gleicher Raum), zuletzt **Raum** als
+    „vermutlich: …“ (1–3 Raumbediengeräte **einer** Teilanlage). Gegenprobe Nummer/Zone gegen Stapel: 688:11 bzw. 385:14.
+    Arten `regelt ueberwacht schaltet_ab verstellt begrenzt misst gruppe`, `quelle='aks'`, **nie `versorgt`** – Kette,
+    Schema, Zählerbereiche unberührt; `verknuepfungen_liste` (Szene/Schema/Plan) lässt sie weg (Tausende Striche), die
+    Karte zeigt sie (`panel.zusammenhaenge`, Linien über `z.bezuege`). Hand geht vor (Paar, beide Richtungen), Gelöschtes
+    in `verknuepfung_ausnahmen`, `gruppe` entfällt neben `versorgt`. Läuft im AKS-Import (gleiche Transaktion) und in
+    `fluss.abgleich_jetzt`. **`fluss.REGELSTAND`** in der Zusammenfassung: nach einem Update mit anderen Regeln erhöhen →
+    `plane_regelstand` leitet beim Start einmal neu ab. **Sondernummern** (`cad/aks._NR`): XY9, X01, 93a → 93A, 8+9, O → 0
+    (beide Schreibweisen derselben Anlage kommen vor); `+` ist seitdem in Kennungen erlaubt (Etiketten, Scanner, `quote`).
+    Lokal mit den HA-Daten: 4173 Zusammenhänge an 5342 Bauteilen, Bauteile ganz ohne Verknüpfung 8092 → 5620, +404 Bauteile
+    aus 19 Anlagen mit Sondernummer; Abgleich ~12 s, Zusammenhänge < 1 s.
+    **Nicht drin** (mit Rico vereinbart, später): Anlagennamen aus Plantexten als Vorschlag, Stromkreise für Durchlauferhitzer/
+    Umluftkühler/Hygienespülung, Hotel Stromkreis → Zimmer.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -763,4 +792,7 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       372 Teilanlagen, 1924 Bauteile (115 Schaltschränke, 14 E90; 731 Etiketten am Symbol), 38 Typen neu
 - [x] EM-Zähler auf HA (2026-12-15): 144 von 295 zugeordnet (Strom 104, Wasser 22, Wärme 12, Kälte 6 – die 18 Wärme/Kälte
       über gleiche AKS); 0.21.1 Zuordnungsvorschläge für den Rest (Verwaltung → EM-Zähler), 0.21.2 Anlagennummern + Gleichstand
+- [x] 0.22.0 Zusammenhänge aus der Kennzeichnung (regelt, überwacht, schaltet ab …), MSR/Elektro hängt an keinem Rohr mehr,
+      Anlagen mit Sondernummern; lokal mit den HA-Daten geprüft (PC + Handy)
+- [ ] 0.22.0 auf HA: Abgleich läuft nach dem Start von selbst; AKS-Import einmal wiederholen (Sondernummern)
 - [ ] Danach: HA-Live-Werte, Offline

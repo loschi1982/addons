@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from .. import db, fluss, netz
+from .. import db, fluss, netz, zusammenhaenge
 from ..auth import Benutzer, bearbeiter
 
 router = APIRouter(prefix="/api/netz")
@@ -35,6 +35,7 @@ def status(gebaeude_id: int = Query(...)):
     st = _status(gebaeude_id)
     with db.verbindung() as conn:
         st["verknuepfungen"] = fluss.zusammenfassung(conn, gebaeude_id)
+        st["zusammenhaenge"] = zusammenhaenge.zusammenfassung(conn, gebaeude_id)
         st["einspeisungen"] = [dict(r) for r in conn.execute(
             f"SELECT id, kennung, name FROM bauteile WHERE id IN ({','.join('?' * len(e))})", e)]             if (e := fluss.einspeisungen(conn, gebaeude_id)) else []
     st["abgleich_geplant"] = fluss.abgleich_geplant(gebaeude_id)

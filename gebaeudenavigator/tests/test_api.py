@@ -282,6 +282,12 @@ def test_vorrat_und_etiketten(client):
     assert seite.status_code == 200
     assert seite.text.count("<svg") == 2
     assert "Schieber TW" in seite.text and "Etikett-Vorrat" in seite.text
+    # Anlage für zwei Geräte: „+“ steht im Link kodiert (sonst läse der Browser ein Leerzeichen)
+    _bauteil(client, g["id"], kennung="RLT8+9ZUA001VEN001")
+    assert client.get("/api/bauteile/kennung/RLT8+9ZUA001VEN001").status_code == 200
+    assert client.get("/api/etiketten", params={"kennungen": "RLT8+9ZUA001VEN001", "basis": basis}).status_code == 200
+    from app.routers.etiketten import qr_ziel
+    assert qr_ziel(basis, "RLT8+9ZUA001VEN001").endswith("?b=RLT8%2B9ZUA001VEN001")
     info = client.get("/api/etiketten/info", params={"basis": basis}).json()
     assert [g["cm"] for g in info["groessen"]] == [2, 3, 4, 5, 6]
     assert client.get("/api/etiketten", params={"kennungen": "LH-0002", "basis": "javascript:alert(1)"}).status_code == 400

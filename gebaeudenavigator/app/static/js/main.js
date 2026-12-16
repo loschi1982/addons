@@ -63,6 +63,7 @@ const z = {
   deepLink: null,
   kette: null,
   hervorgehoben: null,       // Set der Bauteil-ids einer Anlage („im Plan zeigen“) bzw. eines Netzbereichs
+  bezuege: null,             // {zu: Set = hervorgehoben, kanten: [[von, zu, gerichtet]]} – Zusammenhänge eines Bauteils
   netz: null,                // gezeigter Netzbereich (Antwort von /api/netz/bereich)
   zaehler: null,             // gezeigte Zählerbereiche (Antwort von /api/netz/zaehler)
   em: null,                  // Kennzahlen aus dem Energiemanager (/api/em/werte), je Gebäude
@@ -557,9 +558,28 @@ const app = {
       overlay.aktualisiere();
       return;
     }
+    app.holeInsBild(liste);
+  },
+
+  // Zusammenhänge eines Bauteils (regelt, überwacht …): Partner hervorheben, Linien nur zu ihnen
+  zeigeZusammenhaenge(b, liste) {
+    if (z.netz || z.zaehler) app.netzAus();
+    app.geraeteAus();
+    z.kette = null;
+    z.auswahl = b.id;
+    z.hervorgehoben = new Set([b.id, ...liste.map((v) => v.bauteil_id)]);
+    z.bezuege = { zu: z.hervorgehoben, kanten: liste.map((v) => (v.richtung === 'aus'
+      ? [b.id, v.bauteil_id, v.art !== 'gruppe'] : [v.bauteil_id, b.id, v.art !== 'gruppe'])) };
+    $('#overlay-linien').style.setProperty('--anlage', '#6a3fa0');
+    app.holeInsBild([...z.hervorgehoben].map((id) => z.bauteile.get(id)).filter(Boolean), 4);   // meist ein Raum: nah heran
+  },
+
+  // Bauteile ins Bild holen; über mehrere Geschosse in 3D mit genau diesen Geschossen
+  holeInsBild(liste, randM = 12) {
+    if (!liste.length) return;
     const geschosse = [...new Set(liste.map((b) => b.geschoss_id))];
     if (geschosse.length > 1) {
-      // über mehrere Geschosse: 3D mit genau diesen Geschossen (sonst verdecken die übrigen alles)
+      // sonst verdecken die übrigen Geschosse alles
       setzeModus('3d');
       if (!geschosse.includes(z.aktivGeschoss)) {
         const index = (id) => z.geschosse.findIndex((g) => g.id === id);
@@ -573,7 +593,7 @@ const app = {
     const hs = liste.map((b) => overlay.weltHoehe(b));
     const mitte = (w) => (Math.min(...w) + Math.max(...w)) / 2;
     const spanne = (w) => Math.max(...w) - Math.min(...w);
-    const naheM = Math.max(spanne(xs), spanne(ys), spanne(hs)) * 1.2 + 12;
+    const naheM = Math.max(spanne(xs), spanne(ys), spanne(hs)) * 1.2 + randM;
     viewer.fliegeZu(mitte(xs), mitte(ys), mitte(hs), { naheM, exakt: true });
     overlay.aktualisiere();
   },

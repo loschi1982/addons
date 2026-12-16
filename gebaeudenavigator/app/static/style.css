@@ -210,6 +210,8 @@ svg { fill: currentColor; }
 #overlay-linien polygon.fluss { fill: var(--anlage, #1b5e7b); stroke: #fff; stroke-width: 1.5; }
 #overlay-linien line.bezug { stroke: #5f6b7a; stroke-width: 2; stroke-dasharray: 5 4; }
 #overlay-linien polygon.bezug { fill: #5f6b7a; }
+#overlay-linien line.zusammenhang { stroke: #6a3fa0; stroke-width: 2.5; stroke-dasharray: 6 4; }
+#overlay-linien polygon.zusammenhang { fill: #6a3fa0; }
 #overlay-linien line.mess { stroke: #0b57d0; stroke-width: 2.5; stroke-dasharray: 6 4; }
 #overlay-linien text { font: 600 13px system-ui; fill: #0b57d0; paint-order: stroke; stroke: #fff; stroke-width: 4px; }
 #overlay-linien circle { fill: #0b57d0; }
@@ -510,6 +512,11 @@ nav.pfad { color: var(--grau); font-size: 13px; margin: -4px 0 6px; }
 
 /* --- Automatische Verknüpfungen, Zählerbereiche, Energiemanager (0.10) --- */
 .badge.auto { background: #e3eefa; color: #1e6fb8; }
+.badge.vermutlich { background: var(--warn-hell); color: #6b3a00; font-size: 11px; padding: 0 7px; }
+.zusammenhaenge h4 { margin: 10px 0 0; font-size: 13px; font-weight: 600; color: var(--grau); }
+.zusammenhaenge .liste { margin-top: 0; }
+.zusammenhaenge .liste .neben { white-space: normal; }
+.zusammenhaenge .knoepfe { margin-top: 8px; }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .knopf.klein { padding: 3px 10px; font-size: 13px; min-height: 0; }
 .zaehler-legende .ebene span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

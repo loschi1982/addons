@@ -234,7 +234,14 @@ export class Overlay {
     }
     // Anlage „im Plan zeigen“: alle Verbindungen ihrer Bauteile, Pfeil = Fließrichtung
     // (nicht bei Netz- und Zählerbereichen – dort zeigen die Linien den Weg, Pfeile wären ein Fächer)
-    if (z.hervorgehoben && !z.kette && !z.netz && !z.zaehler) {
+    // Zusammenhänge eines Bauteils: nur diese Linien (gelten, solange dieselbe Hervorhebung steht)
+    const bezuege = z.bezuege?.zu === z.hervorgehoben ? z.bezuege : null;
+    if (z.hervorgehoben && bezuege && !z.kette) {
+      for (const [von, zu, gerichtet] of bezuege.kanten) {
+        const a = this._punkt(von, positionen), b = this._punkt(zu, positionen);
+        if (a && b) neu.push(...pfeil(a, b, 'zusammenhang', gerichtet));
+      }
+    } else if (z.hervorgehoben && !z.kette && !z.netz && !z.zaehler) {
       for (const v of z.verknuepfungen || []) {
         if (!z.hervorgehoben.has(v.von_id) && !z.hervorgehoben.has(v.zu_id)) continue;
         const a = this._punkt(v.von_id, positionen), b = this._punkt(v.zu_id, positionen);

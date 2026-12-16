@@ -12,10 +12,17 @@ versorgten Anlage (``KAE901KKS001WMZ001``). Für diese Zähler bewertet ``vorsch
 - **Anlagennummer** im Standort-Text („RLT905“, Kurzform „RLT95“ = RLT095/RLT905/RLT950) gegen die Anlage des
   Plan-Zählers (voll) und die Anlagen dahinter (halb); eine andere Nummer derselben Art an der eigenen Anlage
   zählt dagegen;
+- **Regelgruppe** (0.22.0): Bauteile, die laut Kennzeichnung zum Zähler gehören (``zusammenhaenge``: misst,
+  gehört zusammen), zählen wie der Zähler selbst – ein Zähler einer Zähleranlage bekommt so die Anlage, die er misst;
+- **Register** eines Lüftungsgeräts: „VE KVS“ im EM-Text gehört zu Nummer 003 (Kreislaufverbund), ohne diesen
+  Zusatz zu 001 (Erhitzer) bzw. 002 (Kühler);
 - **Geschosse** im Standort-Text („2.UG-04.OG“) gegen die Geschosse dahinter;
 - **Raum** aus dem EM-Namen gegen den Raum des Plan-Zählers;
 - **gleiche Zählernummer** (KMZ013) bei Plan-Zählern einer Zähleranlage, die anders aufgeschaltet sind;
 - **EM-Elternzähler** = Zähler davor im Netz.
+
+„Sicher“ ist ein Vorschlag nur mit einem sachlichen Hinweis (Anlage, Nummer, Begriff, Elternzähler); Raum und
+Geschoss allein reichen nicht, und Wörter des Raumnamens zählen nicht zusätzlich zum gleichen Raum.
 
 Je Bauteil und je EM-Zähler höchstens ein Vorschlag (global nach Punkten); bei Gleichstand keiner – dann
 wählt man selbst aus den Kandidaten. Wörter von Sammel-Eltern (mehr als ``MAX_KINDER_ELTERN`` Kinder, z. B.
@@ -32,7 +39,7 @@ import sqlite3
 import unicodedata
 from collections import defaultdict, deque
 
-from . import em, fluss, gewerke
+from . import em, fluss, gewerke, zusammenhaenge
 from .cad.aks import aus_stlb, etage_von_geschoss, ort_schluessel, stufen
 
 #: EM-Energieart → Medium
@@ -62,9 +69,13 @@ ANLAGE_KURZ_PUNKTE = 3.0      # Kurzform (zwei Ziffern) – mehrdeutig
 NUMMER_PUNKTE = 6.0           # gleiche Zählernummer einer Zähleranlage – Nummern zählen durchs ganze Haus
 ANLAGE_ANDERE = -2.0          # eigene Anlage hat eine andere Nummer derselben Art
 _STOPP = {"zahler", "zaehler", "anlage", "anlagen", "bereich", "bereiche", "gebaude", "gesamt", "summe"}
-_AKS_IM_TEXT = re.compile(r"[A-Z]{3}\d{3}(?:[A-Z]{3}[0-9A-Z]{3}){0,2}")
-_ANLAGE_IM_TEXT = re.compile(r"(?<![A-Za-z0-9])([A-Z]{3})\s?(\d{2,3}(?:/\d{2,3})*)(?![0-9])")
-_ANLAGE_CODE = re.compile(r"^([A-Z]{3}\d{3})")
+_AKS_IM_TEXT = re.compile(r"[A-Z]{3}\d{3}(?:[A-Z]{3}[0-9A-Z]{3}){0,2}|\b[A-Z]{3}(?:\d{2}[A-Za-z]|[A-Z]{2}\d|\d\+\d)\b")
+#: Anlagennummer; Sondernummern (``cad/aks.py``): RLT93a, RLTXY9, RLT8+9
+_ANLAGE_IM_TEXT = re.compile(r"(?<![A-Za-z0-9])([A-Z]{3})(?:\s?(\d{2}[a-z])(?![A-Za-z0-9])|([A-Z]{2}\d|\d\+\d)(?![A-Za-z0-9])|"
+                             r"\s?(\d{2,3}(?:/\d{2,3})*)(?![0-9]))")
+REGISTER_PUNKTE = 2.0         # Register des Lüftungsgeräts passt (KVS ↔ 003) bzw. passt nicht (Abzug)
+_KVS = re.compile(r"KVS|Kreislaufverbund|\bWRG\b|W(?:ä|ae)rmer(?:ü|ue)ckgew", re.I)
+_REGISTER_NAME = {1: "Erhitzer", 2: "Kühler", 3: "Kreislaufverbund"}
 _LEER = {"", "null", "none", "-"}
 
 
@@ -76,20 +87,32 @@ def standort(m: dict) -> str:
 
 def anlage_code(aks: str | None) -> str | None:
     """Erste AKS-Stufe einer Anlage (``RLT905``), nicht die einer Zähleranlage (``ZAE…``)."""
-    m = _ANLAGE_CODE.match(aks or "")
-    return m.group(1) if m and not m.group(1).startswith("Z") else None
+    st = stufen(aks or "")
+    return st[0] if st and not st[0].startswith("Z") else None
+
+
+def register(teile: list[zusammenhaenge.Teil]) -> int | None:
+    """Register eines Lüftungsgeräts, an dem der Zähler sitzt (1 Erhitzer, 2 Kühler, 3 Kreislaufverbund): aus der
+    eigenen Nummer in der Zuluft (``teile[0]`` = Zähler), sonst aus seiner Regelgruppe."""
+    for t in teile:
+        if t.tei.startswith("ZUA") and t.nr in _REGISTER_NAME:
+            return t.nr
+    return None
 
 
 def anlagen_im_text(text: str) -> list[tuple[str, set[str]]]:
     """Anlagennummern im Text: [(gelesen, mögliche Codes)]. „RLT905“ → {RLT905}; zwei Ziffern sind eine
-    Kurzform („RLT95“ → {RLT095, RLT905, RLT950}); „RLT904/908“ sind zwei. Zähler-Kürzel (WMZ901) und
-    Zähleranlagen zählen nicht."""
+    Kurzform („RLT95“ → {RLT095, RLT905, RLT950}); „RLT904/908“ sind zwei; „RLT 93a“ → {RLT93A}, „RLTXY9“.
+    Zähler-Kürzel (WMZ901) und Zähleranlagen zählen nicht."""
     out = []
     for m in _ANLAGE_IM_TEXT.finditer(text or ""):
         art = m.group(1)
         if art.startswith("Z") or art in KUERZEL_MEDIUM:
             continue
-        for d in m.group(2).split("/"):
+        if sonder := m.group(2) or m.group(3):
+            out.append((art + sonder, {art + sonder.upper()}))
+            continue
+        for d in m.group(4).split("/"):
             ziele = {art + d} if len(d) == 3 else {art + "0" + d, art + d[0] + "0" + d[1], art + d + "0"}
             out.append((art + d, ziele))
     return out
@@ -213,6 +236,13 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
         if v["von_id"] in rows and v["zu_id"] in rows:
             nach[v["von_id"]].append(v["zu_id"])
             von[v["zu_id"]].append(v["von_id"])
+    # Regelgruppe je Zähler: was er laut Kennzeichnung misst bzw. womit er zusammengehört
+    gruppe = defaultdict(list)
+    for v in conn.execute("SELECT von_id, zu_id FROM verknuepfungen WHERE art IN (?, ?) ORDER BY art DESC, von_id, zu_id",
+                          (zusammenhaenge.MISST, zusammenhaenge.GRUPPE)):
+        if v["von_id"] in rows and v["zu_id"] in rows:
+            gruppe[v["von_id"]].append(v["zu_id"])
+            gruppe[v["zu_id"]].append(v["von_id"])
     ist_z = {bid for bid, r in rows.items() if fluss.ist_zaehler(typen.get(r["typ_id"]))}
 
     def anlagen_text(aid) -> list[str]:
@@ -246,6 +276,10 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
         medium = medium_bauteil(r["kennung"], g)
         texte = [r["name"], raum_text(r), *anlagen_text(r["anlage_id"])]
         eigene = anlagen_codes(r["anlage_id"]) | ({anlage_code(r["kennung"])} - {None})
+        nachbarn = [rows[x] for x in gruppe.get(bid, []) if x not in ist_z]
+        for rx in nachbarn:
+            texte += [rx["name"], (typen.get(rx["typ_id"]) or {}).get("name", ""), *anlagen_text(rx["anlage_id"])[:2]]
+            eigene |= anlagen_codes(rx["anlage_id"]) | ({anlage_code(rx["kennung"])} - {None})
         codes = set(eigene)
         stock = set()
         gesehen, q = {bid}, deque(nach[bid])
@@ -279,12 +313,18 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
             for s, wort in wcache[t].items():
                 w.setdefault(s, wort)
         st = stufen(r["kennung"])
+        reg = register([t for rx in (r, *nachbarn)
+                        if (t := zusammenhaenge.teil(rx["id"], rx["kennung"], rx["raum"])) is not None])
+        if reg == 2 and medium == "waerme":
+            medium = "kaelte"                  # Wärmemengenzähler am Kühler-Register misst Kälte
         kandidaten.append({
-            "bauteil_id": bid, "kennung": r["kennung"], "name": r["name"], "raum": r["raum"] or "",
+            "bauteil_id": bid, "geschoss_id": r["geschoss_id"], "kennung": r["kennung"], "name": r["name"], "raum": r["raum"] or "",
             "raum_name": raum_text(r), "geschoss": (geschosse.get(r["geschoss_id"]) or {}).get("kurz", ""),
             "gewerk": g, "medium": medium, "woerter": w, "stock": stock or {r["geschoss_id"]},
             "ort": ort_schluessel(r["raum"] or ""), "davor": davor, "codes": codes, "eigene": eigene,
             "nummer": st[-1] if st and ZAEHLERANLAGE.match(r["kennung"]) else None,
+            "raum_woerter": set(woerter(raum_text(r))),
+            "register": reg,
             "em_feld": (json.loads(r["felder"] or "{}") or {}).get(em.FELD) or "",
         })
 
@@ -323,6 +363,8 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
         em_arten = {c[:3] for _, ziele in em_codes for c in ziele}
         em_ziele = {c for _, ziele in em_codes for c in ziele}
         stock = geschosse_im_text(text, etagen)
+        ok = ort_schluessel(ort) if ort else None
+        kvs = bool(_KVS.search(text))
         em_info[m["id"]] = {"medium": medium, "eltern": eltern}
         eltern_bauteil = next((bauteil_von_em[p["id"]] for p in eltern if p["id"] in bauteil_von_em), None)
         for k in kandidaten:
@@ -331,19 +373,25 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
             if k["medium"] is None and medium not in ("waerme", "kaelte"):
                 continue
             punkte, gruende = 0.0, []
+            sachlich = False                   # Hinweis, der nicht bloß den Ort beschreibt
             if k["medium"] is None:
                 punkte -= 1.0
-            gleich = [(s, w) for s, w in ew.items() if s in k["woerter"]]
+            # Wörter des Raumnamens zählen nicht noch einmal, wenn derselbe Raum ohnehin zählt
+            schon = k["raum_woerter"] if ok and ok == k["ort"] else ()
+            gleich = [(s, w) for s, w in ew.items() if s in k["woerter"] and s not in schon]
             tp = sum(3.0 * gewicht(medium if k["medium"] else None, s) for s, _ in gleich)
             tp += sum(1.5 * gewicht(medium if k["medium"] else None, s) for s in ew_eltern if s in k["woerter"])
             tp = min(tp, 6.0)
             if tp >= 0.5:
+                sachlich = True
                 punkte += tp
                 worte = [k["woerter"][s] for s, _ in gleich] + [k["woerter"][s] for s in ew_eltern if s in k["woerter"]]
                 gruende.append(f"Begriffe: {', '.join(dict.fromkeys(worte))}")
             if stock:
                 schnitt = stock & k["stock"]
-                if schnitt:
+                if ok and ok == k["ort"] and stock == {k["geschoss_id"]}:
+                    punkte += 3.0              # nur das Geschoss des Raums: für alle Zähler im Raum gleich
+                elif schnitt:
                     anteil = len(schnitt) / len(stock | k["stock"])
                     punkte += 3.0 * anteil
                     namen = sorted((geschosse[g]["sortierung"], geschosse[g]["kurz"]) for g in schnitt if g in geschosse)
@@ -360,16 +408,21 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
                         moegl.append((voll / 2, gelesen, ziele & k["codes"], " dahinter"))
                 best = max(moegl, default=None, key=lambda x: x[0])
                 if best:
+                    sachlich = True
                     punkte += best[0]
                     treffer_c = sorted(best[2])
-                    gruende.append(f"Anlage {best[1]}" + ("" if treffer_c == [best[1]] else f" ≈ {', '.join(treffer_c)}")
+                    gruende.append(f"Anlage {best[1]}" + ("" if treffer_c == [best[1].upper()] else f" ≈ {', '.join(treffer_c)}")
                                    + best[3])
+                    if k["register"] and not best[3]:
+                        passt = (k["register"] == 3) == kvs
+                        if passt or kvs or k["register"] == 3:
+                            punkte += REGISTER_PUNKTE if passt else -REGISTER_PUNKTE
+                            gruende.append(("" if passt else "anderes ") + f"Register {k['register']:03d} {_REGISTER_NAME[k['register']]}")
                 else:
                     andere = sorted(c for c in k["eigene"] if c[:3] in em_arten and c not in em_ziele)
                     if andere:
                         punkte += ANLAGE_ANDERE
                         gruende.append(f"andere Anlage {', '.join(andere)} (EM: {', '.join(g for g, _ in em_codes)})")
-            ok = ort_schluessel(ort) if ort else None
             if ok and k["ort"]:
                 if ok == k["ort"]:
                     punkte += 3.0
@@ -377,13 +430,15 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
                 elif ok[:2] == k["ort"][:2]:
                     punkte += 0.5
             if st and k["nummer"] and st[-1] == k["nummer"]:
+                sachlich = True
                 punkte += NUMMER_PUNKTE
                 gruende.append(f"gleiche Zählernummer {k['nummer']}")
             if eltern_bauteil is not None and eltern_bauteil in k["davor"]:
+                sachlich = True
                 punkte += 3.0
                 gruende.append(f"im Netz hinter {rows[eltern_bauteil]['kennung']} (EM-Elternzähler)")
             if punkte >= MIN_PUNKTE:
-                paare.append((round(punkte, 2), m["id"], k["bauteil_id"], gruende))
+                paare.append((round(punkte, 2), m["id"], k["bauteil_id"], gruende, sachlich))
 
     # global nach Punkten, je Bauteil und EM-Zähler einmal; gleich gute freie Alternative = Gleichstand
     paare.sort(key=lambda p: (-p[0], p[1], p[2]))
@@ -397,7 +452,7 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
     def frei_em(mid) -> bool:
         return mid not in vergeben_em and mid not in gleichstand
 
-    for punkte, mid, bid, _ in paare:
+    for punkte, mid, bid, *_ in paare:
         if not frei_em(mid) or bid in vergeben_bt:
             continue
         gleich = [q for q in je_punkte[punkte] if (q[1] == mid and q[2] != bid and q[2] not in vergeben_bt)
@@ -431,7 +486,8 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
         sicher = False
         if erste:
             naechster = max((p[0] for p in liste_m if p[2] != bester), default=0.0)
-            sicher = erste[0][0] >= SICHER_PUNKTE and erste[0][0] - naechster >= SICHER_ABSTAND
+            # nur Raum und Geschoss reichen nicht: in Technikzentralen stehen viele Zähler nebeneinander
+            sicher = erste[0][4] and erste[0][0] >= SICHER_PUNKTE and erste[0][0] - naechster >= SICHER_ABSTAND
         out.append({
             "em": {"id": m["id"], "name": m["name"], "nummer": m.get("nummer", ""), "art": m.get("art", ""),
                    "einheit": m.get("einheit", ""), "standort": standort(m),

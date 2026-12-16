@@ -55,6 +55,8 @@ function s(tag, attrs = {}, ...kinder) {
   return e;
 }
 
+const ART_NAME = { versorgt: 'versorgt', gehoert_zu: 'gehört zu', siehe_auch: 'siehe auch', regelt: 'regelt', ueberwacht: 'überwacht',
+  schaltet_ab: 'schaltet ab:', verstellt: 'verstellt', begrenzt: 'begrenzt', misst: 'misst', gruppe: 'gehört zusammen mit' };
 const kuerze = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
 // Linienzug mit abgerundeten Ecken (Radius r, an kurzen Stücken kleiner)
@@ -262,7 +264,7 @@ function zeichne() {
       d = `M${x1},${y1} C${x1},${tief} ${x2},${tief} ${x2},${y2}`;
     }
     const k = (id) => z.bauteile.get(id)?.kennung || '?';
-    const titel = `${k(v.von_id)} ${v.art === 'versorgt' ? 'versorgt' : v.art === 'gehoert_zu' ? 'gehört zu' : 'siehe auch'} ${k(v.zu_id)}`
+    const titel = `${k(v.von_id)} ${ART_NAME[v.art] || v.art} ${k(v.zu_id)}`
       + (v.notiz ? ` – ${v.notiz}` : '') + (v.quelle ? ' (automatisch)' : '') + (zustand.verbinden ? ' (antippen = löschen)' : '');
     // automatisch abgeleitet (Leitungsnetz / Zählerbaum im EM): eigene Farbe, unsichere gestrichelt
     const auto = v.quelle ? ` auto-${v.quelle}${/unsicher/.test(v.notiz || '') ? ' unsicher' : ''}` : '';

@@ -53,7 +53,8 @@ Das Add-on erscheint in der Seitenleiste für **alle** Benutzer (nicht nur Admin
   Bauteilen in der Nähe. **Als Bauteil übernehmen** macht daraus ein Bauteil vom Typ *Tür*
   (Kennung = Türnummer, Raum vorbelegt) – dann mit Fotos, Schließung, Etikett usw.
 - **Verknüpfen** mit Richtung: „versorgt“ (z. B. Schieber → Strang → Pumpe,
-  HV → UV), „gehört zu“, „siehe auch“.
+  HV → UV), „gehört zu“, „siehe auch“ – oder als Zusammenhang: „regelt“, „überwacht“,
+  „schaltet ab“, „misst“, „gehört zusammen mit“ (siehe *Zusammenhänge zwischen Bauteilen*).
 - **Was sperrt das ab?** zeigt die Kette stromaufwärts, **Was hängt dran?** stromabwärts –
   im Plan als orange Linie.
 
@@ -142,6 +143,13 @@ Was dabei entsteht:
   passenden Symbol bis 1,5 m daneben, Schaltschränke auf dem Schrank-Symbol bis 3 m („GA am
   Symbol“). Komponenten an Lüftungsgeräten haben meist kein eigenes Symbol und bleiben am Etikett.
   Gewerk ist das der Anlage: der Temperaturfühler einer Zuluftanlage gehört zur Lüftung.
+
+- **Sondernummern**: Anlagen, deren Nummer nicht aus drei Ziffern besteht, kommen ebenfalls mit –
+  Buchstaben und Ziffer (`RLTXY9`), Ziffern und Buchstabe (`RLT93a`, gespeichert als `RLT93A`) oder eine
+  Anlage für zwei Geräte (`RLT8+9`). Der Buchstabe O an Stelle einer Null wird zur Null. Der Bericht
+  nennt diese Anlagen („entspricht nicht dem AKS-Schema – so übernommen“).
+- **Zusammenhänge** zwischen den Bauteilen (Ventil regelt Kühldecke …) werden beim Import gleich
+  mit abgeleitet, siehe *Zusammenhänge zwischen Bauteilen*.
 
 Erneut importieren (z. B. nach einer neuen Planrevision) legt nur Neues an und frischt die
 Plan-Felder auf. Lage, Name, Typ, Anlage, Zugang und eigene Felder bleiben, entfernte
@@ -446,11 +454,16 @@ Bewertet werden:
   eine andere Nummer derselben Art (RLT906), zählt das dagegen,
 - die **Geschosse** im Standort-Text („2.UG-04.OG“) gegen die Geschosse dahinter,
 - der **Raum** im EM-Namen gegen den Raum des Plan-Zählers,
+- das **Register** eines Lüftungsgeräts: Zähler 001 sitzt am Erhitzer, 002 am Kühler (misst also Kälte),
+  003 am Kreislaufverbund – „KVS“ oder „WRG“ im Standort-Text passt nur zu 003,
+- die **Regelgruppe** des Plan-Zählers (siehe *Zusammenhänge zwischen Bauteilen*): Misst ein Zähler der
+  Zähleranlage laut Plan einen Umluftkühler, zählt dessen Anlage als seine eigene,
 - eine **gleiche Zählernummer** (KMZ013) bei anders aufgeschalteten Zählern einer Zähleranlage,
 - der **EM-Elternzähler**, wenn er im Netz vor dem Plan-Zähler liegt.
 
 Jeder Vorschlag zeigt seine Gründe und Punkte, die Auswahlliste die Alternativen. **Sicher**
-heißt: deutlich mehr Punkte als der nächstbeste Kandidat. **Gleichstand** heißt: mehrere
+heißt: deutlich mehr Punkte als der nächstbeste Kandidat und mindestens ein Hinweis, der nicht nur den
+Ort beschreibt (Anlage, Nummer, Begriff, Elternzähler). Raum und Geschoss allein reichen nicht. **Gleichstand** heißt: mehrere
 Plan-Zähler sind gleich gut (z. B. zwei Wärmezähler derselben Anlage im selben Raum) – dann gibt
 es keinen Vorschlag, die Kandidaten stehen in der Auswahlliste. **Übernehmen** trägt den EM-Namen in
 das Feld **EM-Zähler** des Bauteils ein (mit Historie, wie beim Bearbeiten); „Alle sicheren
@@ -488,6 +501,41 @@ Zeichnen ein Fließschema; im Plan erscheinen dieselben Verbindungen als Pfeile.
   das versorgte Bauteil antippen (und so weiter); eine Verbindung antippen löscht sie.
 - **Im Plan zeigen** zeichnet die Verbindungen der Anlage als Pfeile in Anlagenfarbe.
 - Die Anordnung im Schema ist automatisch; sie folgt allein den Verbindungen.
+
+## Zusammenhänge zwischen Bauteilen
+Fühler, Regler, Schalter und Schaltschränke hängen an keiner Leitung. Wozu sie gehören, steht
+trotzdem im Plan – der Gebäudenavigator liest es aus der Kennzeichnung (AKS) und zeigt es in der
+Karte des Bauteils unter **Zusammenhänge**:
+
+| Zusammenhang | Beispiel |
+|---|---|
+| regelt / wird geregelt von | Raumbediengerät → Heiz- und Kühlventil, Regelventil → Kühldecke, Frequenzumformer → Ventilator |
+| überwacht | Druckwächter → Filter, Feuchtefühler → Kühldecke, Frostschutzwächter → Erhitzer |
+| schaltet ab | Reparaturschalter → Ventilator |
+| verstellt, begrenzt | Stellantrieb → Klappe, Volumenstrombegrenzer → Umluftkühler |
+| misst | Wärmemengenzähler → Erhitzer |
+| gehört zusammen mit | Pumpe, Schmutzfänger und Ventil einer Regelgruppe |
+
+Unter jedem Eintrag steht, woran er erkannt wurde:
+- **Etiketten im Plan beieinander**: Kennzeichnungen einer Regelgruppe stehen direkt übereinander.
+- **gleiche Nummer**: Ventil 007 und Umluftkühler 007 derselben Teilanlage im selben Raum (GA-Pläne
+  zählen dasselbe Bauteil als 707).
+- **Zone**: Raumbediengerät und Ventile tragen dieselbe Zonennummer, im selben Raum.
+- **Register**: im Zuluftgerät ist 001 der Erhitzer, 002 der Kühler, 003 der Kreislaufverbund.
+- **vermutlich**: Der Plan legt es nahe, sagt es aber nicht eindeutig – etwa das einzige
+  Raumbediengerät im Raum oder ein Druckwächter, der Filter oder Ventilator überwachen kann.
+
+**Zusammenhänge im Plan** hebt die Bauteile hervor und zeichnet violette Linien zu ihnen.
+
+- Zusammenhänge sind **keine Versorgung**: „Was sperrt das ab?“, „Was hängt dran?“, das Schema und
+  die Zählerbereiche richten sich weiter nur nach „versorgt“. Elektro- und Regelungsbauteile hängen
+  seit Version 0.22.0 auch nicht mehr am nächstgelegenen Rohr – vorher stand so manches
+  Raumbediengerät fälschlich in einer Absperrkette.
+- Sie entstehen beim **AKS-Import** und werden mit den Verknüpfungen aus dem Netz nachgeführt.
+  Ein gelöschter Zusammenhang (**×**) kommt nicht wieder, ein von Hand angelegter hat Vorrang.
+- Die Zahl je Art steht unter **Verwaltung → Geschosse & Pläne → Verknüpfungen aus dem Netz**.
+- Nach dem Update auf 0.22.0 leitet der Gebäudenavigator alles einmal von selbst neu ab (etwa eine
+  Minute nach dem Start). Für Anlagen mit Sondernummern den **AKS-Import** einmal wiederholen.
 
 ## QR-Etiketten
 - **Verwaltung → Etiketten**: Adresse und Größe wählen (mit geschätzter Lesedistanz),

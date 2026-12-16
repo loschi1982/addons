@@ -19,6 +19,7 @@ filtert deshalb je Paar (Gewerk, Typ).
 
 from __future__ import annotations
 
+import json
 import re
 
 from .cad.medien import KG_EBENEN, MEDIEN, medium
@@ -121,6 +122,34 @@ _LUFTART = (("fortluft", re.compile(r"fortluft", re.I)), ("aussenluft", re.compi
             ("zuluft", re.compile(r"zuluft", re.I)), ("abluft", re.compile(r"abluft", re.I)))
 
 
+#: Elektro-, MSR- und Bau-Teile ohne Rohr oder Kanal (Fühler, Wächter, Schalter, Schränke, Raumbediengeräte …).
+#: Sie stehen im Plan neben Leitungen, hängen aber nicht daran – angedockt stünden sie als „versorgt“ in der
+#: Absperrkette. Was sie regeln oder überwachen, steht in ``zusammenhaenge.py``.
+_OHNE_ROHR = re.compile(
+    r"f(?:ü|ue)hler|w(?:ä|ae)chter|schalter|melder|hupe|signal|bedien|einzelraumregler|umformer|hygrostat|"
+    r"(?:unter|haupt)verteil|schrank|zentraleinheit|tableau|serverstation|steuereinrichtung|stromschiene|"
+    r"^stell(?:antrieb|motor)|begleitheizung|leuchte|lautsprecher|steckdose|sicherung|not\s*-\s*aus|t(?:ü|ue)r\b|vorhang", re.I)
+#: … aber mit Rohr, auch wenn der Name eines der Wörter enthält („Klappe inkl. Endschalter“)
+_DOCH_ROHR = re.compile(r"ventil(?!ator)|klappe|schieber|pumpe|z(?:ä|ae)hler", re.I)
+_OHNE_ROHR_TYP = re.compile(r"^(?:aks-)?(?:uv|hv|unv|nhv|nvs|sss)$", re.I)
+_OHNE_ROHR_GEWERK = frozenset({"elt", "fm", "foer", "bau"})
+_STROM = re.compile(r"\bstrom|elektr", re.I)
+
+
+def ohne_rohr(typ: dict | None, gewerk: str | None = None, kennung: str = "", felder: dict | None = None) -> bool:
+    """Bauteil ohne Anschluss an Rohr- oder Luftnetz. ``gewerk`` = von Hand gesetzt bzw. das der Anlage
+    (nicht das des Netzes), ``typ`` = {schluessel, name, gewerk}."""
+    typ = typ or {}
+    name, schluessel = typ.get("name") or "", typ.get("schluessel") or ""
+    if gewerk in _OHNE_ROHR_GEWERK:
+        return True
+    if schluessel == "zaehler" or _DOCH_ROHR.search(name):      # Zähler: nur Stromzähler hängen nicht am Rohr
+        return re.search(r"ELZ\d{3}$", kennung or "") is not None or (
+            schluessel == "zaehler" and bool(_STROM.search(str((felder or {}).get("Medium") or ""))))
+    return bool(_OHNE_ROHR_TYP.match(schluessel) or _OHNE_ROHR.search(name)
+                or normalisiere(typ.get("gewerk")) in _OHNE_ROHR_GEWERK)
+
+
 def ist_luftnetz(medium_schluessel: str | None) -> bool:
     return MEDIUM_GEWERK.get(medium_schluessel or "") == "rlt"
 
@@ -143,9 +172,9 @@ def luft_vorgabe(typ_schluessel: str | None, anlage_gewerk: str | None,
     return True, None
 
 
-def andock_vorgaben(bauteile, typen: dict[int, dict], anlagen: dict[int, dict]) -> dict[int, tuple[bool, str | None]]:
-    """``luft_vorgabe`` je Bauteil (id → Vorgabe). Ein von Hand gesetztes Gewerk zählt wie das
-    der Anlage; ``anlagen`` = id → {id, eltern_id, name, gewerk}."""
+def andock_vorgaben(bauteile, typen: dict[int, dict], anlagen: dict[int, dict]) -> dict[int, tuple[bool, str | None] | None]:
+    """``luft_vorgabe`` je Bauteil (id → Vorgabe), None = gar nicht andocken (``ohne_rohr``). Ein von Hand
+    gesetztes Gewerk zählt wie das der Anlage; ``anlagen`` = id → {id, eltern_id, name, gewerk}."""
     ag = anlagen_gewerke(anlagen)
     erg = {}
     for b in bauteile:
@@ -154,8 +183,13 @@ def andock_vorgaben(bauteile, typen: dict[int, dict], anlagen: dict[int, dict]) 
             gesehen.add(a["id"])
             namen.append(a.get("name") or "")
             a = anlagen.get(a.get("eltern_id"))
-        typ = (typen.get(b.get("typ_id")) or {}).get("schluessel")
-        erg[b["id"]] = luft_vorgabe(typ, normalisiere(b.get("gewerk")) or ag.get(b.get("anlage_id")), namen)
+        typ = typen.get(b.get("typ_id")) or {}
+        g = normalisiere(b.get("gewerk")) or ag.get(b.get("anlage_id"))
+        felder = b.get("felder")
+        if isinstance(felder, str):
+            felder = json.loads(felder or "{}")
+        erg[b["id"]] = None if ohne_rohr(typ, g, b.get("kennung") or "", felder) else \
+            luft_vorgabe(typ.get("schluessel"), g, namen)
     return erg
 
 

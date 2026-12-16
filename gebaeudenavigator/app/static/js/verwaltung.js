@@ -558,7 +558,8 @@ function verknuepfungsAbschnitt(st, em, ziel) {
   return abschnitt('Verknüpfungen aus dem Netz',
     el('p', { class: 'hinweistext', text: 'Aus der Fließrichtung im Leitungsnetz entstehen „versorgt“-Verknüpfungen zwischen den Bauteilen '
       + '(Schema, „Was sperrt das ab?“, „Was hängt dran?“), dazu die Zuleitungen der Stromverteiler aus dem Plan '
-      + '(Feld „Einspeisung von“) und die Unter-/Hauptzähler aus dem Energiemanager. Sie werden nach '
+      + '(Feld „Einspeisung von“) und die Unter-/Hauptzähler aus dem Energiemanager. Fühler, Regler und Schalter hängen an keiner '
+      + 'Leitung; was sie regeln, überwachen oder schalten, kommt aus den Kennzeichnungen im Plan (Karte: „Zusammenhänge“). Sie werden nach '
       + 'jeder Netzberechnung und nach Änderungen an Bauteilen automatisch nachgeführt. Von Hand angelegte Verknüpfungen bleiben '
       + 'unberührt; gelöschte automatische kommen nicht wieder. Die Fließrichtung beginnt am Verteiler (bzw. tiefsten Punkt) – '
       + 'oder an einem Bauteil, das im „Bereich dahinter“ als Einspeisung festgelegt ist.' }),
@@ -568,12 +569,19 @@ function verknuepfungsAbschnitt(st, em, ziel) {
         el('dt', { text: 'Aus dem Netz' }), el('dd', { text: `${v.netz}${medien.length ? ` (${medien.map((m) => `${m.name} ${m.anzahl}${m.unsicher ? `, davon ${m.unsicher} unsicher` : ''}`).join(' · ')})` : ''}` }),
         v.plan ? [el('dt', { text: 'Zuleitungen (Plan)' }), el('dd', { text: String(v.plan) })] : null,
         el('dt', { text: 'Aus dem EM' }), el('dd', { text: v.em_verfuegbar ? String(v.em) : `${v.em} (EM beim letzten Abgleich nicht verfügbar)` }),
+        st.zusammenhaenge?.anzahl ? [el('dt', { text: 'Zusammenhänge' }), el('dd', { text: zusammenhangText(st.zusammenhaenge) })] : null,
         v.ausnahmen ? [el('dt', { text: 'Gelöscht' }), el('dd', { text: `${v.ausnahmen} automatische Verknüpfungen von Hand gelöscht` })] : null] : null,
       st.einspeisungen?.length ? [el('dt', { text: 'Einspeisungen' }), el('dd', {}, st.einspeisungen.map((b, i) => [i ? ', ' : '',
         el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); app.zeigeBauteil(b.id); } }, b.kennung)]))] : null,
       el('dt', { text: 'Energiemanager' }), el('dd', { text: emText })),
     darf && netzDa(st) ? el('div', { class: 'knoepfe' }, ableiten) : null);
 }
+
+// „120 zwischen 150 Bauteilen: regelt 80 · überwacht 40“
+const ZUSAMMENHANG_NAME = { regelt: 'regelt', ueberwacht: 'überwacht', schaltet_ab: 'schaltet ab', verstellt: 'verstellt',
+  begrenzt: 'begrenzt', misst: 'misst', gruppe: 'gehört zusammen' };
+const zusammenhangText = (z) => `${zahl(z.anzahl, 0)} zwischen ${zahl(z.bauteile, 0)} Bauteilen: `
+  + Object.entries(z.arten || {}).sort((a, b) => b[1] - a[1]).map(([a, n]) => `${ZUSAMMENHANG_NAME[a] || a} ${zahl(n, 0)}`).join(' · ');
 
 const netzDa = (st) => !!st.erstellt;
 
@@ -981,6 +989,7 @@ async function zeigeAks(ziel) {
         v.verteiler_beschriftet ? el('p', { class: 'hinweistext', text: `Stromverteiler: ${zahl(v.verteiler_beschriftet, 0)} Verteiler mit AKS haben Namen und Zuleitung aus der Beschriftung daneben (Felder „Verteiler“, „Einspeisung von“ → „versorgt“-Verknüpfungen).` }) : null,
         v.am_bauteil ? el('p', { class: 'hinweistext', text: `Bauteile am Plan-Objekt: ${zahl(v.am_bauteil, 0)} Bauteile (Klappen, Ventilatoren …) standen nur als Kennzeichnung im Plan und sitzen jetzt auf dem Objekt daneben, mit dessen Höhe.` }) : null,
         v.schaltschraenke ? el('p', { class: 'hinweistext', text: `GA-Schaltschränke: ${zahl(v.schaltschraenke, 0)} Schränke (zweistufige AKS „…SSS…“) werden Bauteile vom Typ „Schaltschrank“; Funktionserhalt (E90) aus dem Layer des Schrank-Symbols.` }) : null,
+        v.zusammenhaenge?.anzahl ? el('p', { class: 'hinweistext', text: `Zusammenhänge aus der Kennzeichnung: ${zusammenhangText(v.zusammenhaenge)}.` }) : null,
         v.am_symbol ? el('p', { class: 'hinweistext', text: `GA am Symbol: ${zahl(v.am_symbol, 0)} Bauteile (Raumbediengeräte, Fühler, Schränke …) standen nur als Kennzeichnung im Plan und sitzen jetzt auf dem GA-Symbol daneben.` }) : null,
         el('h4', { text: 'Pläne' }), plaene,
         anlagen ? el('h4', { text: 'Anlagen' }) : null, anlagen,

@@ -12,9 +12,21 @@ const ART_TEXT = {
   gehoert_zu: { aus: 'gehört zu →', ein: '← umfasst' },
   siehe_auch: { aus: 'siehe auch', ein: 'siehe auch' },
 };
+// Zusammenhänge neben dem Leitungsnetz (zusammenhaenge.ARTEN) in Anzeige-Reihenfolge: [Art, Richtung, Überschrift]
+const ZUSAMMENHANG = [
+  ['regelt', 'aus', 'Regelt'], ['regelt', 'ein', 'Wird geregelt von'],
+  ['verstellt', 'aus', 'Verstellt'], ['verstellt', 'ein', 'Wird verstellt von'],
+  ['begrenzt', 'aus', 'Begrenzt'], ['begrenzt', 'ein', 'Wird begrenzt von'],
+  ['schaltet_ab', 'aus', 'Schaltet ab'], ['schaltet_ab', 'ein', 'Wird abgeschaltet von'],
+  ['ueberwacht', 'aus', 'Überwacht'], ['ueberwacht', 'ein', 'Wird überwacht von'],
+  ['misst', 'aus', 'Misst'], ['misst', 'ein', 'Wird gemessen von'],
+  ['gruppe', null, 'Gehört zusammen mit'],
+];
+const ZUSAMMENHANG_ARTEN = new Set(ZUSAMMENHANG.map(([art]) => art));
+const VERMUTLICH = 'vermutlich: ';
 const ABSPERR_TYPEN = new Set(['schieber', 'sicherung', 'uv', 'hv']);
 const STATUS_TEXT = { in_betrieb: 'in Betrieb', ausser_betrieb: 'außer Betrieb', entfernt: 'entfernt' };
-const QUELLE_TEXT = { netz: 'aus dem Leitungsnetz', em: 'aus dem Zählerbaum im Energiemanager', plan: 'aus der Zuleitung im Plan' };
+const QUELLE_TEXT = { netz: 'aus dem Leitungsnetz', em: 'aus dem Zählerbaum im Energiemanager', plan: 'aus der Zuleitung im Plan', aks: 'aus der Kennzeichnung im Plan' };
 const GEWERK_QUELLE = { hand: 'von Hand', netz: 'aus dem Leitungsnetz', anlage: 'aus der Anlage', typ: 'aus dem Bauteiltyp' };
 const EM_FELD = 'EM-Zähler';
 // Stromkreise/hervorgehobene Geräte: Magenta – keine Plan-Ebene hat diese Farbe (445 Beleuchtung ist gelb)
@@ -207,6 +219,7 @@ export class Panel {
       bearbeiten.length ? el('div', { class: 'knoepfe' }, bearbeiten) : null,
       istZaehler(typ) && b.felder?.[EM_FELD] && this.z.info?.em_konfiguriert ? emAbschnitt(this.app, b) : null,
       this.anhaenge(b),
+      this.zusammenhaenge(b),
       this.verknuepfungen(b),
       this.historie(b),
     );
@@ -225,8 +238,42 @@ export class Panel {
       })));
   }
 
+  // Was regelt, überwacht, schaltet, misst dieses Bauteil – und umgekehrt (aus der Kennzeichnung oder von Hand)
+  zusammenhaenge(b) {
+    const liste = b.verknuepfungen.filter((v) => ZUSAMMENHANG_ARTEN.has(v.art) && v.status !== 'entfernt');
+    if (!liste.length) return null;
+    return el('section', { class: 'zusammenhaenge' },
+      el('h3', { text: `Zusammenhänge (${liste.length})` }),
+      ZUSAMMENHANG.map(([art, richtung, titel]) => {
+        const teil = liste.filter((v) => v.art === art && (!richtung || v.richtung === richtung));
+        if (!teil.length) return null;
+        return [el('h4', { text: titel }), el('ul', { class: 'liste' }, teil.map((v) => this.zusammenhangZeile(b, v)))];
+      }),
+      el('div', { class: 'knoepfe' }, el('button', {
+        class: 'knopf', type: 'button', title: 'Diese Bauteile im Plan hervorheben, mit Linien zu diesem Bauteil',
+        onclick: () => this.app.zeigeZusammenhaenge(b, liste),
+      }, 'Zusammenhänge im Plan')));
+  }
+
+  zusammenhangZeile(b, v) {
+    const vermutlich = v.quelle && v.notiz.startsWith(VERMUTLICH);
+    const grund = vermutlich ? v.notiz.slice(VERMUTLICH.length) : v.notiz;
+    const ort = v.geschoss_id !== b.geschoss_id || v.raum !== b.raum ? this.ortText(v) : '';
+    return el('li', { onclick: () => this.app.zeigeBauteil(v.bauteil_id) },
+      this.punkt(this.typ(v.typ_id)),
+      el('div', { class: 'haupt' }, el('div', { text: `${v.kennung} – ${v.name}` }),
+        el('div', { class: 'neben', title: grund || null },
+          vermutlich ? [el('span', { class: 'badge vermutlich', text: 'vermutlich', title: 'Der Plan legt es nahe, sagt es aber nicht eindeutig' }), ' '] : null,
+          v.quelle ? null : [el('span', { class: 'badge', text: 'von Hand' }), ' '],
+          [ort, grund].filter(Boolean).join(' · '))),
+      this.darf ? el('button', {
+        class: 'weg', type: 'button', title: 'Zusammenhang lösen', 'aria-label': 'Zusammenhang lösen',
+        onclick: (ev) => { ev.stopPropagation(); this.loeseVerknuepfung(v); },
+      }, '×') : null);
+  }
+
   verknuepfungen(b) {
-    const liste = b.verknuepfungen;
+    const liste = b.verknuepfungen.filter((v) => !ZUSAMMENHANG_ARTEN.has(v.art));
     return el('section', {},
       el('h3', { text: `Verknüpfungen (${liste.length})` }),
       liste.length ? el('ul', { class: 'liste' }, liste.map((v) => el('li', { onclick: () => this.app.zeigeBauteil(v.bauteil_id) },
@@ -307,7 +354,11 @@ export class Panel {
         el('h2', { text: titel }),
       ];
       if (!andere.length) {
-        teile.push(el('p', { class: 'hinweistext', text: richtung === 'auf'
+        const bezug = b.verknuepfungen.some((v) => ZUSAMMENHANG_ARTEN.has(v.art))
+          && !b.verknuepfungen.some((v) => v.art === 'versorgt');
+        teile.push(el('p', { class: 'hinweistext', text: bezug
+          ? 'Dieses Bauteil hängt laut Plan an keiner Leitung. Wozu es gehört, steht in der Karte unter „Zusammenhänge“.'
+          : richtung === 'auf'
           ? 'Keine vorgelagerten Bauteile verknüpft. Mit „Verknüpfen → wird versorgt von …“ festhalten, woher dieses Bauteil kommt.'
           : 'Nichts verknüpft, was von diesem Bauteil versorgt wird.' }));
       } else {
@@ -462,6 +513,11 @@ export class Panel {
       ['wird_versorgt', `${b.kennung} wird versorgt von … (z. B. Schieber, UV)`],
       ['versorgt', `${b.kennung} versorgt … (z. B. Strang, Verbraucher)`],
       ['gehoert_zu', `${b.kennung} gehört zu …`],
+      ['regelt', `${b.kennung} regelt … (z. B. Ventil, Ventilator)`],
+      ['ueberwacht', `${b.kennung} überwacht …`],
+      ['schaltet_ab', `${b.kennung} schaltet … ab`],
+      ['misst', `${b.kennung} misst …`],
+      ['gruppe', `${b.kennung} gehört zusammen mit …`],
       ['siehe_auch', 'siehe auch …'],
     ], 'wird_versorgt');
     const notiz = el('input', { type: 'text', maxlength: 500, placeholder: 'Notiz (optional), z. B. „sperrt Strang Ost“' });

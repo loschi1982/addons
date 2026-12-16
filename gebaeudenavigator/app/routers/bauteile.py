@@ -9,7 +9,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
-from .. import db, fluss, gewerke, kennung, models, netz
+from .. import db, fluss, gewerke, kennung, models, netz, zusammenhaenge
 from ..auth import Benutzer, bearbeiter
 from ..config import get_settings
 
@@ -49,10 +49,12 @@ def _bauteil_voll(conn: sqlite3.Connection, bid: int) -> dict:
     ]
     d["verknuepfungen"] = [
         dict(r) for r in conn.execute(
-            """SELECT v.id, v.art, v.notiz, v.quelle, 'aus' AS richtung, b.id AS bauteil_id, b.kennung, b.name, b.typ_id, b.status
+            """SELECT v.id, v.art, v.notiz, v.quelle, 'aus' AS richtung, b.id AS bauteil_id, b.kennung, b.name, b.typ_id, b.status,
+                      b.geschoss_id, b.raum
                  FROM verknuepfungen v JOIN bauteile b ON b.id = v.zu_id WHERE v.von_id=?
                UNION ALL
-               SELECT v.id, v.art, v.notiz, v.quelle, 'ein' AS richtung, b.id, b.kennung, b.name, b.typ_id, b.status
+               SELECT v.id, v.art, v.notiz, v.quelle, 'ein' AS richtung, b.id, b.kennung, b.name, b.typ_id, b.status,
+                      b.geschoss_id, b.raum
                  FROM verknuepfungen v JOIN bauteile b ON b.id = v.von_id WHERE v.zu_id=?
                ORDER BY 2, 7""",
             (bid, bid),
@@ -268,12 +270,15 @@ def bauteil_kette(bid: int, richtung: str = "auf"):
 # --- Verknüpfungen ---------------------------------------------------------
 
 def verknuepfungen_liste(conn: sqlite3.Connection, gebaeude_id: int) -> list[dict]:
-    """Alle Verknüpfungen zwischen (nicht entfernten) Bauteilen eines Gebäudes – für Schema und Plan."""
+    """Alle Verknüpfungen zwischen (nicht entfernten) Bauteilen eines Gebäudes – für Schema und Plan.
+    Ohne die automatischen Zusammenhänge (regelt, überwacht …): die stehen in der Bauteilkarte, im Schema
+    der Absperrkette wären es Tausende Striche."""
     return [dict(r) for r in conn.execute(
         """SELECT v.id, v.von_id, v.zu_id, v.art, v.notiz, v.quelle FROM verknuepfungen v
              JOIN bauteile a ON a.id = v.von_id JOIN bauteile z ON z.id = v.zu_id
             WHERE a.gebaeude_id = ? AND a.status <> 'entfernt' AND z.status <> 'entfernt'
-            ORDER BY v.id""", (gebaeude_id,))]
+              AND (v.quelle IS NULL OR v.quelle <> ?)
+            ORDER BY v.id""", (gebaeude_id, zusammenhaenge.QUELLE))]
 
 
 @router.get("/verknuepfungen")

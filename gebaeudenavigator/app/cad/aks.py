@@ -26,13 +26,17 @@ import re
 
 #: Nummer einer AKS-Stufe: drei Ziffern; manche Planer schreiben Platzhalter wie „4.1“
 #: (EPH OG13/OG16: DWE4.1) oder zwei Ziffern + Buchstabe (EPH-Lüftung: Rauchdruckanlage je
-#: Treppenhaus wie RDA07C) – die werden so übernommen und beim Import gemeldet
-_NR = r"(?:\d{3}|\d{1,2}\.\d{1,2}|\d{2}[A-Z])"
+#: Treppenhaus wie RDA07C) – die werden so übernommen und beim Import gemeldet. Dazu Sondernummern
+#: (seit 0.22.0): zwei Buchstaben + Ziffer (Anlage XY9), Buchstabe + zwei Ziffern (X01), zwei Ziffern +
+#: Kleinbuchstabe (93a, gespeichert als 93A) und eine Anlage für zwei Geräte (8+9). Buchstabe O statt
+#: Ziffer 0 (XO1 neben X01 für dieselbe Anlage) wird zur Ziffer.
+_NR = r"(?:\d{3}|\d{1,2}\.\d{1,2}|\d{2}[A-Za-z]|[A-Z]{2}\d|[A-Z]\d{2}|\d\+\d)"
 #: eine AKS-Stufe: drei Buchstaben + Nummer (WSA001)
 STUFE = re.compile(rf"([A-Z]{{3}})({_NR})")
 _AKS = re.compile(rf"^(?:[A-Z]{{3}}{_NR}){{1,3}}$")
 #: STLBNUM: Bereich, Etage (00, 07, U2), Raum (082, 106b, 23a), optional Trenner, 1–3 AKS-Stufen
 _STLB = re.compile(rf"^([A-Za-z])(\d{{2}}|U\d)(\d{{2,3}}[a-z]?)[-_ ]?((?:[A-Z]{{3}}{_NR}){{1,3}})")
+_O_STATT_NULL = re.compile(r"(?<=[A-Z]{3}[A-Z])O(?=\d)")
 _LEER = {"", "-", "--", "---", "*"}
 _PRAEFIX = re.compile(r"^\d+-")
 MAX_BLOECKE = 50000
@@ -153,13 +157,18 @@ def _wert(a: dict, k: str) -> str:
     return "" if v in _LEER else v
 
 
+def _aks_normal(aks: str) -> str:
+    """Einheitliche Schreibweise je Stufe: Großbuchstaben, Ziffer 0 statt Buchstabe O."""
+    return "".join(_O_STATT_NULL.sub("0", c + n) for c, n in STUFE.findall(aks.upper()))
+
+
 def _stufe(code: str, nr: str) -> str:
     code = code.strip().upper()
-    nr = nr.strip()
+    nr = nr.strip().upper()
     if nr.isdigit() and len(nr) < 3:
         nr = nr.zfill(3)
     s = code + nr
-    return s if STUFE.fullmatch(s) else ""
+    return _aks_normal(s) if STUFE.fullmatch(s) else ""
 
 
 def ort_text(bereich: str, etage: str, raum: str) -> str:
@@ -194,7 +203,7 @@ def aus_stlb(text: str) -> tuple[str, str]:
     m = _STLB.match((text or "").strip())
     if not m:
         return "", ""
-    return m.group(4), ort_text(m.group(1), m.group(2), m.group(3))
+    return _aks_normal(m.group(4)), ort_text(m.group(1), m.group(2), m.group(3))
 
 
 def normgerecht(stufe: str) -> bool:
