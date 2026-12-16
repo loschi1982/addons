@@ -203,7 +203,7 @@ def test_luft_vorgabe_beim_andocken():
         {"id": 11, "typ_id": 2, "anlage_id": None, "gewerk": "san"},  # von Hand Sanitär → kein Luft-Bauteil
         {"id": 12, "typ_id": 2, "anlage_id": 3},                   # Anlagen im Kreis: endet trotzdem
     ], typen, anlagen)
-    assert v == {10: (True, "abluft"), 11: (False, None), 12: (True, None)}
+    assert v == {10: gewerke.Vorgabe(True, "abluft"), 11: gewerke.Vorgabe(), 12: gewerke.Vorgabe(True)}
 
 
 @pytest.mark.parametrize("typ,gewerk,kennung,felder,erwartet", [
@@ -239,7 +239,42 @@ def test_andock_vorgabe_none_fuer_msr():
     v = gewerke.andock_vorgaben([{"id": 1, "typ_id": 1, "kennung": "A"},
                                  {"id": 2, "typ_id": 2, "kennung": "B", "felder": '{"Medium": "Strom"}'},
                                  {"id": 3, "typ_id": 2, "kennung": "C", "felder": "{}"}], typen, {})
-    assert v == {1: None, 2: None, 3: (False, None)}
+    assert v == {1: None, 2: None, 3: gewerke.Vorgabe()}
+
+
+@pytest.mark.parametrize("kennung,felder,gewerk,erwartet", [
+    ("ZAE901LST001KWZ901", None, None, "kaltwasser"),
+    ("ZAE901LST001WWZ901", {"Medium": ""}, None, "warmwasser"),
+    ("ZAE901LST001KMZ901", {"Medium": "Kälte"}, None, "kaelte"),
+    ("WVA901HZK001WMZ001", {"Medium": "Wärme"}, "hzg", "waerme"),
+    ("KAE901KKS001WMZ001", {"Medium": "Wärme"}, "klt", "kaelte"),            # Wärmemengenzähler der Kälteanlage
+    ("RLT905ZUA001WMZ002", {"Medium": "Wärme"}, "rlt", "waerme_kaelte"),     # Erhitzer oder Kühler
+    ("RLT905ZUA001KMZ002", {"Medium": "Kälte"}, "rlt", "kaelte"),
+    ("KAE901KKS001WMZ002", {"Medium": "Trinkwasser kalt"}, "klt", "kaltwasser"),   # von Hand geändert zählt
+    ("X-0001", {"Medium": "Fernwärme"}, "klt", "waerme"),
+    ("X-0002", {"Medium": "Heizungswasser"}, None, "waerme"),
+    ("X-0003", {"Medium": "Regenwasser"}, None, "regenwasser"),
+    ("X-0004", {"Medium": "Abwasser"}, None, "abwasser"),
+    ("X-0005", {"Medium": "Löschwasser"}, None, "loeschwasser"),
+    ("X-0006", {"Medium": "Trinkwasser"}, None, "wasser"),
+    ("X-0007", {"Medium": "Erdgas"}, None, "gas"),
+    ("X-0008", {"Medium": "Druckluft"}, None, None),
+    ("ZAE901LST001DFZ001", {"Medium": "Durchfluss"}, None, None),
+    ("X-0009", None, None, None),
+])
+def test_zaehler_medium(kennung, felder, gewerk, erwartet):
+    from app import gewerke
+    from app.cad.medien import MEDIEN
+    art = gewerke.zaehler_medium(kennung, felder, gewerk)
+    assert art == erwartet
+    v = gewerke.andock_vorgaben([{"id": 1, "typ_id": 1, "kennung": kennung, "felder": felder, "gewerk": gewerk}],
+                                {1: {"schluessel": "zaehler", "name": "Zähler"}}, {})[1]
+    assert v == gewerke.Vorgabe(zaehler=erwartet)
+    erlaubt = {m for m in MEDIEN if gewerke.andock_rang(v, m) is not None}
+    assert erlaubt and not any(gewerke.ist_luftnetz(m) for m in erlaubt)
+    if art:
+        assert art in gewerke.ZAEHLER_MEDIUM_NAME and gewerke.andock_rang(v, "sonstige") > 0
+        assert "entlueftung" not in erlaubt and "kaeltemittel" not in erlaubt
 
 
 def test_fernmelde_und_kostengruppen_ebenen():

@@ -45,6 +45,7 @@ import numpy as np
 
 from . import db, gewerke
 from .cad.rohrnetz import ART_UNSICHER, GERAET, punkt_strecke
+from .gewerke import ist_zaehler
 
 log = logging.getLogger("gebaeudenavigator.fluss")
 
@@ -81,10 +82,6 @@ def _mit_zaehlern(medium: str) -> bool:
 def schema_medium(medium: str | None) -> str | None:
     """Schlüssel, unter dem das Zählerschema ein Medium führt (Rücklauf → Vorlauf)."""
     return PAAR.get(medium, medium) if medium else medium
-
-
-def ist_zaehler(typ: dict | None) -> bool:
-    return bool(typ) and (typ.get("schluessel") == "zaehler" or "zähler" in (typ.get("name") or "").lower())
 
 
 def ist_erzeuger(typ: dict | None) -> bool:
@@ -184,21 +181,21 @@ def dock_medium(n, medium: str, b: dict) -> Andock | None:
 
 
 def andocken(netze: dict, bauteile: list[dict], typen: dict[int, dict],
-             vorgaben: dict[int, tuple[bool, str | None] | None] | None = None) -> dict[int, list[Andock]]:
+             vorgaben: dict[int, gewerke.Vorgabe | None] | None = None) -> dict[int, list[Andock]]:
     """Je Bauteil die Medien/Netzteile, an denen es hängt (meist genau eins).
-    ``vorgaben`` (``gewerke.andock_vorgaben``): Luft-Bauteile nur an Luftnetze, andere nie;
-    bevorzugte Luftart vor dem Abstand; None = Elektro-/MSR-Bauteil, hängt an keiner Leitung."""
+    ``vorgaben`` (``gewerke.andock_vorgaben``): Luft-Bauteile nur an Luftnetze, andere nie; Zähler nur an
+    Leitungen mit dem Medium, das sie messen; bevorzugte Luftart bzw. passenderes Medium vor dem Abstand;
+    None = Elektro-/MSR-Bauteil, hängt an keiner Leitung."""
     out: dict[int, list[Andock]] = {}
     for b in bauteile:
-        vorgabe = (vorgaben or {}).get(b["id"], (False, None))
+        vorgabe = (vorgaben or {}).get(b["id"], gewerke.Vorgabe())
         if vorgabe is None:
             continue
-        luft, luftart = vorgabe
-        kand = [a for m, n in netze.items()
-                if gewerke.ist_luftnetz(m) == luft and (a := dock_medium(n, m, b)) is not None]
+        rang = {m: r for m in netze if (r := gewerke.andock_rang(vorgabe, m)) is not None}
+        kand = [a for m in rang if (a := dock_medium(netze[m], m, b)) is not None]
         if not kand:
             continue
-        kand.sort(key=lambda a: (a.medium != luftart, round(a.abstand, 2), -a.anschluesse, a.medium))
+        kand.sort(key=lambda a: (rang[a.medium], round(a.abstand, 2), -a.anschluesse, a.medium))
         beste = kand[0]
         dabei = [beste]
         if ist_erzeuger(typen.get(b["typ_id"])):
@@ -353,7 +350,7 @@ ERSTELLER = {QUELLE_NETZ: "Leitungsnetz", QUELLE_EM: "Energiemanager", QUELLE_PL
 #: Felder der Verteiler (``aks_import``): eigener Name und Name des einspeisenden Verteilers
 FELD_VERTEILER, FELD_EINSPEISUNG = "Verteiler", "Einspeisung von"
 #: Stand der Ableitungsregeln; erhöhen, wenn bestehende Verknüpfungen nach einem Update neu abzuleiten sind
-REGELSTAND = 2           # 2 = Elektro-/MSR-Bauteile docken nicht an, Zusammenhänge (0.22.0)
+REGELSTAND = 3           # 2 = Elektro-/MSR-Bauteile docken nicht an, Zusammenhänge (0.22.0); 3 = Zähler nur am eigenen Medium (0.22.1)
 WARTEZEIT_S = 30.0       # nach Bauteil-Änderungen so lange warten, dann neu abgleichen
 FARBEN = ("#1e88e5", "#e53935", "#43a047", "#fb8c00", "#8e24aa", "#00897b", "#c0ca33", "#d81b60",
           "#3949ab", "#6d4c41", "#00acc1", "#fdd835", "#5e35b1", "#7cb342", "#f4511e", "#546e7a")

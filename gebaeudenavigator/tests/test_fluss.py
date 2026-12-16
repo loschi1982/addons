@@ -247,16 +247,38 @@ def test_heizkreis_zaehler_im_vor_und_ruecklauf(client, ohne_timer):
 
 def test_andocken_luft_und_wasser_getrennt(monkeypatch):
     from app import fluss
+    from app.gewerke import Vorgabe
     abstand = {"twk": 0.0, "abluft": 0.1, "zuluft": 0.3}
     monkeypatch.setattr(fluss, "dock_medium", lambda n, m, b: fluss.Andock(m, 0, abstand[m], 1))
     netze = {m: None for m in abstand}
     typen = {1: {"schluessel": "aks-ven", "name": "Klappe"}, 2: {"schluessel": "zaehler", "name": "Zähler"}}
     bauteile = [{"id": 1, "typ_id": 1}, {"id": 2, "typ_id": 1}, {"id": 3, "typ_id": 2}]
-    out = fluss.andocken(netze, bauteile, typen, {1: (True, None), 2: (True, "zuluft"), 3: (False, None)})
+    out = fluss.andocken(netze, bauteile, typen, {1: Vorgabe(True), 2: Vorgabe(True, "zuluft"), 3: Vorgabe()})
     assert out[1][0].medium == "abluft"          # nächstes Luftnetz, nicht das nähere Trinkwasser
     assert out[2][0].medium == "zuluft"          # Luftart der Anlage vor dem Abstand
     assert out[3][0].medium == "twk"             # Zähler nie an einen Luftkanal
     # Fühler, Schalter, Schränke (Vorgabe None) hängen an gar keiner Leitung
     assert fluss.andocken(netze, bauteile, typen, {1: None, 2: None, 3: None}) == {}
     # nur ein Luftnetz in Reichweite: der Zähler bleibt ohne Andocken
-    assert [a.medium for a in fluss.andocken({"zuluft": None}, bauteile[2:], typen, {3: (False, None)}).get(3, [])] == []
+    assert [a.medium for a in fluss.andocken({"zuluft": None}, bauteile[2:], typen, {3: Vorgabe()}).get(3, [])] == []
+
+
+def test_andocken_zaehler_nur_am_eigenen_medium(monkeypatch):
+    from app import fluss
+    from app.gewerke import Vorgabe
+    abstand = {"twk": 0.1, "tww": 0.0, "sonstige": 0.0, "kaelte_rl": 0.4, "hzg_vl": 0.2, "zuluft": 0.0}
+    monkeypatch.setattr(fluss, "dock_medium", lambda n, m, b: fluss.Andock(m, 0, abstand[m], 1))
+    typen = {1: {"schluessel": "zaehler", "name": "Zähler"}}
+
+    def an(art, *medien):
+        out = fluss.andocken({m: None for m in medien or abstand}, [{"id": 1, "typ_id": 1}], typen, {1: Vorgabe(zaehler=art)})
+        return [a.medium for a in out.get(1, [])]
+    assert an("kaltwasser") == ["twk"]                      # nicht die nähere Warmwasserleitung
+    assert an("warmwasser") == ["tww"]
+    assert an("kaelte") == ["kaelte_rl"]                    # weiter weg als Trinkwasser und Heizung
+    assert an("waerme") == ["hzg_vl"]
+    assert an("waerme_kaelte") == ["hzg_vl"]                # beides erlaubt: die nähere
+    assert an("kaelte", "twk", "tww", "hzg_vl", "zuluft") == []       # nichts Passendes → ohne Leitung
+    assert an("kaelte", "twk", "sonstige") == ["sonstige"]  # Leitung ohne erkanntes Medium nur ersatzweise
+    assert an("kaltwasser", "twk", "sonstige") == ["twk"]
+    assert an(None) == ["sonstige"]                         # Medium des Zählers unbekannt: wie bisher die nächste

@@ -337,18 +337,25 @@ def bereich(gebaeude_id: int, bauteil_id: int, medium: str | None = None, richtu
         bauteile = [dict(r) for r in conn.execute(
             "SELECT id, kennung, name, typ_id, geschoss_id, x, y, z FROM bauteile WHERE gebaeude_id=? AND status<>'entfernt'",
             (gebaeude_id,))]
-        typen = {r["id"]: dict(r) for r in conn.execute("SELECT id, schluessel FROM bauteiltypen WHERE id=?", (b["typ_id"],))}
+        typen = {r["id"]: dict(r) for r in conn.execute("SELECT id, schluessel, name FROM bauteiltypen WHERE id=?", (b["typ_id"],))}
+        for t in typen.values():             # nur Zähler mit Namen: ein Fühler darf hier nach seiner Leitung fragen
+            if not gewerke.ist_zaehler(t):
+                t["name"] = ""
         anlagen = {r["id"]: dict(r) for r in conn.execute(
             "SELECT id, eltern_id, name, gewerk FROM anlagen WHERE gebaeude_id=?", (gebaeude_id,))}
     index = {g["id"]: n for n, g in enumerate(geschosse)}
-    # wie beim Andocken: Luft-Bauteile nur an Luftnetze, andere nie; die Luftart der Anlage zuerst
-    luft, luftart = gewerke.andock_vorgaben([b], typen, anlagen)[b["id"]]
+    # wie beim Andocken: Luft-Bauteile nur an Luftnetze, andere nie; die Luftart der Anlage zuerst;
+    # Zähler nur an Leitungen mit dem Medium, das sie messen
+    vorgabe = gewerke.andock_vorgaben([b], typen, anlagen)[b["id"]]
+    if vorgabe is None and not medium:
+        raise LookupError("Elektro-Bauteile hängen an keiner Leitung der TGA-Pläne.")
     p = np.array([b["x"], b["y"], b["z"] or 0.0])
 
     # nächstes Netzteil je Medium (Geräte stehen in mehreren Medien – dann zählt, wo sie angeschlossen sind)
     kandidaten = []
     for m in i["medien"]:
-        if (medium and m != medium) or (not medium and gewerke.ist_luftnetz(m) != luft):
+        rang = (0 if m == medium else None) if medium else gewerke.andock_rang(vorgabe, m)
+        if rang is None:
             continue
         n = lade(gebaeude_id, m)
         hier = np.flatnonzero(n.geschoss_id == b["geschoss_id"])
@@ -358,9 +365,12 @@ def bereich(gebaeude_id: int, bauteil_id: int, medium: str | None = None, richtu
         d = np.where(d_plan <= NAH_BAUTEIL, d, np.inf)
         j = int(d.argmin())
         if np.isfinite(d[j]):
-            kandidaten.append((m != luftart, round(float(d[j]), 3), -int(n.grad[hier[j]]), m, int(hier[j]), n, hier, d))
+            kandidaten.append((rang, round(float(d[j]), 3), -int(n.grad[hier[j]]), m, int(hier[j]), n, hier, d))
     if not kandidaten:
-        art = "Luftleitung" if luft and not medium else "Leitung"
+        if not medium and vorgabe.zaehler:
+            raise LookupError(f"Der Zähler misst {gewerke.ZAEHLER_MEDIUM_NAME[vorgabe.zaehler]} (Feld „Medium“ bzw. Kennung) – "
+                              "am Bauteil liegt keine passende Leitung aus den TGA-Plänen.")
+        art = "Luftleitung" if not medium and vorgabe.luft else "Leitung"
         raise LookupError(f"Am Bauteil liegt keine {art} aus den TGA-Plänen (nichts näher als {NAH_BAUTEIL:.1f} m).")
     kandidaten.sort(key=lambda k: k[:4])
     _, _, _, med, start, n, hier, dist = kandidaten[0]

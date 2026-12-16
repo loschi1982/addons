@@ -677,6 +677,16 @@ gebaeudenavigator/
     **Nicht drin** (mit Rico vereinbart, später): Anlagennamen aus Plantexten als Vorschlag, Stromkreise für Durchlauferhitzer/
     Umluftkühler/Hygienespülung, Hotel Stromkreis → Zimmer.
 
+37. **Zähler nur am eigenen Medium** (0.22.1, keine Migration, `REGELSTAND` 3). Befund EPH: 27 Zähler hingen an der
+    nächsten statt an der passenden Leitung (Kältezähler am Trinkwasser, Kalt-/Warmwasserzähler vertauscht).
+    `gewerke.Vorgabe` (luft, luftart, zaehler) statt Tupel, `andock_rang(vorgabe, medium)` = None (verboten) oder Rang vor
+    dem Abstand – dieselbe Funktion in `fluss.andocken` und `netz.bereich`. `zaehler_medium`: Feld „Medium“ (Freitext, von
+    Hand änderbar) vor Kürzel; WMZ in Kälteanlage = Kälte, in Lüftungsanlage beides (Register 002 ist mal Kühler, mal auf
+    Heizungs-Layer gezeichnet); unbekannt = keine Einschränkung. „Sonstige“ Leitungen nur ersatzweise. Gegenprobe: 17 der
+    27 finden ihr Medium in Reichweite, 10 bleiben ohne Leitung (passende 0,8–3,1 m weg); Wärme-/Kältezähler mit passender
+    Leitung unverändert. Zwei Kältezähler liegen genau auf einer Leitung mit Heizungs-Layer: Widerspruch im Plan.
+    Dabei behoben: `netz.bereich` stürzte seit 0.22.0 bei Elektro-Bauteilen ab (Vorgabe None) → Meldung statt 500.
+
 ## Entwicklung (lokal, Windows)
 ```bash
 PY=/c/Users/rico.loschwitz/tools/gn-venv/Scripts/python.exe
@@ -796,5 +806,7 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       Anlagen mit Sondernummern; lokal mit den HA-Daten geprüft (PC + Handy)
 - [x] 0.22.0 auf HA (2026-12-16, 351cee7): Abgleich lief nach dem Start von selbst (53 s), AKS-Import der Sondernummern
       25 Anlagen, 88 Teilanlagen, 546 Bauteile (jetzt 15.757); 4.212 Zusammenhänge an 5.417 Bauteilen;
-      EM-Vorschläge 61, davon 47 sicher (noch nicht übernommen)
+      50 EM-Vorschläge übernommen (46 sichere) → 194 von 286 EM-Zählern mit Bauteil, 92 offen
+- [x] 0.22.1 Zähler nur am eigenen Medium, „Bereich dahinter“ bei Elektro-Bauteilen ohne Absturz; lokal mit HA-Daten geprüft
+- [ ] 0.22.1 auf HA: Abgleich läuft nach dem Start von selbst (Regelstand 3)
 - [ ] Danach: HA-Live-Werte, Offline

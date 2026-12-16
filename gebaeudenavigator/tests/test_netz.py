@@ -197,6 +197,16 @@ def test_bereich_hinter_zaehler(client):
     # ausdrücklich gewähltes Medium gilt trotzdem
     r = client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": klappe, "medium": "twk"})
     assert r.status_code == 200 and r.json()["medium"] == "twk"
+    # Zähler nur an Leitungen mit seinem Medium (0.22.1), Elektro-Bauteile an gar keiner
+    typ = {t["schluessel"]: t["id"] for t in client.get("/api/typen").json()}
+    for schluessel, felder, text in (("zaehler", {"Medium": "Kälte"}, "Der Zähler misst Kälte"),
+                                     ("uv", {}, "Elektro-Bauteile")):
+        x = client.post("/api/bauteile", json={"name": "X", "typ_id": typ[schluessel], "geschoss_id": gs[0], "x": 1.0, "y": 0.0,
+                                               "z": 0.5, "zugang": "frei", "felder": felder}).json()["id"]
+        r = client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": x})
+        assert r.status_code == 404 and text in r.json()["detail"], r.text
+        r = client.get("/api/netz/bereich", params={"gebaeude_id": gid, "bauteil_id": x, "medium": "twk"})
+        assert r.status_code == 200 and r.json()["medium"] == "twk"
 
     # Layer-Rolle geändert → veraltet: Antwort aus dem alten Netz, Neuaufbau läuft
     from app import db

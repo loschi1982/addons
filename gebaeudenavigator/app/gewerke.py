@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import json
 import re
+from typing import NamedTuple
 
-from .cad.medien import KG_EBENEN, MEDIEN, medium
+from .cad.medien import KG_EBENEN, MEDIEN, SONSTIGE, medium
 
 #: (Schlüssel, Name, Kostengruppe, Farbe) – Reihenfolge = Anzeige
 GEWERKE: list[tuple[str, str, str, str]] = [
@@ -154,6 +155,73 @@ def ist_luftnetz(medium_schluessel: str | None) -> bool:
     return MEDIUM_GEWERK.get(medium_schluessel or "") == "rlt"
 
 
+def ist_zaehler(typ: dict | None) -> bool:
+    return bool(typ) and (typ.get("schluessel") == "zaehler" or "zähler" in (typ.get("name") or "").lower())
+
+
+#: Was ein Zähler misst → Leitungen, an denen er hängen darf (Medium → Rang, 0 zuerst). Ohne das gewann die
+#: nächste Leitung: Kältezähler am Trinkwasserrohr, Kaltwasserzähler an der Warmwasserleitung daneben.
+_HEIZUNG, _KAELTE = ("hzg_vl", "hzg_rl", "heizung"), ("kaelte_vl", "kaelte_rl", "kaelte")
+_ZAEHLER_MEDIEN: dict[str, dict[str, int]] = {
+    "kaltwasser": {"twk": 0, "loeschwasser": 1},
+    "warmwasser": {"tww": 0, "twz": 1},
+    "wasser": {"twk": 0, "tww": 0, "twz": 1, "loeschwasser": 1, "rw": 1},
+    "regenwasser": {"rw": 0},
+    "abwasser": {"sw": 0, "rw": 1},
+    "loeschwasser": {"loeschwasser": 0, "twk": 1},
+    "waerme": dict.fromkeys(_HEIZUNG, 0),
+    "kaelte": dict.fromkeys(_KAELTE, 0),
+    "waerme_kaelte": dict.fromkeys(_HEIZUNG + _KAELTE, 0),
+    "gas": {"gas": 0},
+}
+#: Leitungen ohne erkanntes Medium („sonstige“) widersprechen keinem Zähler, kommen aber zuletzt
+_RANG_SONSTIGE = 2
+_ZAEHLER_KUERZEL = {"KWZ": "kaltwasser", "WWZ": "warmwasser", "WAZ": "wasser", "WZA": "wasser", "WMZ": "waerme",
+                    "KMZ": "kaelte", "GAZ": "gas", "GZA": "gas"}
+#: Feld „Medium“ am Zähler (Freitext), erster Treffer zählt – „Heizungswasser“ ist Heizung, „Kaltwasser“ Trinkwasser
+_ZAEHLER_TEXT = (
+    ("waerme", re.compile(r"w(?:ä|ae)rme|heiz", re.I)), ("kaelte", re.compile(r"k(?:ä|ae)lte|k(?:ü|ue)hl", re.I)),
+    ("loeschwasser", re.compile(r"l(?:ö|oe)sch|sprinkler", re.I)), ("regenwasser", re.compile(r"regen", re.I)),
+    ("abwasser", re.compile(r"abwasser|schmutz", re.I)),
+    ("warmwasser", re.compile(r"warmwasser|wasser,?\s*warm|zirkulation|\bTWW\b|\bPWH", re.I)),
+    ("kaltwasser", re.compile(r"kaltwasser|wasser,?\s*kalt|\bTWK\b|\bPWC\b", re.I)),
+    ("wasser", re.compile(r"wasser", re.I)), ("gas", re.compile(r"\b(?:erd)?gas\b", re.I)))
+
+
+def zaehler_medium(kennung: str = "", felder: dict | None = None, gewerk: str | None = None) -> str | None:
+    """Was ein Zähler misst (Schlüssel aus ``_ZAEHLER_MEDIEN``): Feld „Medium“ (von Hand änderbar), sonst das
+    Kürzel der AKS. None = unbekannt, dann gilt keine Einschränkung. ``gewerk`` = das der Anlage: ein
+    Wärmemengenzähler (WMZ) misst in einer Kälteanlage Kälte, in einem Lüftungsgerät je nach Register beides."""
+    m = re.search(r"([A-Z]{3})\d{3}$", kennung or "")
+    kuerzel = m.group(1) if m else ""
+    text = str((felder or {}).get("Medium") or "").strip()
+    art = next((k for k, muster in _ZAEHLER_TEXT if muster.search(text)), None) if text else _ZAEHLER_KUERZEL.get(kuerzel)
+    if art == "waerme" and kuerzel == "WMZ":
+        return {"klt": "kaelte", "rlt": "waerme_kaelte"}.get(gewerk or "", art)
+    return art
+
+
+ZAEHLER_MEDIUM_NAME = {"kaltwasser": "Kaltwasser", "warmwasser": "Warmwasser", "wasser": "Wasser",
+                       "regenwasser": "Regenwasser", "abwasser": "Abwasser", "loeschwasser": "Löschwasser",
+                       "waerme": "Wärme", "kaelte": "Kälte", "waerme_kaelte": "Wärme oder Kälte", "gas": "Gas"}
+
+
+class Vorgabe(NamedTuple):
+    """Woran ein Bauteil hängen darf: nur Luftnetze bzw. nie, bevorzugte Luftart, bei Zählern was sie messen."""
+    luft: bool = False
+    luftart: str | None = None
+    zaehler: str | None = None
+
+
+def andock_rang(v: Vorgabe | None, medium_schluessel: str) -> int | None:
+    """Rang einer Leitung für das Andocken (kleiner = zuerst, dann der Abstand); None = nicht erlaubt."""
+    if v is None or ist_luftnetz(medium_schluessel) != v.luft:
+        return None
+    if v.zaehler:
+        return _RANG_SONSTIGE if medium_schluessel == SONSTIGE[0] else _ZAEHLER_MEDIEN[v.zaehler].get(medium_schluessel)
+    return int(medium_schluessel != v.luftart)
+
+
 def luft_vorgabe(typ_schluessel: str | None, anlage_gewerk: str | None,
                  anlage_namen: list[str] = ()) -> tuple[bool, str | None]:
     """(nur Luftnetze?, bevorzugte Luftart) für das Andocken eines Bauteils.
@@ -172,8 +240,8 @@ def luft_vorgabe(typ_schluessel: str | None, anlage_gewerk: str | None,
     return True, None
 
 
-def andock_vorgaben(bauteile, typen: dict[int, dict], anlagen: dict[int, dict]) -> dict[int, tuple[bool, str | None] | None]:
-    """``luft_vorgabe`` je Bauteil (id → Vorgabe), None = gar nicht andocken (``ohne_rohr``). Ein von Hand
+def andock_vorgaben(bauteile, typen: dict[int, dict], anlagen: dict[int, dict]) -> dict[int, Vorgabe | None]:
+    """``Vorgabe`` je Bauteil (id → Vorgabe), None = gar nicht andocken (``ohne_rohr``). Ein von Hand
     gesetztes Gewerk zählt wie das der Anlage; ``anlagen`` = id → {id, eltern_id, name, gewerk}."""
     ag = anlagen_gewerke(anlagen)
     erg = {}
@@ -188,8 +256,13 @@ def andock_vorgaben(bauteile, typen: dict[int, dict], anlagen: dict[int, dict]) 
         felder = b.get("felder")
         if isinstance(felder, str):
             felder = json.loads(felder or "{}")
-        erg[b["id"]] = None if ohne_rohr(typ, g, b.get("kennung") or "", felder) else \
-            luft_vorgabe(typ.get("schluessel"), g, namen)
+        kennung = b.get("kennung") or ""
+        if ohne_rohr(typ, g, kennung, felder):
+            erg[b["id"]] = None
+        elif ist_zaehler(typ):
+            erg[b["id"]] = Vorgabe(zaehler=zaehler_medium(kennung, felder, g))
+        else:
+            erg[b["id"]] = Vorgabe(*luft_vorgabe(typ.get("schluessel"), g, namen))
     return erg
 
 

@@ -362,6 +362,13 @@ Netzes dahinter liegt.
   Bauteile (Zähler, Pumpen, Ventile …) nie – auch wenn ein Kanal näher liegt. Nennt die Anlage
   eine Luftart („Zuluftanlage“, „Abluftkanal“), gilt diese zuerst; ein Lüftungsgerät hängt
   sonst in jedem Luftnetz. Ein Filter einer Sanitäranlage zählt als Wasserfilter.
+- **Zähler nur am eigenen Medium** (ab 0.22.1): Ein Zähler hängt nur an einer Leitung, die zu dem passt, was er misst –
+  ein Kältezähler nie am Trinkwasser, ein Kaltwasserzähler nicht an der Warmwasserleitung daneben. Maßgeblich ist das
+  Feld **Medium** am Zähler (Kaltwasser, Warmwasser, Wärme, Kälte, Gas …), sonst das Kürzel der Kennung (KWZ, WWZ, WMZ,
+  KMZ, GAZ). Wärmemengenzähler einer Kälteanlage zählen als Kältezähler, an Lüftungsgeräten ist beides möglich. Liegt
+  keine passende Leitung näher als 0,5 m, bleibt der Zähler ohne Leitung; stimmt das Medium nicht, das Feld am Bauteil
+  ändern. Zähler ohne Angabe hängen wie bisher an der nächsten Leitung.
+- **Elektro-Bauteile** (Verteilungen, Stromzähler …) hängen an keiner Leitung und haben keinen „Bereich dahinter“.
 - Bei Zählern steht dazu, hinter welchem Zähler er hängt und welche Zähler hinter ihm
   liegen, und – mit Energiemanager – der Verbrauch der letzten 12 Monate.
 - **Als Einspeisung festlegen**: Wo das Wasser (bzw. das Medium) ins Haus kommt, erkennt
