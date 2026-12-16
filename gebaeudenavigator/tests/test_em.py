@@ -391,3 +391,65 @@ def test_zuordnung_vorschlaege(client, em_server, monkeypatch):
     e2 = {x["em"]["id"]: x for x in d2["offen"]}
     assert K2 not in e2 and d2["em_mit_bauteil"] == 2 and e2[K1]["vorschlag"] == a
     assert client.get("/api/em/zuordnung", params={"gebaeude_id": 999}).status_code == 404
+
+
+R1, R2, R3, R4, R5 = (f"33333333-0000-0000-0000-00000000000{i}" for i in "12345")
+LUEFTUNG = [
+    {"id": R5, "name": "Wärme Einspeisung", "meter_number": "", "energy_type": "heating", "unit": "kWh",
+     "parent_meter_id": None, "location": "", "is_virtual": False},
+    {"id": R1, "name": "X01005-ZAE901LST001WMZ021", "meter_number": "", "energy_type": "heating", "unit": "kWh",
+     "parent_meter_id": R5, "location": "RLT905 Foyer 1.OG", "is_virtual": False},
+    {"id": R2, "name": "X01005-ZAE901LST001WMZ022", "meter_number": "", "energy_type": "heating", "unit": "kWh",
+     "parent_meter_id": R5, "location": "RLT96 Küche 1.OG", "is_virtual": False},
+    {"id": R3, "name": "X01009-ZAE901LST001WMZ030", "meter_number": "", "energy_type": "heating", "unit": "kWh",
+     "parent_meter_id": R5, "location": "1.OG", "is_virtual": False},
+    {"id": R4, "name": "Wärme Rest", "meter_number": "", "energy_type": "heating", "unit": "kWh",
+     "parent_meter_id": R5, "location": "NULL", "is_virtual": False},
+]
+
+
+def test_anlagen_im_text():
+    from app import em_zuordnung as ez
+    assert ez.anlagen_im_text("RLT905 Foyer") == [("RLT905", {"RLT905"})]
+    assert ez.anlagen_im_text("RLT95 Foyer, RLT93a") == [("RLT95", {"RLT095", "RLT905", "RLT950"}),
+                                                          ("RLT93", {"RLT093", "RLT903", "RLT930"})]
+    assert [g for g, _ in ez.anlagen_im_text("RLT904/908 Technik")] == ["RLT904", "RLT908"]
+    assert ez.anlagen_im_text("EVU WMZ901, ZAE901LST001, DN15, RLTWC9, X01005") == []
+    assert ez.anlage_code("RLT905ZUA001") == "RLT905" and ez.anlage_code("ZAE901LST001") is None
+    assert ez.standort({"ort": "NULL"}) == "" and ez.standort({"ort": " Foyer "}) == "Foyer"
+
+
+def test_zuordnung_anlage_und_gleichstand(client, em_server, monkeypatch):
+    from app import db, fluss
+    monkeypatch.setattr(fluss, "plane_abgleich", lambda gid, verzoegerung=0: None)
+    FakeEm.zaehler = ZAEHLER + LUEFTUNG
+    gid = client.get("/api/gebaeude").json()[0]["id"]
+    og1 = client.post("/api/geschosse", json={"gebaeude_id": gid, "name": "OG01", "kurz": "OG01", "sortierung": 0}).json()["id"]
+    zt = next(t["id"] for t in client.get("/api/typen").json() if t["schluessel"] == "zaehler")
+    anl = client.post("/api/anlagen", json={"gebaeude_id": gid, "name": "Lüftung", "gewerk": "rlt"}).json()["id"]
+
+    def bt(kennung, raum):
+        r = client.post("/api/bauteile", json={"kennung": kennung, "name": kennung, "typ_id": zt, "geschoss_id": og1,
+                                               "x": 0, "y": 0, "raum": raum, "zugang": "frei", "anlage_id": anl})
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    p5, p6, p7 = (bt(f"RLT90{i}ZUA001WMZ001", "X-01-005") for i in "567")
+    q1, q2 = bt("WVA901HZK001WMZ001", "X-01-009"), bt("WVA901HZK002WMZ001", "X-01-009")
+
+    d = client.get("/api/em/zuordnung", params={"gebaeude_id": gid}).json()
+    e = {x["em"]["id"]: x for x in d["offen"]}
+    assert e[R1]["vorschlag"] == p5 and e[R1]["sicher"]
+    g = e[R1]["kandidaten"][0]["gruende"]
+    assert "Anlage RLT905" in g and "gleicher Raum X-01-005" in g
+    k6 = next(k for k in e[R1]["kandidaten"] if k["bauteil_id"] == p6)
+    assert any(x.startswith("andere Anlage RLT906") for x in k6["gruende"])          # eigene Anlage passt nicht
+    assert e[R2]["vorschlag"] == p6 and "Anlage RLT96 ≈ RLT906" in e[R2]["kandidaten"][0]["gruende"]
+    # R3: q1 und q2 gleich gut (Raum + Geschoss) → kein Vorschlag, beide als Kandidaten
+    assert e[R3]["vorschlag"] is None and e[R3]["gleichstand"] and not e[R3]["sicher"]
+    assert {k["bauteil_id"] for k in e[R3]["kandidaten"][:2]} == {q1, q2}
+    assert e[R3]["kandidaten"][0]["punkte"] == e[R3]["kandidaten"][1]["punkte"]
+    assert e[R4]["em"]["standort"] == "" and e[R4]["vorschlag"] is None and not e[R4]["gleichstand"]
+    assert d["gleichstand"] == 1 and p7 not in {x["vorschlag"] for x in d["offen"]}
+    liste = {m["id"]: m for m in client.get("/api/em/liste").json()}
+    assert liste[R4]["standort"] == ""

@@ -1,4 +1,4 @@
-"""Vorschläge EM-Zähler ↔ Zähler-Bauteil (0.21.1).
+"""Vorschläge EM-Zähler ↔ Zähler-Bauteil (0.21.1, Anlagennummern + Gleichstand 0.21.2).
 
 Zähler-Bauteile werden über das Feld „EM-Zähler“ mit dem Energiemanager verbunden. Steht im EM-Namen
 dieselbe AKS wie in der Kennung, ist das eindeutig. Oft nummerieren EM und Pläne aber verschieden: der EM
@@ -9,12 +9,17 @@ versorgten Anlage (``KAE901KKS001WMZ001``). Für diese Zähler bewertet ``vorsch
 - **Standort-Text** des EM-Zählers (Feld ``location``, z. B. „Trafostationen 3.OG“) gegen Raumnamen,
   Bauteilnamen, Typen und Anlagen hinter dem Plan-Zähler (``versorgt`` bis zum nächsten Zähler) und am
   Zähler selbst – Wörter nach Seltenheit gewichtet (ein Wort, das bei allen Kandidaten vorkommt, zählt nicht);
+- **Anlagennummer** im Standort-Text („RLT905“, Kurzform „RLT95“ = RLT095/RLT905/RLT950) gegen die Anlage des
+  Plan-Zählers (voll) und die Anlagen dahinter (halb); eine andere Nummer derselben Art an der eigenen Anlage
+  zählt dagegen;
 - **Geschosse** im Standort-Text („2.UG-04.OG“) gegen die Geschosse dahinter;
 - **Raum** aus dem EM-Namen gegen den Raum des Plan-Zählers;
 - **gleiche Zählernummer** (KMZ013) bei Plan-Zählern einer Zähleranlage, die anders aufgeschaltet sind;
 - **EM-Elternzähler** = Zähler davor im Netz.
 
-Je Bauteil und je EM-Zähler höchstens ein Vorschlag (global nach Punkten). Geschrieben wird nur auf
+Je Bauteil und je EM-Zähler höchstens ein Vorschlag (global nach Punkten); bei Gleichstand keiner – dann
+wählt man selbst aus den Kandidaten. Wörter von Sammel-Eltern (mehr als ``MAX_KINDER_ELTERN`` Kinder, z. B.
+die Einspeisung eines Mediums) zählen nicht, sie stehen bei fast allen Kandidaten. Geschrieben wird nur auf
 Knopfdruck im Browser (Feld „EM-Zähler“ per Bauteil-PATCH – Historie, Abgleich wie bei Hand-Änderungen).
 """
 
@@ -51,8 +56,43 @@ SICHER_PUNKTE = 6.0
 SICHER_ABSTAND = 2.5
 MAX_DAHINTER = 3000           # Bauteile je Zähler, die für den Text betrachtet werden
 MAX_ALTERNATIVEN = 4
+MAX_KINDER_ELTERN = 8         # EM-Eltern mit mehr Kindern sind Sammelzähler – ihre Wörter zählen nicht
+ANLAGE_PUNKTE = 5.0           # Anlagennummer im Standort-Text = Anlage des Plan-Zählers (nur dahinter: halb)
+ANLAGE_KURZ_PUNKTE = 3.0      # Kurzform (zwei Ziffern) – mehrdeutig
+NUMMER_PUNKTE = 6.0           # gleiche Zählernummer einer Zähleranlage – Nummern zählen durchs ganze Haus
+ANLAGE_ANDERE = -2.0          # eigene Anlage hat eine andere Nummer derselben Art
 _STOPP = {"zahler", "zaehler", "anlage", "anlagen", "bereich", "bereiche", "gebaude", "gesamt", "summe"}
 _AKS_IM_TEXT = re.compile(r"[A-Z]{3}\d{3}(?:[A-Z]{3}[0-9A-Z]{3}){0,2}")
+_ANLAGE_IM_TEXT = re.compile(r"(?<![A-Za-z0-9])([A-Z]{3})\s?(\d{2,3}(?:/\d{2,3})*)(?![0-9])")
+_ANLAGE_CODE = re.compile(r"^([A-Z]{3}\d{3})")
+_LEER = {"", "null", "none", "-"}
+
+
+def standort(m: dict) -> str:
+    """Standort-Text des EM-Zählers; „NULL“ (aus Importen) gilt als leer."""
+    s = (m.get("ort") or "").strip()
+    return "" if s.casefold() in _LEER else s
+
+
+def anlage_code(aks: str | None) -> str | None:
+    """Erste AKS-Stufe einer Anlage (``RLT905``), nicht die einer Zähleranlage (``ZAE…``)."""
+    m = _ANLAGE_CODE.match(aks or "")
+    return m.group(1) if m and not m.group(1).startswith("Z") else None
+
+
+def anlagen_im_text(text: str) -> list[tuple[str, set[str]]]:
+    """Anlagennummern im Text: [(gelesen, mögliche Codes)]. „RLT905“ → {RLT905}; zwei Ziffern sind eine
+    Kurzform („RLT95“ → {RLT095, RLT905, RLT950}); „RLT904/908“ sind zwei. Zähler-Kürzel (WMZ901) und
+    Zähleranlagen zählen nicht."""
+    out = []
+    for m in _ANLAGE_IM_TEXT.finditer(text or ""):
+        art = m.group(1)
+        if art.startswith("Z") or art in KUERZEL_MEDIUM:
+            continue
+        for d in m.group(2).split("/"):
+            ziele = {art + d} if len(d) == 3 else {art + "0" + d, art + d[0] + "0" + d[1], art + d + "0"}
+            out.append((art + d, ziele))
+    return out
 
 
 def _norm(text: str) -> str:
@@ -183,6 +223,16 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
             aid = anlagen[aid]["eltern_id"]
         return out
 
+    def anlagen_codes(aid) -> set[str]:
+        out, gesehen = set(), set()
+        while aid in anlagen and aid not in gesehen and len(gesehen) < 4:
+            gesehen.add(aid)
+            c = anlage_code(anlagen[aid]["aks"])
+            if c:
+                out.add(c)
+            aid = anlagen[aid]["eltern_id"]
+        return out
+
     def raum_text(r) -> str:
         k = ort_schluessel(r["raum"] or "")
         return raumname.get(k, "") if k else ""
@@ -195,6 +245,8 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
         g, _ = zuordnung(r)
         medium = medium_bauteil(r["kennung"], g)
         texte = [r["name"], raum_text(r), *anlagen_text(r["anlage_id"])]
+        eigene = anlagen_codes(r["anlage_id"]) | ({anlage_code(r["kennung"])} - {None})
+        codes = set(eigene)
         stock = set()
         gesehen, q = {bid}, deque(nach[bid])
         while q and len(gesehen) < MAX_DAHINTER:
@@ -208,6 +260,7 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
             stock.add(rx["geschoss_id"])
             texte += [rx["name"], (typen.get(rx["typ_id"]) or {}).get("name", ""), raum_text(rx),
                       *anlagen_text(rx["anlage_id"])[:2]]
+            codes |= anlagen_codes(rx["anlage_id"]) | ({anlage_code(rx["kennung"])} - {None})
             q.extend(nach[x])
         davor, gesehen, q = set(), {bid}, deque(von[bid])
         while q and len(gesehen) < MAX_DAHINTER:
@@ -230,7 +283,7 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
             "bauteil_id": bid, "kennung": r["kennung"], "name": r["name"], "raum": r["raum"] or "",
             "raum_name": raum_text(r), "geschoss": (geschosse.get(r["geschoss_id"]) or {}).get("kurz", ""),
             "gewerk": g, "medium": medium, "woerter": w, "stock": stock or {r["geschoss_id"]},
-            "ort": ort_schluessel(r["raum"] or ""), "davor": davor,
+            "ort": ort_schluessel(r["raum"] or ""), "davor": davor, "codes": codes, "eigene": eigene,
             "nummer": st[-1] if st and ZAEHLERANLAGE.match(r["kennung"]) else None,
             "em_feld": (json.loads(r["felder"] or "{}") or {}).get(em.FELD) or "",
         })
@@ -248,6 +301,10 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
         d = df[medium].get(s, 0)
         return 0.0 if d == 0 else max(0.0, 1.0 - math.log(d) / math.log(n))
 
+    kinder: dict[str, int] = defaultdict(int)
+    for m in liste:
+        if m.get("eltern_id"):
+            kinder[m["eltern_id"]] += 1
     offen = [m for m in liste if not m.get("virtuell") and m["id"] not in zugeordnet]
     paare = []
     em_info = {}
@@ -256,9 +313,15 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
         aks, ort = aus_stlb(m["name"])
         st = stufen(aks)
         eltern = _echte_eltern(m, nach_id)
-        text = " ".join([m.get("ort", ""), _klartext(m["name"])])
+        text = " ".join([standort(m), _klartext(m["name"])])
         ew = woerter(text)
-        ew_eltern = {s: w for p in eltern[:2] for s, w in woerter(_klartext(p["name"])).items() if s not in ew}
+        ew_eltern = {s: w for p in eltern[:2] if kinder[p["id"]] <= MAX_KINDER_ELTERN
+                     for s, w in woerter(_klartext(p["name"])).items() if s not in ew}
+        i = m["name"].find(aks) if aks else -1
+        rest = m["name"][i + len(aks):] if i >= 0 else m["name"]       # ohne Ort + AKS der Zähleranlage
+        em_codes = anlagen_im_text(f"{standort(m)} {rest}")
+        em_arten = {c[:3] for _, ziele in em_codes for c in ziele}
+        em_ziele = {c for _, ziele in em_codes for c in ziele}
         stock = geschosse_im_text(text, etagen)
         em_info[m["id"]] = {"medium": medium, "eltern": eltern}
         eltern_bauteil = next((bauteil_von_em[p["id"]] for p in eltern if p["id"] in bauteil_von_em), None)
@@ -287,6 +350,25 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
                     gruende.append(f"Geschosse: {', '.join(n for _, n in namen[:6])}{' …' if len(namen) > 6 else ''}")
                 else:
                     punkte -= 1.0
+            if em_codes:
+                moegl = []
+                for gelesen, ziele in em_codes:
+                    voll = ANLAGE_PUNKTE if len(ziele) == 1 else ANLAGE_KURZ_PUNKTE
+                    if ziele & k["eigene"]:
+                        moegl.append((voll, gelesen, ziele & k["eigene"], ""))
+                    elif ziele & k["codes"]:
+                        moegl.append((voll / 2, gelesen, ziele & k["codes"], " dahinter"))
+                best = max(moegl, default=None, key=lambda x: x[0])
+                if best:
+                    punkte += best[0]
+                    treffer_c = sorted(best[2])
+                    gruende.append(f"Anlage {best[1]}" + ("" if treffer_c == [best[1]] else f" ≈ {', '.join(treffer_c)}")
+                                   + best[3])
+                else:
+                    andere = sorted(c for c in k["eigene"] if c[:3] in em_arten and c not in em_ziele)
+                    if andere:
+                        punkte += ANLAGE_ANDERE
+                        gruende.append(f"andere Anlage {', '.join(andere)} (EM: {', '.join(g for g, _ in em_codes)})")
             ok = ort_schluessel(ort) if ort else None
             if ok and k["ort"]:
                 if ok == k["ort"]:
@@ -295,7 +377,7 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
                 elif ok[:2] == k["ort"][:2]:
                     punkte += 0.5
             if st and k["nummer"] and st[-1] == k["nummer"]:
-                punkte += 4.0
+                punkte += NUMMER_PUNKTE
                 gruende.append(f"gleiche Zählernummer {k['nummer']}")
             if eltern_bauteil is not None and eltern_bauteil in k["davor"]:
                 punkte += 3.0
@@ -303,12 +385,26 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
             if punkte >= MIN_PUNKTE:
                 paare.append((round(punkte, 2), m["id"], k["bauteil_id"], gruende))
 
-    # global nach Punkten, je Bauteil und EM-Zähler einmal
+    # global nach Punkten, je Bauteil und EM-Zähler einmal; gleich gute freie Alternative = Gleichstand
     paare.sort(key=lambda p: (-p[0], p[1], p[2]))
     vergeben_em: dict[str, int] = {}
     vergeben_bt: dict[int, str] = {}
+    gleichstand: set[str] = set()
+    je_punkte: dict[float, list] = defaultdict(list)
+    for p in paare:
+        je_punkte[p[0]].append(p)
+
+    def frei_em(mid) -> bool:
+        return mid not in vergeben_em and mid not in gleichstand
+
     for punkte, mid, bid, _ in paare:
-        if mid in vergeben_em or bid in vergeben_bt:
+        if not frei_em(mid) or bid in vergeben_bt:
+            continue
+        gleich = [q for q in je_punkte[punkte] if (q[1] == mid and q[2] != bid and q[2] not in vergeben_bt)
+                  or (q[2] == bid and q[1] != mid and frei_em(q[1]))]
+        if gleich:
+            gleichstand.add(mid)
+            gleichstand.update(q[1] for q in gleich if q[2] == bid)
             continue
         vergeben_em[mid], vergeben_bt[bid] = bid, mid
     je_em: dict[str, list] = defaultdict(list)
@@ -338,10 +434,10 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
             sicher = erste[0][0] >= SICHER_PUNKTE and erste[0][0] - naechster >= SICHER_ABSTAND
         out.append({
             "em": {"id": m["id"], "name": m["name"], "nummer": m.get("nummer", ""), "art": m.get("art", ""),
-                   "einheit": m.get("einheit", ""), "standort": m.get("ort", ""),
+                   "einheit": m.get("einheit", ""), "standort": standort(m),
                    "eltern": [p["name"] for p in info["eltern"][:2]]},
             "medium": info["medium"], "medium_name": MEDIUM_NAME.get(info["medium"] or "", "?"),
-            "vorschlag": bester, "sicher": sicher, "kandidaten": kand,
+            "vorschlag": bester, "sicher": sicher, "gleichstand": m["id"] in gleichstand, "kandidaten": kand,
         })
     out.sort(key=lambda e: (e["vorschlag"] is None, not e["sicher"],
                             -(e["kandidaten"][0]["punkte"] if e["kandidaten"] else 0), e["em"]["name"]))
@@ -351,5 +447,6 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
         "kandidaten": len(kandidaten),
         "vorschlaege": sum(1 for e in out if e["vorschlag"] is not None),
         "sicher": sum(1 for e in out if e["sicher"]),
+        "gleichstand": len(gleichstand),
         "offen": out,
     }

@@ -441,13 +441,18 @@ Bewertet werden:
 - der **Standort-Text** des EM-Zählers (z. B. „Trafostationen 3.OG“) gegen Raumnamen,
   Bauteile und Anlagen **hinter** dem Plan-Zähler (über die „versorgt“-Verknüpfungen bis zum
   nächsten Zähler) und am Zähler selbst – seltene Begriffe zählen mehr als häufige,
+- eine **Anlagennummer** im Standort-Text („RLT905 Foyer“, auch kurz „RLT95“) gegen die Anlage
+  des Plan-Zählers (zählt voll) und die Anlagen dahinter (zählt halb); hat der Plan-Zähler selbst
+  eine andere Nummer derselben Art (RLT906), zählt das dagegen,
 - die **Geschosse** im Standort-Text („2.UG-04.OG“) gegen die Geschosse dahinter,
 - der **Raum** im EM-Namen gegen den Raum des Plan-Zählers,
 - eine **gleiche Zählernummer** (KMZ013) bei anders aufgeschalteten Zählern einer Zähleranlage,
 - der **EM-Elternzähler**, wenn er im Netz vor dem Plan-Zähler liegt.
 
 Jeder Vorschlag zeigt seine Gründe und Punkte, die Auswahlliste die Alternativen. **Sicher**
-heißt: deutlich mehr Punkte als der nächstbeste Kandidat. **Übernehmen** trägt den EM-Namen in
+heißt: deutlich mehr Punkte als der nächstbeste Kandidat. **Gleichstand** heißt: mehrere
+Plan-Zähler sind gleich gut (z. B. zwei Wärmezähler derselben Anlage im selben Raum) – dann gibt
+es keinen Vorschlag, die Kandidaten stehen in der Auswahlliste. **Übernehmen** trägt den EM-Namen in
 das Feld **EM-Zähler** des Bauteils ein (mit Historie, wie beim Bearbeiten); „Alle sicheren
 übernehmen“ macht das für alle sicheren auf einmal. Ohne Klick wird nichts geschrieben.
 

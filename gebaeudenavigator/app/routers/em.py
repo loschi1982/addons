@@ -92,7 +92,7 @@ def status():
 @router.get("/liste")
 def liste():
     """Alle EM-Zähler (Auswahl im Formular) mit Standort-Text, Elternzähler und „virtuell“."""
-    return [{**_kurz(m), "standort": m.get("ort", ""), "eltern_id": m.get("eltern_id"), "virtuell": m.get("virtuell", False)}
+    return [{**_kurz(m), "standort": em_zuordnung.standort(m), "eltern_id": m.get("eltern_id"), "virtuell": m.get("virtuell", False)}
             for m in sorted(_liste(), key=lambda m: m["name"])]
 
 

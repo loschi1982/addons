@@ -756,7 +756,8 @@ async function zeigeEmZuordnung(ziel) {
         e.em.standort ? el('div', { class: 'hinweistext', text: e.em.standort }) : null,
         e.em.eltern?.length ? el('div', { class: 'hinweistext', text: `unter: ${e.em.eltern.join(' → ')}` }) : null),
       el('td', {}, el('span', { class: 'badge', text: e.medium_name }),
-        e.vorschlag != null ? el('span', { class: `badge ${e.sicher ? 'ok' : ''}`.trim(), text: e.sicher ? 'sicher' : 'möglich' }) : null),
+        e.vorschlag != null ? el('span', { class: `badge ${e.sicher ? 'ok' : ''}`.trim(), text: e.sicher ? 'sicher' : 'möglich' })
+          : e.gleichstand ? el('span', { class: 'badge laeuft', text: 'Gleichstand', title: 'mehrere Plan-Zähler gleich gut – bitte selbst wählen' }) : null),
       el('td', {}, wahl || el('span', { class: 'hinweistext', text: 'kein passender Plan-Zähler' }), gruende),
       el('td', {}, el('div', { class: 'knoepfe' }, uebernehmen, zeigen)));
   };
@@ -785,11 +786,12 @@ async function zeigeEmZuordnung(ziel) {
   setze(ziel, abschnitt('EM-Zähler zuordnen',
     el('p', { class: 'hinweistext', text: 'Zähler-Bauteile sind über das Feld „EM-Zähler“ mit dem Energiemanager verbunden. '
       + 'Für EM-Zähler ohne Bauteil schlägt das Add-on Plan-Zähler gleichen Mediums vor: nach dem Standort-Text im EM '
-      + '(Raumnamen und Geschosse der Bauteile dahinter), dem Raum im EM-Namen, gleicher Zählernummer und dem EM-Elternzähler '
-      + '(Zähler davor im Netz). „Sicher“ = deutlich mehr Punkte als der nächstbeste. Erst „Übernehmen“ schreibt das Feld.' }),
+      + '(Raumnamen, Anlagennummern und Geschosse der Bauteile dahinter), dem Raum im EM-Namen, gleicher Zählernummer und dem '
+      + 'EM-Elternzähler (Zähler davor im Netz). „Sicher“ = deutlich mehr Punkte als der nächstbeste, „Gleichstand“ = mehrere '
+      + 'gleich gut, bitte selbst wählen. Erst „Übernehmen“ schreibt das Feld.' }),
     el('dl', { class: 'eigenschaften' },
       el('dt', { text: 'EM-Zähler' }), el('dd', { text: `${d.em_gesamt} (ohne virtuelle), davon ${d.em_mit_bauteil} mit Bauteil` }),
-      el('dt', { text: 'Ohne Bauteil' }), el('dd', { text: `${d.offen.length} – Vorschläge ${d.vorschlaege}, davon sicher ${d.sicher}` }),
+      el('dt', { text: 'Ohne Bauteil' }), el('dd', { text: `${d.offen.length} – Vorschläge ${d.vorschlaege}, davon sicher ${d.sicher}${d.gleichstand ? ` · Gleichstand ${d.gleichstand}` : ''}` }),
       el('dt', { text: 'Plan-Zähler ohne EM' }), el('dd', { text: String(d.kandidaten) })),
     el('div', { class: 'knoepfe' }, filter,
       el('label', { style: { display: 'flex', gap: '6px', alignItems: 'center' } }, nurVorschlag, 'nur mit Vorschlag'),

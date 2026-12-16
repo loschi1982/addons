@@ -636,6 +636,17 @@ gebaeudenavigator/
     6 Punkten und 2,5 Abstand. Verwaltung → **EM-Zähler** (nur mit EM): Tabelle mit Gründen, Alternativen, Übernehmen =
     Bauteil-PATCH des Felds (Historie, Abgleich), „Alle sicheren übernehmen“. `/api/em/liste` liefert jetzt auch
     `standort`, `eltern_id`, `virtuell`.
+    **0.21.2** (Befund auf HA mit 0.21.1: 72 Vorschläge, 24 sicher – die sicheren stimmten, die „möglichen“ in den
+    Technikzentralen waren Zufall: viele Kandidaten mit Raum + Geschoss = gleich viele Punkte): **Anlagennummer** im
+    Standort-Text (`anlagen_im_text`: „RLT905“; zwei Ziffern = Kurzform → RLT095/RLT905/RLT950; „RLT904/908“ = zwei;
+    keine Zähler-Kürzel/Zähleranlagen) gegen die eigene Anlage des Plan-Zählers (AKS der Anlagenkette + erste Stufe der
+    Kennung, +5 bzw. kurz +3) oder Anlagen dahinter (halb); eigene Anlage derselben Art mit anderer Nummer −2. Der
+    EM-Name zählt nur **ohne** Ort + AKS der Zähleranlage. Gleiche Zählernummer +6 (statt 4) – eine Anlage nur dahinter
+    nahm sonst den Plan-Zähler mit gleicher Nummer weg. **Gleichstand** (gleich gute freie Alternative für denselben
+    EM-Zähler oder freier anderer EM-Zähler mit gleichen Punkten für dasselbe Bauteil) → kein Vorschlag, `gleichstand`.
+    Wörter von EM-Eltern mit > 8 Kindern (Sammelzähler „…erzeugung“) zählen nicht; Standort „NULL“ = leer.
+    Lokal mit den HA-Daten (Szene + EM-Liste + Felder, Scratchpad) nachgerechnet: alt = HA (72/24), neu 54 Vorschläge,
+    37 sicher (alle plausibel), 29 Gleichstand.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -751,5 +762,5 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] EPH-GA-Pläne auf HA (2026-12-15, 0.21.0): 28 Pläne als tga-msr (14 min, = lokal), AKS-Import 55 Anlagen,
       372 Teilanlagen, 1924 Bauteile (115 Schaltschränke, 14 E90; 731 Etiketten am Symbol), 38 Typen neu
 - [x] EM-Zähler auf HA (2026-12-15): 144 von 295 zugeordnet (Strom 104, Wasser 22, Wärme 12, Kälte 6 – die 18 Wärme/Kälte
-      über gleiche AKS); 0.21.1 Zuordnungsvorschläge für den Rest (Verwaltung → EM-Zähler)
+      über gleiche AKS); 0.21.1 Zuordnungsvorschläge für den Rest (Verwaltung → EM-Zähler), 0.21.2 Anlagennummern + Gleichstand
 - [ ] Danach: HA-Live-Werte, Offline
