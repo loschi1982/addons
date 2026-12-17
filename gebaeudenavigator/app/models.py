@@ -131,6 +131,17 @@ class AnlageAenderung(_MitGewerk):
     oberste_ebene: bool = False              # aus der übergeordneten Anlage lösen
 
 
+class AnlagenName(BaseModel):
+    anlage_id: int
+    name: str = Field(min_length=1, max_length=80)
+    alt: str = Field(max_length=80)          # bisheriger Name; inzwischen geändert → übersprungen
+
+
+class AnlagenNamen(BaseModel):
+    gebaeude_id: int
+    namen: list[AnlagenName] = Field(min_length=1, max_length=2000)
+
+
 class AnlageVerschieben(BaseModel):
     richtung: Literal[-1, 1]                 # -1 = nach oben, 1 = nach unten (innerhalb der Ebene)
 

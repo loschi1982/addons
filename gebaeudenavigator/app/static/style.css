@@ -407,6 +407,20 @@ table.tabelle { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tabelle .vorschlag { color: var(--primaer); font-weight: 600; white-space: nowrap; }
 .tabelle td.mitte { text-align: center; }
 .tabelle input[type=checkbox] { width: auto; min-width: 0; }
+/* Namen aus den Plänen: andere Fundstellen als Auswahl unter dem Eingabefeld */
+.anlagen-namen td:nth-child(3) { min-width: 260px; }
+.anlagen-namen td:nth-child(4) { min-width: 220px; word-break: break-word; }
+.namenwahl { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.namenwahl .chip { font-size: 13px; padding: 2px 8px; min-height: 0; white-space: normal; text-align: left; }
+.namenwahl .chip .zahl { color: inherit; }
+.anlagen-namen td:nth-child(2) .hinweistext, .anlagen-namen td:last-child button { white-space: nowrap; }
+@media (max-width: 700px) {   /* Handy: je Anlage ein Block statt einer breiten Tabelle */
+  .anlagen-namen thead { display: none; }
+  .anlagen-namen tr { display: grid; grid-template-columns: auto 1fr auto; align-items: center; border-bottom: 1px solid var(--rand); padding: 8px 0; }
+  .anlagen-namen td, .anlagen-namen td:nth-child(n) { border: 0; min-width: 0; padding: 3px 6px; }
+  .anlagen-namen td:nth-child(3) { grid-column: 1 / -1; grid-row: 2; }
+  .anlagen-namen td:nth-child(4) { grid-column: 1 / -1; grid-row: 3; }
+}
 /* EM-Zähler zuordnen: Gründe unter dem Vorschlag, Spalten nicht zu schmal */
 .em-zuordnung td:first-child { min-width: 180px; word-break: break-word; }
 .em-zuordnung td:nth-child(3) { min-width: 260px; }

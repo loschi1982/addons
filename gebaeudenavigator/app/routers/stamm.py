@@ -228,9 +228,11 @@ def typ_aendern(tid: int, daten: models.TypAenderung, _: Benutzer = Depends(bear
 # Browser aus der Reihenfolge (sortierung je Ebene).
 
 MAX_EBENEN = 8
+# Bauteile einmal für alle zählen: je Anlage gezählt lief die Liste bei 3000 Anlagen und 15 000 Bauteilen über 30 s
 _ANLAGEN_SQL = (
-    "SELECT a.*, (SELECT COUNT(*) FROM bauteile b WHERE b.anlage_id = a.id AND b.status <> 'entfernt') AS bauteile "
-    "FROM anlagen a WHERE {bedingung} ORDER BY a.sortierung, a.name, a.id"
+    "SELECT a.*, COALESCE(n.anzahl, 0) AS bauteile FROM anlagen a LEFT JOIN (SELECT anlage_id, COUNT(*) AS anzahl "
+    "FROM bauteile WHERE status <> 'entfernt' AND anlage_id IS NOT NULL GROUP BY anlage_id) n ON n.anlage_id = a.id "
+    "WHERE {bedingung} ORDER BY a.sortierung, a.name, a.id"
 )
 
 

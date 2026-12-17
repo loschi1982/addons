@@ -890,10 +890,94 @@ async function zeigeAnlagen(ziel, offen = null) {
       + '„1 Heizungsanlage“ mit „1.1 Heizungsstrang 1“ und „1.2 Heizungsstrang 2“. Die Nummern ergeben sich aus der '
       + 'Reihenfolge (↑ ↓). Bauteile ordnet man in ihrer Karte einer Anlage oder Teilanlage zu. Die Kette „Was sperrt das '
       + 'ab?“ läuft über Verknüpfungen, nicht über Anlagen.' }),
+    liste.some((a) => a.aks) ? el('div', { class: 'knoepfe' },
+      knopf('Namen aus den Plänen …', () => zeigeAnlagenNamen(ziel).catch(fehler))) : null,
     zeilen.length ? el('ul', { class: 'anlage-editor' }, zeilen) : el('p', { class: 'hinweistext', text: 'Noch keine Anlagen.' }),
     offen?.art === 'neu' ? formular(offen)
       : el('div', { class: 'knoepfe' }, knopf('+ Neue Anlage', () => neuLaden({ art: 'neu' }), 'primaer'))));
   if (offen) ziel.querySelector('.anlage-editor-form')?.scrollIntoView({ block: 'nearest' });
+}
+
+// Klartextnamen aus Plantexten („Anl. 95 - Archiv“) und EM-Standorten: ansehen, ändern, übernehmen
+async function zeigeAnlagenNamen(ziel) {
+  const zurueck = knopf('‹ Zurück zu den Anlagen', () => zeigeAnlagen(ziel).catch(fehler));
+  setze(ziel, abschnitt('Namen aus den Plänen', el('p', { class: 'hinweistext', text: 'Plantexte werden gelesen …' }),
+    el('div', { class: 'knoepfe' }, zurueck)));
+  const d = await api.get(`/api/anlagennamen${api.qs({ gebaeude_id: app.z.gebaeude.id })}`);
+  if (reiter !== 'anlagen' || !ziel.contains(zurueck)) return;      // inzwischen woanders
+  const ohne = d.anlagen.filter((a) => !a.namen.length);
+  const auchOhne = el('input', { type: 'checkbox', checked: speicher('anlnamen_ohne') === '1' });
+  const tbody = el('tbody');
+
+  const zeilen = d.anlagen.map((a) => {
+    const haken = el('input', { type: 'checkbox', checked: a.deutlich, 'aria-label': `${a.aks} übernehmen` });
+    const name = el('input', { type: 'text', value: a.namen[0]?.name || '', maxlength: 80 - a.aks.length - 1,
+      placeholder: 'Name eintragen', 'aria-label': `Name für ${a.aks}` });
+    const stellen = el('ul', { class: 'gruende' });
+    const wahl = a.namen.length > 1 ? el('div', { class: 'namenwahl' }, a.namen.map((n) => el('button', {
+      class: 'chip', type: 'button', onclick: () => { name.value = n.name; haken.checked = true; aktualisiere(); } },
+    n.name, el('span', { class: 'zahl', text: `${n.anzahl}×` })))) : null;
+    const aktualisiere = () => {
+      const n = a.namen.find((x) => x.name === name.value) || null;
+      wahl?.childNodes.forEach((k, i) => k.classList.toggle('aktiv', a.namen[i] === n));
+      setze(stellen, (n || a.namen[0])?.fundstellen.map((f) => el('li', { text: `${f.quelle}: „${f.text}“` })) || []);
+      zaehle();
+    };
+    name.addEventListener('input', () => { haken.checked = !!name.value.trim(); aktualisiere(); });
+    haken.addEventListener('change', () => zaehle());
+    const raeume = a.raeume.length && !a.deutlich
+      ? el('div', { class: 'hinweistext', text: `Bauteile in: ${a.raeume.map((r) => `${r.name} (${r.anzahl})`).join(', ')}` }) : null;
+    const tr = el('tr', {},
+      el('td', { class: 'mitte' }, haken),
+      el('td', {}, el('div', { text: a.aks }), el('div', { class: 'hinweistext', text: `${a.bauteile} Bauteile` })),
+      el('td', {}, name, wahl),
+      el('td', {}, a.namen.length ? stellen : el('span', { class: 'hinweistext', text: 'kein Name im Plan gefunden' }),
+        a.gleich.length ? el('div', { class: 'hinweistext warnung', text: `Gleicher Name auch bei ${a.gleich.join(', ')}` }) : null, raeume),
+      el('td', {}, a.bauteile ? knopf('Im Plan', async () => { await schliessen(); app.zeigeAnlageImPlan(a.anlage_id); }) : null));
+    return { a, haken, name, tr, aktualisiere };
+  });
+  const gewaehlt = () => zeilen.filter((x) => x.tr.isConnected && x.haken.checked && x.name.value.trim());
+  const uebernehmen = knopf('', async () => mitSperre(uebernehmen, async () => {
+    const w = gewaehlt();
+    if (!w.length || !confirm(`${w.length} ${w.length === 1 ? 'Anlage' : 'Anlagen'} umbenennen? Die Kennzeichnung bleibt vorn stehen, z. B. „${w[0].a.aks} ${w[0].name.value.trim()}“.`)) return;
+    try {
+      const erg = await api.post('/api/anlagennamen', { gebaeude_id: app.z.gebaeude.id,
+        namen: w.map((x) => ({ anlage_id: x.a.anlage_id, name: x.name.value.trim(), alt: x.a.alt })) });
+      geaendert = true;
+      toast(`${erg.uebernommen} umbenannt.${erg.uebersprungen.length ? ` Inzwischen geändert, nicht angefasst: ${erg.uebersprungen.join(', ')}.` : ''}`);
+      zeigeAnlagenNamen(ziel).catch(fehler);
+    } catch (e) { fehler(e); }
+  }), 'primaer');
+  const zaehle = () => {
+    const n = gewaehlt().length;
+    uebernehmen.textContent = `Ausgewählte übernehmen (${n})`;
+    uebernehmen.disabled = !n;
+  };
+  const zeichne = () => {
+    speicher('anlnamen_ohne', auchOhne.checked ? '1' : '0');
+    setze(tbody, zeilen.filter((x) => x.a.namen.length || auchOhne.checked).map((x) => x.tr));
+    zaehle();
+  };
+  auchOhne.addEventListener('change', zeichne);
+
+  setze(ziel, abschnitt('Namen aus den Plänen',
+    el('p', { class: 'hinweistext', text: 'Nach dem AKS-Import heißen alle Anlagen einer Art gleich. Wofür eine Lüftungsanlage da ist, steht in den '
+      + 'Lüftungs-, Heizungs- und Kälteplänen neben ihrer Kurznummer („Anl. 95 - Archiv“) und im Standort-Text des '
+      + 'Energiemanagers. Angehakt sind Namen ohne Widerspruch, die nur einmal vorkommen. Vor dem Übernehmen kann jeder Name geändert '
+      + 'werden. Danach findet ihn auch die Suche.' }),
+    d.em_fehler ? el('p', { class: 'warnung', text: `Ohne Energiemanager: ${d.em_fehler}` }) : null,
+    el('dl', { class: 'eigenschaften' },
+      el('dt', { text: 'Mit Vorschlag' }), el('dd', { text: `${d.anlagen.length - ohne.length}, davon eindeutig ${d.anlagen.filter((a) => a.deutlich).length}` }),
+      el('dt', { text: 'Ohne Namen im Plan' }), el('dd', { text: String(ohne.length) }),
+      el('dt', { text: 'Schon benannt' }), el('dd', { text: String(d.benannt) })),
+    el('div', { class: 'knoepfe' }, zurueck,
+      ohne.length ? el('label', { style: { display: 'flex', gap: '6px', alignItems: 'center' } }, auchOhne, 'auch Anlagen ohne Namen im Plan') : null,
+      uebernehmen),
+    d.anlagen.length ? el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle anlagen-namen' },
+      el('thead', {}, el('tr', {}, ['', 'Anlage', 'Name', 'Fundstelle', ''].map((t) => el('th', { text: t })))), tbody))
+      : el('p', { class: 'hinweistext', text: d.plaene ? 'Keine Anlage ohne Namen.' : 'Keine Lüftungs-, Heizungs- oder Kältepläne vorhanden.' })));
+  zeichne();
+  zeilen.forEach((x) => x.aktualisiere());
 }
 
 // --- AKS-Import --------------------------------------------------------------

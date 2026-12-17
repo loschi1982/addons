@@ -33,6 +33,7 @@ gebaeudenavigator/
 │   ├── fluss.py       # Fließrichtung, automatische „versorgt“-Verknüpfungen, Zählerbereiche
 │   ├── zusammenhaenge.py # regelt/überwacht/misst … aus der Kennzeichnung (Etiketten-Stapel, Nummer, Zone, Register)
 │   ├── em.py          # Energiemanager-Client (Login, Zählerbaum, Zeitreihen, Cache)
+│   ├── anlagennamen.py # Klartextnamen der Lüftungsanlagen aus Plantexten („Anl. 95 - Archiv“) und EM-Standort
 │   ├── em_zuordnung.py # Vorschläge EM-Zähler ↔ Zähler-Bauteil (Standort-Text, Bauteile dahinter, Raum, Nummer)
 │   ├── gewerke.py     # Gewerke nach DIN 276: Liste, Medium/Planart/KG → Gewerk, Rangfolge je Bauteil
 │   ├── hoehen.py      # Deckenspiegel: OKFF-Vorschläge je Geschoss, Deckenhöhe (Plan-Ebenen, Bauteile an der Decke)
@@ -40,7 +41,7 @@ gebaeudenavigator/
 │   ├── huelle.py      # Außenhaut: Prüfung gn-huelle-1, Delaunay-Dachfläche, Höhenpunkte, Speicher je Gebäude
 │   ├── cad/           # dxf_lesen (Rekursion, Einheiten, Räume), layer_vorschlag, aks, medien,
 │   │                  # koten (Höhenkoten), geraete (Elektrogeräte), geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz, legende (Unterprozesse)
-│   ├── routers/       # system stamm plaene legenden hoehen geraete huelle bauteile szene etiketten aks netz em
+│   ├── routers/       # system stamm plaene legenden hoehen geraete huelle bauteile szene etiketten aks netz em anlagennamen
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
 │                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck,em,zaehlerschema,legende,huelle}.js vendor/
 └── tests/             # conftest baut synthetische DXF (UTM-Versatz, Bulges, Blöcke, Raumstempel, XREF)
@@ -674,8 +675,8 @@ gebaeudenavigator/
     (beide Schreibweisen derselben Anlage kommen vor); `+` ist seitdem in Kennungen erlaubt (Etiketten, Scanner, `quote`).
     Lokal mit den HA-Daten: 4173 Zusammenhänge an 5342 Bauteilen, Bauteile ganz ohne Verknüpfung 8092 → 5620, +404 Bauteile
     aus 19 Anlagen mit Sondernummer; Abgleich ~12 s, Zusammenhänge < 1 s.
-    **Nicht drin** (mit Rico vereinbart, später): Anlagennamen aus Plantexten als Vorschlag, Stromkreise für Durchlauferhitzer/
-    Umluftkühler/Hygienespülung, Hotel Stromkreis → Zimmer.
+    **Nicht drin** (mit Rico vereinbart, später): Stromkreise für Durchlauferhitzer/Umluftkühler/Hygienespülung, Hotel
+    Stromkreis → Zimmer. (Anlagennamen aus Plantexten: s. 38.)
 
 37. **Zähler nur am eigenen Medium** (0.22.1, keine Migration, `REGELSTAND` 3). Befund EPH: 27 Zähler hingen an der
     nächsten statt an der passenden Leitung (Kältezähler am Trinkwasser, Kalt-/Warmwasserzähler vertauscht).
@@ -686,6 +687,22 @@ gebaeudenavigator/
     27 finden ihr Medium in Reichweite, 10 bleiben ohne Leitung (passende 0,8–3,1 m weg); Wärme-/Kältezähler mit passender
     Leitung unverändert. Zwei Kältezähler liegen genau auf einer Leitung mit Heizungs-Layer: Widerspruch im Plan.
     Dabei behoben: `netz.bereich` stürzte seit 0.22.0 bei Elektro-Bauteilen ab (Vorgabe None) → Meldung statt 500.
+
+38. **Anlagennamen aus Plantexten** (0.23.0, keine Migration, keine neue Umwandlung: `texte.json` gibt es je Plan seit
+    jeher). `anlagennamen.vorschlaege`: Pläne nennen Lüftungsanlagen nur mit **Kurznummer** („Anl. 95“), der EM-Standort mit
+    voller. `schluessel`: 95 → 095, 9.5 → 950, 95.1/95(1) → 951, 95a → 95A, WC05 → WC5; „95z“ = Zuluft. Gilt nur für die
+    häufigste Anlagenart im Gewerk Lüftung und nur in `PLANARTEN` (in Sanitärplänen ist „Anlage 5“ etwas anderes). Name hinter
+    der Nummer > Zeile darunter > davor (`_GEWICHT`); `reinige` streift Luftweg-Kürzel ab, schneidet bei Werten/Maßen und
+    verwirft Bauteile, Arbeiten, Hersteller (`_KEIN_NAME`). Varianten über `falte` zusammen, schönste Schreibweise gewinnt.
+    **Vorausgewählt** (`deutlich`) nur ohne Widerspruch (gleicher Wortanfang = kein Widerspruch) oder mit doppelt so vielen
+    Punkten, nie bei zwei Anlagen mit demselben Namen (`gleich`). Nur Anlagen mit noch automatischem Namen
+    (`ist_automatisch`). `uebernimm` prüft `alt`, AKS bleibt vorn; danach `plane_abgleich` (Name kann Luftart nennen).
+    EPH lokal: 65 von 124 Lüftungsanlagen mit Namen (56 aus Plänen, 9 nur aus dem EM), 51 vorausgewählt, erster Aufruf 7 s,
+    danach 1,6 s. Erste Schätzung „86 von 105“ zählte bloße Nennungen („Anl. 95“ ohne Namen).
+    **EM-Vorschläge** (s. 35): mit Klartextnamen trafen Wörter auch Anlagen mit anderer Nummer → nennt der EM-Text eine
+    Anlage und der Plan-Zähler gehört zu einer **anderen derselben Art** (`eigene`, nicht „dahinter“), zählen Wörter nicht.
+    **Anlagenliste**: `_ANLAGEN_SQL` zählte die Bauteile je Anlage einzeln (ohne Index: 3056 × 15 600 Zeilen, lokal 36 s) –
+    jetzt ein `GROUP BY` für alle, 0,05 s. Betraf den Reiter Anlagen und jedes Neuladen dort.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -808,5 +825,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       25 Anlagen, 88 Teilanlagen, 546 Bauteile (jetzt 15.757); 4.212 Zusammenhänge an 5.417 Bauteilen;
       50 EM-Vorschläge übernommen (46 sichere) → 194 von 286 EM-Zählern mit Bauteil, 92 offen
 - [x] 0.22.1 Zähler nur am eigenen Medium, „Bereich dahinter“ bei Elektro-Bauteilen ohne Absturz; lokal mit HA-Daten geprüft
-- [ ] 0.22.1 auf HA: Abgleich läuft nach dem Start von selbst (Regelstand 3)
+- [x] 0.22.1 auf HA (2026-12-17, 0bd2731): Abgleich lief von selbst (64 s), lesend geprüft: 0 von 406 Zählern am falschen
+      Medium, 17 an der richtigen Leitung, 10 ohne; „Bereich dahinter“ bei Elektro-Bauteilen meldet statt abzustürzen
+- [x] 0.23.0 Anlagennamen aus Plantexten und EM-Standort als Vorschlag, Reiter Anlagen schnell; lokal mit HA-Daten geprüft
+- [ ] 0.23.0 auf HA: Namen übernehmen (Rico)
 - [ ] Danach: HA-Live-Werte, Offline

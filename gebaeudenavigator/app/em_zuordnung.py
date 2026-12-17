@@ -11,7 +11,7 @@ versorgten Anlage (``KAE901KKS001WMZ001``). Für diese Zähler bewertet ``vorsch
   Zähler selbst – Wörter nach Seltenheit gewichtet (ein Wort, das bei allen Kandidaten vorkommt, zählt nicht);
 - **Anlagennummer** im Standort-Text („RLT905“, Kurzform „RLT95“ = RLT095/RLT905/RLT950) gegen die Anlage des
   Plan-Zählers (voll) und die Anlagen dahinter (halb); eine andere Nummer derselben Art an der eigenen Anlage
-  zählt dagegen;
+  zählt dagegen, und gleiche Begriffe zählen dann nicht (0.23.0);
 - **Regelgruppe** (0.22.0): Bauteile, die laut Kennzeichnung zum Zähler gehören (``zusammenhaenge``: misst,
   gehört zusammen), zählen wie der Zähler selbst – ein Zähler einer Zähleranlage bekommt so die Anlage, die er misst;
 - **Register** eines Lüftungsgeräts: „VE KVS“ im EM-Text gehört zu Nummer 003 (Kreislaufverbund), ohne diesen
@@ -382,7 +382,11 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
             tp = sum(3.0 * gewicht(medium if k["medium"] else None, s) for s, _ in gleich)
             tp += sum(1.5 * gewicht(medium if k["medium"] else None, s) for s in ew_eltern if s in k["woerter"])
             tp = min(tp, 6.0)
-            if tp >= 0.5:
+            # nennt der EM-Text eine Anlagennummer, sprechen gleiche Begriffe nicht für eine andere Anlage
+            # derselben Art (zwei Anlagen „Küche …“, seit die Anlagen Klartextnamen haben)
+            andere = sorted(c for c in k["eigene"] if c[:3] in em_arten and c not in em_ziele) \
+                if em_ziele and not em_ziele & k["eigene"] else []
+            if tp >= 0.5 and not andere:
                 sachlich = True
                 punkte += tp
                 worte = [k["woerter"][s] for s, _ in gleich] + [k["woerter"][s] for s in ew_eltern if s in k["woerter"]]
@@ -418,11 +422,9 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
                         if passt or kvs or k["register"] == 3:
                             punkte += REGISTER_PUNKTE if passt else -REGISTER_PUNKTE
                             gruende.append(("" if passt else "anderes ") + f"Register {k['register']:03d} {_REGISTER_NAME[k['register']]}")
-                else:
-                    andere = sorted(c for c in k["eigene"] if c[:3] in em_arten and c not in em_ziele)
-                    if andere:
-                        punkte += ANLAGE_ANDERE
-                        gruende.append(f"andere Anlage {', '.join(andere)} (EM: {', '.join(g for g, _ in em_codes)})")
+                elif andere:
+                    punkte += ANLAGE_ANDERE
+                    gruende.append(f"andere Anlage {', '.join(andere)} (EM: {', '.join(g for g, _ in em_codes)})")
             if ok and k["ort"]:
                 if ok == k["ort"]:
                     punkte += 3.0

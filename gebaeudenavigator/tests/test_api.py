@@ -393,6 +393,22 @@ def test_anlagen_hoechstens_acht_ebenen(client):
     assert client.patch(f"/api/anlagen/{a['id']}", json={"eltern_id": sieben["id"]}).status_code == 422
 
 
+def test_anlagen_zaehlt_bauteile_in_einem_durchgang(client):
+    from app import db
+    from app.routers.stamm import _ANLAGEN_SQL
+    g = _geschoss(client)
+    a, leer = _anlage(client, "Heizungsanlage"), _anlage(client, "Ohne Bauteile")
+    for name in ("Pumpe 1", "Pumpe 2", "Pumpe 3"):
+        b = _bauteil(client, g["id"], name=name, anlage_id=a["id"])
+    _bauteil(client, g["id"], name="Ohne Anlage")
+    assert client.delete(f"/api/bauteile/{b['id']}").status_code == 200      # entfernte zählen nicht
+    assert {x["id"]: x["bauteile"] for x in _anlagen(client)} == {a["id"]: 2, leer["id"]: 0}
+    # je Anlage einzeln gezählt brauchte die Liste eines großen Hauses über 30 s
+    with db.verbindung() as conn:
+        plan = [r[3] for r in conn.execute("EXPLAIN QUERY PLAN " + _ANLAGEN_SQL.format(bedingung="a.gebaeude_id=?"), (1,))]
+    assert not any("CORRELATED" in z for z in plan), plan
+
+
 def test_anlage_loeschen_rueckt_nach_oben_und_suche(client):
     g = _geschoss(client)
     heizung = _anlage(client, "Heizungsanlage")

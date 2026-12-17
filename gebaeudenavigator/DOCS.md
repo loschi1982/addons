@@ -83,6 +83,27 @@ Anlagen sind gegliedert – Anlage → Teilanlage → … (bis 8 Ebenen), z. B.:
 - Die Suche findet Bauteile auch über den Anlagenpfad („Heizungsanlage“ findet alle
   Bauteile beider Stränge).
 
+### Namen aus den Plänen
+Nach dem AKS-Import heißen alle Anlagen einer Art gleich („RLT905 Lufttechnische Anlagen“). Wofür eine
+Lüftungsanlage da ist, steht in den Lüftungs-, Heizungs- und Kälteplänen als Text neben ihrer Kurznummer
+(„Anl. 95 - Archiv“) und im Standort-Text des Energiemanagers („RLT905 Archiv 2.OG“).
+**Verwaltung → Anlagen → Namen aus den Plänen …** liest diese Texte und schlägt je Anlage einen Namen vor:
+
+- Unter **Fundstelle** steht der Originaltext mit Geschoss (bzw. „EM“). Stehen in den Plänen verschiedene Namen,
+  sind sie als Auswahl unter dem Eingabefeld; die Zahl dahinter sagt, an wie vielen Stellen der Name steht.
+- **Angehakt** sind nur Namen ohne Widerspruch, die bei keiner anderen Anlage vorkommen. „Gleicher Name auch
+  bei …“ kann stimmen (zwei Anlagen für denselben Bereich) oder ein Schreibfehler in der Quelle sein.
+- Jeder Name lässt sich vor dem Übernehmen ändern; eine eigene Eingabe setzt den Haken von selbst.
+- **auch Anlagen ohne Namen im Plan** zeigt den Rest zum Eintragen von Hand. Die Räume, in denen die Bauteile
+  der Anlage hängen, stehen als Hinweis daneben – sie sagen nicht sicher, was die Anlage versorgt.
+- **Ausgewählte übernehmen** setzt den Namen hinter die Kennzeichnung: „RLT905 Archiv“. Ohne Klick wird nichts
+  geschrieben. Danach findet die Suche die Anlage und ihre Bauteile über diesen Namen, und die Vorschläge
+  unter *EM-Zähler zuordnen* berücksichtigen ihn.
+
+Anlagen, die schon von Hand benannt sind, erscheinen nicht. Ein erneuter AKS-Import ändert Namen nicht. Die Pläne
+müssen dafür nicht neu umgewandelt werden. Vorschläge gibt es fast nur für Lüftungsanlagen: Andere Anlagen nennen
+die Pläne nicht mit Namen.
+
 ## AKS-Import aus TGA-Plänen
 Haben die TGA-Pläne eine Anlagenkennzeichnung (AKS, z. B. `WSA001KWL002KWZ003` =
 Wasseranlage 1 › Kaltwasserleitung 2 › Kaltwasserzähler 3), übernimmt der Gebäudenavigator
@@ -458,7 +479,7 @@ Bewertet werden:
   nächsten Zähler) und am Zähler selbst – seltene Begriffe zählen mehr als häufige,
 - eine **Anlagennummer** im Standort-Text („RLT905 Foyer“, auch kurz „RLT95“) gegen die Anlage
   des Plan-Zählers (zählt voll) und die Anlagen dahinter (zählt halb); hat der Plan-Zähler selbst
-  eine andere Nummer derselben Art (RLT906), zählt das dagegen,
+  eine andere Nummer derselben Art (RLT906), zählt das dagegen, und gleiche Begriffe zählen dann nicht,
 - die **Geschosse** im Standort-Text („2.UG-04.OG“) gegen die Geschosse dahinter,
 - der **Raum** im EM-Namen gegen den Raum des Plan-Zählers,
 - das **Register** eines Lüftungsgeräts: Zähler 001 sitzt am Erhitzer, 002 am Kühler (misst also Kälte),

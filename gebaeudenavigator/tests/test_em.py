@@ -459,6 +459,26 @@ def test_zuordnung_anlage_und_gleichstand(client, em_server, monkeypatch):
     assert liste[R4]["standort"] == ""
 
 
+def test_zuordnung_gleiche_begriffe_anderer_anlagen(client, em_server, monkeypatch):
+    """Seit 0.23.0 heißen Anlagen nach ihrem Zweck: „Küche“ in zwei Namen spricht nicht für die mit der falschen Nummer."""
+    from app import fluss
+    monkeypatch.setattr(fluss, "plane_abgleich", lambda gid, verzoegerung=0: None)
+    FakeEm.zaehler = ZAEHLER + [_em(R1, "WMZ041", "heating", "RLT905 Küche Nordflügel 1.OG")]
+    gid = client.get("/api/gebaeude").json()[0]["id"]
+    g = client.post("/api/geschosse", json={"gebaeude_id": gid, "name": "OG01", "kurz": "OG01", "sortierung": 0}).json()["id"]
+    zt = next(t["id"] for t in client.get("/api/typen").json() if t["schluessel"] == "zaehler")
+    ids = {}
+    for nr, name in ((905, "RLT905 Küche"), (906, "RLT906 Küche Nordflügel"), (907, "RLT907 Archiv")):
+        a = client.post("/api/anlagen", json={"gebaeude_id": gid, "name": name, "gewerk": "rlt"}).json()["id"]
+        ids[nr] = client.post("/api/bauteile", json={"kennung": f"RLT{nr}ZUA001WMZ001", "name": "Zähler", "typ_id": zt, "geschoss_id": g,
+                                                     "x": 0, "y": 0, "raum": "X-01-005", "zugang": "frei", "anlage_id": a}).json()["id"]
+    e = next(x for x in client.get("/api/em/zuordnung", params={"gebaeude_id": gid}).json()["offen"] if x["em"]["id"] == R1)
+    assert e["vorschlag"] == ids[905] and e["sicher"]
+    k = {x["bauteil_id"]: x for x in e["kandidaten"]}
+    assert any(x.startswith("Begriffe: ") for x in k[ids[905]]["gruende"])
+    assert 906 not in {n for n, i in ids.items() if i in k and any(x.startswith("Begriffe") for x in k[i]["gruende"])}
+
+
 S1, S2, S3, S4, S5 = (f"44444444-0000-0000-0000-00000000000{i}" for i in "12345")
 
 
