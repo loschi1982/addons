@@ -277,7 +277,7 @@ const app = {
     } catch (e) { fehler(e); return; }
     if (!d.geraete.length) { toast(`Zum Stromkreis ${d.stromkreis} gibt es im Plan keine Geräte.`, 'fehler'); return; }
     app.hebeGeraeteHervor({ titel: `Stromkreis ${d.stromkreis}`, liste: d.geraete, uv: d.bauteil?.id ?? null,
-      bauteile: d.bauteile, linien: true });
+      bauteile: [...d.bauteile, ...(d.versorgt || [])], linien: true });
     if (panelZeigen) panel.zeigeStromkreis(d);
   },
 

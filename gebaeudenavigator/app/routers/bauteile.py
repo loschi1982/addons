@@ -9,7 +9,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
-from .. import db, fluss, gewerke, kennung, models, netz, zusammenhaenge
+from .. import db, fluss, gewerke, kennung, models, netz, stromanschluss, zusammenhaenge
 from ..auth import Benutzer, bearbeiter
 from ..config import get_settings
 
@@ -60,6 +60,8 @@ def _bauteil_voll(conn: sqlite3.Connection, bid: int) -> dict:
             (bid, bid),
         )
     ]
+    typ = conn.execute("SELECT name FROM bauteiltypen WHERE id=?", (d["typ_id"],)).fetchone()
+    d["stromanschluss"] = stromanschluss.fuer_bauteil(conn, d, typ["name"] if typ else "")
     d["historie"] = [
         {**dict(r), "details": json.loads(r["details"] or "{}")}
         for r in conn.execute(
@@ -228,14 +230,19 @@ def bauteil_entfernen(bid: int, b: Benutzer = Depends(bearbeiter)):
 # --- Ketten ----------------------------------------------------------------
 
 def kette(conn: sqlite3.Connection, bid: int, richtung: str, max_tiefe: int = 60) -> dict:
-    """Alle Bauteile stromauf-/abwärts über „versorgt“-Verknüpfungen (zyklensicher)."""
+    """Alle Bauteile stromauf-/abwärts über „versorgt“-Verknüpfungen (zyklensicher).
+
+    Der Stromkreis eines Geräts (``quelle='strom'``) zählt nur am Gerät selbst: Sein Verteiler schaltet den
+    Durchlauferhitzer ab, sperrt aber keinen Schieber dahinter – und hinter dem Gerät beginnt das Wassernetz."""
     if richtung == "auf":
-        schritt = "SELECT v.von_id, k.tiefe + 1 FROM verknuepfungen v JOIN kette k ON v.zu_id = k.id"
+        schritt = ("SELECT v.von_id, k.tiefe + 1, 0 FROM verknuepfungen v JOIN kette k ON v.zu_id = k.id "
+                   "AND (k.tiefe = 0 OR v.quelle IS NOT 'strom')")
     else:
-        schritt = "SELECT v.zu_id, k.tiefe + 1 FROM verknuepfungen v JOIN kette k ON v.von_id = k.id"
+        schritt = ("SELECT v.zu_id, k.tiefe + 1, v.quelle IS 'strom' FROM verknuepfungen v JOIN kette k ON v.von_id = k.id "
+                   "AND k.ende = 0")
     knoten = conn.execute(
-        f"""WITH RECURSIVE kette(id, tiefe) AS (
-                SELECT ?, 0
+        f"""WITH RECURSIVE kette(id, tiefe, ende) AS (
+                SELECT ?, 0, 0
                 UNION
                 {schritt} WHERE v.art = 'versorgt' AND k.tiefe < ?
             )
@@ -271,14 +278,14 @@ def bauteil_kette(bid: int, richtung: str = "auf"):
 
 def verknuepfungen_liste(conn: sqlite3.Connection, gebaeude_id: int) -> list[dict]:
     """Alle Verknüpfungen zwischen (nicht entfernten) Bauteilen eines Gebäudes – für Schema und Plan.
-    Ohne die automatischen Zusammenhänge (regelt, überwacht …): die stehen in der Bauteilkarte, im Schema
-    der Absperrkette wären es Tausende Striche."""
+    Ohne die automatischen Zusammenhänge (regelt, überwacht …) und ohne Verteiler → Gerät (Stromkreis): beides
+    steht in der Bauteilkarte; im Schema der Absperrkette wären es Tausende Striche bzw. fremde Verteiler."""
     return [dict(r) for r in conn.execute(
         """SELECT v.id, v.von_id, v.zu_id, v.art, v.notiz, v.quelle FROM verknuepfungen v
              JOIN bauteile a ON a.id = v.von_id JOIN bauteile z ON z.id = v.zu_id
             WHERE a.gebaeude_id = ? AND a.status <> 'entfernt' AND z.status <> 'entfernt'
-              AND (v.quelle IS NULL OR v.quelle <> ?)
-            ORDER BY v.id""", (gebaeude_id, zusammenhaenge.QUELLE))]
+              AND (v.quelle IS NULL OR v.quelle NOT IN (?, ?))
+            ORDER BY v.id""", (gebaeude_id, zusammenhaenge.QUELLE, stromanschluss.QUELLE))]
 
 
 @router.get("/verknuepfungen")

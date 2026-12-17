@@ -38,6 +38,7 @@ gebaeudenavigator/
 │   ├── gewerke.py     # Gewerke nach DIN 276: Liste, Medium/Planart/KG → Gewerk, Rangfolge je Bauteil
 │   ├── hoehen.py      # Deckenspiegel: OKFF-Vorschläge je Geschoss, Deckenhöhe (Plan-Ebenen, Bauteile an der Decke)
 │   ├── geraete.py     # Elektrogeräte als Plan-Objekte: Stromkreis → Verteiler-Bauteil, Suche, Karte
+│   ├── stromanschluss.py # Stromkreis eines Durchlauferhitzers, Umluftkühlers … aus dem Anschluss-Symbol daneben
 │   ├── huelle.py      # Außenhaut: Prüfung gn-huelle-1, Delaunay-Dachfläche, Höhenpunkte, Speicher je Gebäude
 │   ├── cad/           # dxf_lesen (Rekursion, Einheiten, Räume), layer_vorschlag, aks, medien,
 │   │                  # koten (Höhenkoten), geraete (Elektrogeräte), geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz, legende (Unterprozesse)
@@ -675,8 +676,8 @@ gebaeudenavigator/
     (beide Schreibweisen derselben Anlage kommen vor); `+` ist seitdem in Kennungen erlaubt (Etiketten, Scanner, `quote`).
     Lokal mit den HA-Daten: 4173 Zusammenhänge an 5342 Bauteilen, Bauteile ganz ohne Verknüpfung 8092 → 5620, +404 Bauteile
     aus 19 Anlagen mit Sondernummer; Abgleich ~12 s, Zusammenhänge < 1 s.
-    **Nicht drin** (mit Rico vereinbart, später): Stromkreise für Durchlauferhitzer/Umluftkühler/Hygienespülung, Hotel
-    Stromkreis → Zimmer. (Anlagennamen aus Plantexten: s. 38.)
+    **Nicht drin** (mit Rico vereinbart, später): Hotel Stromkreis → Zimmer. (Anlagennamen aus Plantexten: s. 38,
+    Stromkreise für Durchlauferhitzer/Umluftkühler/Hygienespülung: s. 39.)
 
 37. **Zähler nur am eigenen Medium** (0.22.1, keine Migration, `REGELSTAND` 3). Befund EPH: 27 Zähler hingen an der
     nächsten statt an der passenden Leitung (Kältezähler am Trinkwasser, Kalt-/Warmwasserzähler vertauscht).
@@ -703,6 +704,23 @@ gebaeudenavigator/
     Anlage und der Plan-Zähler gehört zu einer **anderen derselben Art** (`eigene`, nicht „dahinter“), zählen Wörter nicht.
     **Anlagenliste**: `_ANLAGEN_SQL` zählte die Bauteile je Anlage einzeln (ohne Index: 3056 × 15 600 Zeilen, lokal 36 s) –
     jetzt ein `GROUP BY` für alle, 0,05 s. Betraf den Reiter Anlagen und jedes Neuladen dort.
+
+39. **Stromkreis ↔ Gerät** (0.24.0, keine Migration, keine neue Umwandlung: die Attribute der Plan-Geräte liegen seit
+    0.19 in der DB; `REGELSTAND` 4). `stromanschluss.finde`: Text am Anschluss-Symbol (Attribute, sonst Blockname) nennt eine
+    Geräteart (`ARTEN`) + Bauteil dieser Art (letztes AKS-Kürzel, ohne AKS Typname) im selben Geschoss ≤ `ABSTAND_M` = 1,5 m,
+    global nach Abstand, je Symbol/Bauteil einmal. Nachgezählt gegen verschobene Symbole: bis 1,5 m kaum Zufall, darüber
+    fast nur; „gleicher Raum“ bringt nichts dazu, Nähe **ohne** Text auch nicht (Fön/FB-Heizung neben Bauteilen =
+    Grundriss der Hotelzimmer). Gegenprobe Bereich im Stromkreis gegen Bereich im Raum: 202 von 228 gleich, die übrigen
+    sind Technikräume. Feld „Stromkreis“ von Hand gilt vor dem Plan.
+    `fluss.abgleichen` legt Verteiler → Gerät als `versorgt` mit **`quelle='strom'`** an (`Plan (Stromkreis)`), Gelöschtes
+    in `verknuepfung_ausnahmen`, auch die Karte sagt dann nichts mehr. **Strom endet am Gerät**: `bauteile.kette` nimmt diese
+    Kanten stromauf nur am Startbauteil (`tiefe = 0`), stromab ist danach Schluss (`ende`) – sonst hinge das Wassernetz
+    hinter einem Durchlauferhitzer am Stromverteiler. Ebenso ohne `strom`: Szene/Schema, EM-Vorschläge, EM-Erreichbarkeit.
+    Elektro-Bauteile mit Feld „Stromkreis“ (`gewerke.ohne_rohr`, z. B. kleine Unterverteilung) bleiben Quelle `plan`, dort
+    geht die Kette weiter. Karten rechnen je Geschoss frisch (~20 ms): `stromanschluss` am Bauteil, `anschluss` am
+    Plan-Gerät, `versorgt` am Stromkreis.
+    EPH lokal: 228 Bauteile mit Stromkreis, 210 davon mit Verteiler-Bauteil (Durchlauferhitzer 81 von 98, Umluftkühlgeräte
+    89 von 612, Hygienespülungen 24 von 78 – mehr beschriften die Pläne nicht).
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -830,4 +848,5 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.23.0 Anlagennamen aus Plantexten und EM-Standort als Vorschlag, Reiter Anlagen schnell; lokal mit HA-Daten geprüft
 - [x] 0.23.0 auf HA (2026-12-17, 6349c95): Vorschläge = lokal (65 von 124), Anlagenliste 0,15 s; mit Ricos OK 51 Namen
       übernommen, Abgleich danach ohne Änderung (57 s), EM-Vorschläge unverändert; 14 widersprüchliche entscheidet Rico
+- [x] 0.24.0 Stromkreise zu Durchlauferhitzern, Umluftkühlern, Hygienespülungen …; lokal mit HA-Daten geprüft (PC + Handy)
 - [ ] Danach: HA-Live-Werte, Offline

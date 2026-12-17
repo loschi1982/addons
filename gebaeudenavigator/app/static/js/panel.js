@@ -26,7 +26,7 @@ const ZUSAMMENHANG_ARTEN = new Set(ZUSAMMENHANG.map(([art]) => art));
 const VERMUTLICH = 'vermutlich: ';
 const ABSPERR_TYPEN = new Set(['schieber', 'sicherung', 'uv', 'hv']);
 const STATUS_TEXT = { in_betrieb: 'in Betrieb', ausser_betrieb: 'außer Betrieb', entfernt: 'entfernt' };
-const QUELLE_TEXT = { netz: 'aus dem Leitungsnetz', em: 'aus dem Zählerbaum im Energiemanager', plan: 'aus der Zuleitung im Plan', aks: 'aus der Kennzeichnung im Plan' };
+const QUELLE_TEXT = { netz: 'aus dem Leitungsnetz', em: 'aus dem Zählerbaum im Energiemanager', plan: 'aus der Zuleitung im Plan', strom: 'aus dem Stromkreis im Plan', aks: 'aus der Kennzeichnung im Plan' };
 const GEWERK_QUELLE = { hand: 'von Hand', netz: 'aus dem Leitungsnetz', anlage: 'aus der Anlage', typ: 'aus dem Bauteiltyp' };
 const EM_FELD = 'EM-Zähler';
 // Stromkreise/hervorgehobene Geräte: Magenta – keine Plan-Ebene hat diese Farbe (445 Beleuchtung ist gelb)
@@ -176,6 +176,8 @@ export class Panel {
       ['Gewerk', b.gewerk_wirksam ? `${gewerkName(this.z.gewerke, b.gewerk_wirksam)}${GEWERK_QUELLE[b.gewerk_quelle] ? ` (${GEWERK_QUELLE[b.gewerk_quelle]})` : ''}` : '–'],
       ...Object.entries(b.felder || {}).filter(([, w]) => w).map(([k, w]) => [k, w]),
     ];
+    const strom = b.stromanschluss;
+    if (strom) eig.push([strom.kreise.length > 1 ? 'Stromkreise' : 'Stromkreis', this.stromanschluss(strom)]);
     if (b.beschreibung) eig.push(['Beschreibung', b.beschreibung]);
 
     const knoepfe = [
@@ -223,6 +225,20 @@ export class Panel {
       this.verknuepfungen(b),
       this.historie(b),
     );
+  }
+
+  // Stromkreis laut Plan: Anschluss-Symbol neben dem Bauteil, dessen Text das Gerät nennt („DLE 21 kW“)
+  stromanschluss(s) {
+    return [
+      s.kreise.map((k) => el('div', {},
+        el('a', { href: '#', title: 'Alle Geräte dieses Stromkreises im Plan hervorheben',
+          onclick: (ev) => { ev.preventDefault(); this.app.zeigeStromkreis(k.stromkreis); } }, k.stromkreis),
+        ' aus ', this.verteilerLink(k))),
+      el('div', { class: 'neben' }, 'laut Plan: ',
+        el('a', { href: '#', title: 'Anschluss-Symbol im Plan zeigen',
+          onclick: (ev) => { ev.preventDefault(); this.app.zeigeGeraet(s.geraet_id, { fliegen: true }); } }, `„${s.text}“`),
+        `, ${zahl(s.abstand)} m daneben`),
+    ];
   }
 
   anhaenge(b) {
@@ -690,6 +706,8 @@ export class Panel {
         el('button', { class: 'knopf klein', type: 'button', title: 'Alle Geräte dieses Stromkreises im Plan hervorheben',
           onclick: () => this.app.zeigeStromkreis(k.stromkreis) }, `${k.geraete} Gerät${k.geraete === 1 ? '' : 'e'}`))))
         : el('p', { class: 'hinweistext', text: 'Im Plan steht an diesem Gerät kein Stromkreis.' }),
+      d.anschluss ? [el('h3', { text: 'Anschluss für' }), el('ul', { class: 'liste' },
+        this.z.bauteile.get(d.anschluss.id) ? this.bauteilZeile(this.z.bauteile.get(d.anschluss.id), el('span', { class: 'neben', text: `${zahl(d.anschluss.abstand)} m` })) : null)] : null,
       el('dl', { class: 'eigenschaften' }, eig.map(([k, w]) => [el('dt', { text: k }), el('dd', {}, w)])),
       attr.length ? el('details', {}, el('summary', { text: `Angaben im Plan (${attr.length})` }),
         el('dl', { class: 'eigenschaften' }, attr.map(([k, w]) => [el('dt', { text: k }), el('dd', { text: String(w) })]))) : null,
@@ -698,6 +716,7 @@ export class Panel {
           ? el('button', { class: 'knopf primaer', type: 'button', onclick: () => this.app.zeigeBauteil(d.bauteil.id) }, 'Bauteil öffnen')
           : (this.darf ? el('button', { class: 'knopf', type: 'button', onclick: () => this.app.uebernehmeGeraet(d) }, 'Als Bauteil übernehmen') : null)),
       d.bauteil ? el('p', { class: 'hinweistext', text: `Schon als Bauteil übernommen: ${d.bauteil.kennung} – ${d.bauteil.name}` })
+        : d.anschluss ? el('p', { class: 'hinweistext', text: 'Das Gerät dazu gibt es schon als Bauteil (siehe oben), übernehmen ist nicht nötig.' })
         : el('p', { class: 'hinweistext', text: ga
           ? 'Nur nötig, wenn das Gerät Fotos, Zugang, QR-Etikett oder Verknüpfungen braucht. Komponenten mit AKS-Kennzeichnung legt der AKS-Import an.'
           : 'Nur nötig, wenn das Gerät Fotos, Zugang, QR-Etikett oder Verknüpfungen braucht. Die Verbindung zur UV kommt über den Stromkreis von selbst.' }),
@@ -723,6 +742,8 @@ export class Panel {
         el('button', { class: 'knopf', type: 'button', onclick: () => this.app.zeigeVerteilerGeraete(d.bauteil.id) }, 'Alle Stromkreise dieser UV')) : null,
       el('h3', { text: 'Geräte' }),
       el('p', { class: 'hinweistext', text: [...arten].sort((a, b) => b[1] - a[1]).map(([n, c]) => `${c} × ${n}`).join(', ') }),
+      d.versorgt?.length ? [el('h3', { text: `Versorgte Bauteile (${d.versorgt.length})` }),
+        el('ul', { class: 'liste' }, d.versorgt.map((id) => z.bauteile.get(id)).filter(Boolean).map((b) => this.bauteilZeile(b)))] : null,
       [...je].map(([gid, liste]) => [
         el('h3', { text: `${z.geschossNachId(Number(gid))?.name || '?'} (${liste.length})` }),
         el('ul', { class: 'liste' }, liste.map((g) => el('li', { onclick: () => this.app.zeigeGeraet(g.id) },

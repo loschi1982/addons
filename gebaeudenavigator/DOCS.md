@@ -282,6 +282,33 @@ Sicherheitsbeleuchtung, 45x …); Kennzeichnungs- und Datenblöcke zählen nicht
   umwandeln** – vorher wurden die Geräte nicht gelesen. Die Anzahl steht danach am Plan
   (**Geräte n**).
 
+### Stromkreis von Durchlauferhitzer, Umluftkühler, Hygienespülung …
+Diese Bauteile kommen aus den Sanitär-, Heizungs- und Kälteplänen, ihr Stromanschluss steht im
+Starkstromplan. Der Gebäudenavigator bringt beides zusammen, wenn
+
+- das Anschluss-Symbol im Plan das Gerät **nennt** („DLE 21 kW“, „ULK“, „Anschl. Hygienespülung“),
+- ein **passendes Bauteil** im selben Geschoss höchstens **1,5 m** daneben liegt (bei mehreren das
+  nächste, jedes Symbol nur einmal).
+
+Erkannt werden Durchlauferhitzer, Hygienespülung, Umluftkühler, Splitgerät, Pumpe, Hebeanlage,
+Ventilator, Rohrbegleitheizung, Druckhaltung, Druckerhöhung, Lufterhitzer, Leckagemelder,
+Rauchschutzvorhang, Enthärtung, Osmose und Fettabscheider. Die Nähe allein genügt nicht: neben fast
+jedem Bauteil liegt irgendeine Steckdose. Steht am Symbol nur „230 V“, bleibt das Bauteil deshalb
+ohne Stromkreis.
+
+- **Karte des Bauteils**: Zeile **Stromkreis** mit Verteiler, dem Text aus dem Plan und dem Abstand
+  zum Symbol. Der Stromkreis führt zu allen Geräten daran, der Text zum Symbol im Plan.
+- **Karte des Symbols**: **Anschluss für** nennt das Bauteil. **Karte des Stromkreises**:
+  **Versorgte Bauteile**.
+- **„Was sperrt das ab?“** nennt am Durchlauferhitzer neben den Wasserschiebern auch den Verteiler.
+  Beim Schieber dahinter steht er nicht – der Strom endet am Gerät. Auch das Schema zeigt diese
+  Verbindungen nicht.
+- **Fehlt oder stimmt er nicht?** Stromkreis im Feld **Stromkreis** des Bauteils eintragen, das gilt
+  vor dem Plan. Eine falsche Verbindung in der Karte löschen (**×**); sie kommt nicht wieder.
+- Nach dem Update auf 0.24.0 entstehen die Verbindungen von selbst, etwa eine Minute nach dem
+  Start. Pläne müssen nicht neu umgewandelt werden. Die Anzahl steht unter **Verwaltung → Geschosse &
+  Pläne → Verknüpfungen aus dem Netz**.
+
 ## Gebäudeautomation (GA-Pläne)
 GA-Pläne (Art **TGA Gebäudeautomation**) stehen oft nur unter der Kostengruppe 480, dafür mit
 dem Thema im Layernamen (`H_480_Feldgeraete`, `K_480_Schaltschrank_E90`). Jedes Thema ist eine
@@ -507,7 +534,8 @@ Zeichnen ein Fließschema; im Plan erscheinen dieselben Verbindungen als Pfeile.
   „versorgt“-Verbindungen aus dem Zählerbaum des Energiemanagers, wenn das Netz sie nicht
   schon zeigt. **Stromverteiler** werden über ihre Zuleitung verknüpft: Feld **Einspeisung von**
   (aus der Beschriftung im Starkstromplan) ↔ Feld **Verteiler** eines anderen Bauteils, nur bei
-  eindeutigem Namen. Im Schema sind sie **blau** (Netz), **gelbbraun** (Zuleitung) bzw. **violett** (Energiemanager),
+  eindeutigem Namen. Geräte mit Stromkreis im Plan bekommen ihren Verteiler dazu (siehe
+  *Elektrogeräte und Stromkreise*). Im Schema sind sie **blau** (Netz), **gelbbraun** (Zuleitung) bzw. **violett** (Energiemanager),
   **gestrichelt** = nur über einen versetzt gezeichneten Schacht verbunden (unsicher);
   in der Karte tragen sie das Zeichen **automatisch**.
 - Sie werden nach jeder Netzberechnung und nach Änderungen an Bauteilen (Lage, Typ,

@@ -168,7 +168,7 @@ def test_layer_aus_aktivierung_loeschen(client, haus, tmp_path):
 
 
 def test_geraet_als_bauteil_mit_zuleitung(client, haus):
-    from app import fluss
+    from app import stromanschluss
     from app.db import verbindung
     typ = next(t["id"] for t in client.get("/api/typen").json() if t["schluessel"] != "uv")
     licht = next(x for x in _liste(client, haus["eg"]) if x["stromkreis"] == "00-X1A-7")
@@ -181,7 +181,7 @@ def test_geraet_als_bauteil_mit_zuleitung(client, haus):
     assert d["bauteil"]["id"] == bt
     assert client.get("/api/geraete/stromkreis", params={"gebaeude_id": 1, "stromkreis": "00-X1A-7"}).json()["bauteile"] == [bt]
     with verbindung() as conn:
-        paare = fluss.zuleitungen(conn, 1)
+        paare = stromanschluss.verknuepfungen(conn, 1)
     assert paare[(haus["uv"], bt)] == "Stromkreis 00-X1A-7 laut Plan"
 
 

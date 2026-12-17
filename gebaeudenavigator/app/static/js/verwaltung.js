@@ -547,7 +547,7 @@ function verknuepfungsAbschnitt(st, em, ziel) {
   const ableiten = knopf('Jetzt ableiten', async () => mitSperre(ableiten, async () => {
     try {
       const erg = await api.post('/api/netz/verknuepfungen', { gebaeude_id: app.z.gebaeude.id });
-      toast(`Verknüpfungen: ${erg.neu} neu, ${erg.entfernt} entfernt${erg.plan_neu ? `, ${erg.plan_neu} Zuleitungen` : ''}${erg.em_neu ? `, ${erg.em_neu} aus dem EM` : ''}.`);
+      toast(`Verknüpfungen: ${erg.neu} neu, ${erg.entfernt} entfernt${erg.plan_neu ? `, ${erg.plan_neu} Zuleitungen` : ''}${erg.strom_neu ? `, ${erg.strom_neu} über Stromkreise` : ''}${erg.em_neu ? `, ${erg.em_neu} aus dem EM` : ''}.`);
       await app.ladeVerknuepfungen();
       zeigePlaene(ziel);
     } catch (e) { fehler(e); }
@@ -568,6 +568,7 @@ function verknuepfungsAbschnitt(st, em, ziel) {
       v ? [el('dt', { text: 'Bauteile am Netz' }), el('dd', { text: `${v.am_netz} von ${v.bauteile}` }),
         el('dt', { text: 'Aus dem Netz' }), el('dd', { text: `${v.netz}${medien.length ? ` (${medien.map((m) => `${m.name} ${m.anzahl}${m.unsicher ? `, davon ${m.unsicher} unsicher` : ''}`).join(' · ')})` : ''}` }),
         v.plan ? [el('dt', { text: 'Zuleitungen (Plan)' }), el('dd', { text: String(v.plan) })] : null,
+        v.strom ? [el('dt', { text: 'Stromkreise (Plan)' }), el('dd', { text: `${v.strom} Geräte mit ihrem Verteiler verbunden` })] : null,
         el('dt', { text: 'Aus dem EM' }), el('dd', { text: v.em_verfuegbar ? String(v.em) : `${v.em} (EM beim letzten Abgleich nicht verfügbar)` }),
         st.zusammenhaenge?.anzahl ? [el('dt', { text: 'Zusammenhänge' }), el('dd', { text: zusammenhangText(st.zusammenhaenge) })] : null,
         v.ausnahmen ? [el('dt', { text: 'Gelöscht' }), el('dd', { text: `${v.ausnahmen} automatische Verknüpfungen von Hand gelöscht` })] : null] : null,

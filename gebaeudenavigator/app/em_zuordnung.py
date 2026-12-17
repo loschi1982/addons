@@ -39,7 +39,7 @@ import sqlite3
 import unicodedata
 from collections import defaultdict, deque
 
-from . import em, fluss, gewerke, zusammenhaenge
+from . import em, fluss, gewerke, stromanschluss, zusammenhaenge
 from .cad.aks import aus_stlb, etage_von_geschoss, ort_schluessel, stufen
 
 #: EM-Energieart → Medium
@@ -232,7 +232,9 @@ def vorschlaege(conn: sqlite3.Connection, gid: int, liste: list[dict], treffer: 
         "SELECT * FROM bauteile WHERE gebaeude_id=? AND status<>'entfernt'", (gid,))}
     zuordnung = gewerke.Zuordnung(conn, gid)
     nach, von = defaultdict(list), defaultdict(list)
-    for v in conn.execute("SELECT von_id, zu_id FROM verknuepfungen WHERE art='versorgt'"):
+    # ohne Verteiler → Gerät (Stromkreis): hinter dem Gerät beginnt ein anderes Medium
+    for v in conn.execute("SELECT von_id, zu_id FROM verknuepfungen WHERE art='versorgt' AND quelle IS NOT ?",
+                          (stromanschluss.QUELLE,)):
         if v["von_id"] in rows and v["zu_id"] in rows:
             nach[v["von_id"]].append(v["zu_id"])
             von[v["zu_id"]].append(v["von_id"])

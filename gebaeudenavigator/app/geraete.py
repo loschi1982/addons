@@ -5,8 +5,8 @@ dreimal so viele Pins wie heute): je aktivem TGA-Plan in ``geraete`` geschrieben
 gebaut wird (Umwandlung, Layer-Rollen, Deckenspiegel). Verbindungen über die Bezeichnungen: der
 Stromkreis „01-X1A-12“ gehört zum Verteiler „01-X1A“ – das ist das Feld „Verteiler“ eines
 UV-Bauteils (aus der Beschriftung im Plan, ``aks_import``). Einzelne Geräte lassen sich als Bauteil
-übernehmen (Feld „Stromkreis“); die bekommen dann eine „versorgt“-Verknüpfung von ihrer UV
-(``fluss.zuleitungen``).
+übernehmen (Feld „Stromkreis“); die bekommen dann eine „versorgt“-Verknüpfung von ihrer UV. Anschlüsse
+von Bauteilen, die es schon gibt (Durchlauferhitzer, Umluftkühler …), findet ``stromanschluss``.
 """
 
 from __future__ import annotations
@@ -20,12 +20,13 @@ from pathlib import Path
 
 import numpy as np
 
+from . import stromanschluss
 from .cad import geraete as cad
 from .cad.medien import DECKEN_MEDIEN, UNTER_DECKE, beschreibung
 
 log = logging.getLogger(__name__)
 
-FELD_STROMKREIS = "Stromkreis"
+FELD_STROMKREIS = stromanschluss.FELD_STROMKREIS
 #: höchstens so viele Geräte in einer Hervorhebung („alle Geräte dieser UV“)
 MAX_HERVOR = 5000
 #: Zusatz hinter dem Verteiler-Namen („01-X1S-HV“): Stromkreise schreiben ihn nicht („01-X1S-12“)
@@ -167,6 +168,8 @@ def detail(conn, geraet_id: int) -> dict | None:
         "geschoss_name": r["geschoss_name"], "block": r["block"], "layer": r["layer"], "plan_id": r["plan_id"],
         "plan_art": r["art"], "plan_datei": r["dateiname"], "ebene_name": e["name"], "farbe": e["farbe"],
         "attribute": json.loads(r["attribute"] or "{}"), "stromkreise": kreise, "bauteil": bauteil,
+        "anschluss": None if bauteil or not kreise else
+        stromanschluss.bauteil_am_symbol(conn, r["gebaeude_id"], r["geschoss_id"], r["id"]),
     }
 
 
@@ -187,7 +190,8 @@ def stromkreis(conn, gebaeude_id: int, sk: str) -> dict:
         if cad.normal((json.loads(b["felder"] or "{}") or {}).get(FELD_STROMKREIS, "")) == sk:
             bauteile.append(b["id"])
     return {"stromkreis": sk, "verteiler": verteiler, "bauteil": Verteiler(conn, gebaeude_id).finde(verteiler),
-            "geraete": geraete, "bauteile": bauteile}
+            "geraete": geraete, "bauteile": bauteile,
+            "versorgt": [b for b in stromanschluss.bauteile_am_kreis(conn, gebaeude_id, sk) if b not in bauteile]}
 
 
 def am_verteiler(conn, bauteil_id: int) -> dict | None:
@@ -255,7 +259,7 @@ def stand_je_geschoss(conn, gebaeude_id: int) -> dict[int, dict]:
 
 
 def kreise_der_bauteile(conn, gebaeude_id: int) -> list[tuple[int, str]]:
-    """(Bauteil, Stromkreis) aus dem Feld „Stromkreis“ – für ``fluss.zuleitungen``."""
+    """(Bauteil, Stromkreis) aus dem Feld „Stromkreis“ – für ``stromanschluss.verknuepfungen``."""
     out = []
     for r in conn.execute(
         "SELECT id, felder FROM bauteile WHERE gebaeude_id=? AND status<>'entfernt' AND felder LIKE ?",
