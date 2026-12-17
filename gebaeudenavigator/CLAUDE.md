@@ -828,5 +828,6 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.22.1 auf HA (2026-12-17, 0bd2731): Abgleich lief von selbst (64 s), lesend geprüft: 0 von 406 Zählern am falschen
       Medium, 17 an der richtigen Leitung, 10 ohne; „Bereich dahinter“ bei Elektro-Bauteilen meldet statt abzustürzen
 - [x] 0.23.0 Anlagennamen aus Plantexten und EM-Standort als Vorschlag, Reiter Anlagen schnell; lokal mit HA-Daten geprüft
-- [ ] 0.23.0 auf HA: Namen übernehmen (Rico)
+- [x] 0.23.0 auf HA (2026-12-17, 6349c95): Vorschläge = lokal (65 von 124), Anlagenliste 0,15 s; mit Ricos OK 51 Namen
+      übernommen, Abgleich danach ohne Änderung (57 s), EM-Vorschläge unverändert; 14 widersprüchliche entscheidet Rico
 - [ ] Danach: HA-Live-Werte, Offline
