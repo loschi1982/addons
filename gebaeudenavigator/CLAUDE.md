@@ -849,4 +849,6 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.23.0 auf HA (2026-12-17, 6349c95): Vorschläge = lokal (65 von 124), Anlagenliste 0,15 s; mit Ricos OK 51 Namen
       übernommen, Abgleich danach ohne Änderung (57 s), EM-Vorschläge unverändert; 14 widersprüchliche entscheidet Rico
 - [x] 0.24.0 Stromkreise zu Durchlauferhitzern, Umluftkühlern, Hygienespülungen …; lokal mit HA-Daten geprüft (PC + Handy)
+- [x] 0.24.0 auf HA (2026-12-18, cca70ee): Abgleich lief von selbst (65 s), 237 Bauteile mit Stromkreis, 219 mit Verteiler
+      (lokal 228/210 – alle gleich, HA hat 9 mehr: Symbole, die in der lokalen Kopie fehlen); Szene, Absperrkette, EM-Vorschläge unverändert
 - [ ] Danach: HA-Live-Werte, Offline
