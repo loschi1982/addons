@@ -189,6 +189,10 @@ export function zeigeZaehlerschema(panel, d, sch, { hervor = null } = {}) {
     el('div', { class: 'zs-kopf' },
       el('strong', { text: t }),
       n.kennung && n.kennung !== t ? el('small', { text: n.kennung }) : null,
+      n.em ? el('button', {
+        class: 'zs-karte', type: 'button', title: 'Lastgang (Stundenwerte)', 'aria-label': `Lastgang ${t}`,
+        onclick: (ev) => { ev.stopPropagation(); app.zeigeLastgang(n.em.id, { zurueck: () => app.zeigeZaehlerschema({ medium: d.medium }) }); },
+      }, '∿') : null,
       n.bauteil_id !== null ? el('button', {
         class: 'zs-karte', type: 'button', title: 'Karte des Zählers', 'aria-label': `Karte ${n.kennung}`,
         onclick: (ev) => { ev.stopPropagation(); app.zeigeBauteil(n.bauteil_id); },

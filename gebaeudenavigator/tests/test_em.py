@@ -36,6 +36,7 @@ class FakeEm(BaseHTTPRequestHandler):
     kaputt = False              # Zeitreihen → 500
     anfragen: list = []
     pakete: list = []           # Anzahl Zähler je Zeitreihen-Anfrage
+    stundenwert = None          # (Zähler-ID, UTC-Stunde) → m³; None = feste Werte (unten)
 
     def log_message(self, *a):  # still
         pass
@@ -88,6 +89,8 @@ class FakeEm(BaseHTTPRequestHandler):
                     t = datetime(von.year, von.month, von.day)
                     while t.date() <= bis:
                         m3 = 0.5 if t.hour != 3 else (0.1 if vorjahr else 0.3)
+                        if FakeEm.stundenwert is not None:
+                            m3 = FakeEm.stundenwert(mid, t)
                         punkte.append({"timestamp": t.isoformat() + "+00:00", "value": m3 * 10.3 if mid != M3 else 1.0})
                         t += timedelta(hours=1)
                 reihen.append({"meter_id": mid, "unit": "kWh", "data": punkte})
@@ -105,6 +108,7 @@ def em_server(monkeypatch):
     monkeypatch.setenv("GN_EM_PASSWORT", PASSWORT)
     FakeEm.logins, FakeEm.abgelaufen, FakeEm.kaputt, FakeEm.anfragen, FakeEm.pakete = 0, False, False, [], []
     FakeEm.zaehler = ZAEHLER
+    FakeEm.stundenwert = None
     em.leere_zwischenspeicher()
     em._token.clear()
     yield srv
@@ -528,3 +532,77 @@ def test_zuordnung_register_und_regelgruppe(client, em_server, monkeypatch):
     assert kuehl not in {k["bauteil_id"] for k in e[S1]["kandidaten"]}                  # Kühler misst Kälte
     assert e[S4]["vorschlag"] == fremd and e[S4]["sicher"] and "Anlage RLTXY9" in e[S4]["kandidaten"][0]["gruende"]
     assert e[S5]["kandidaten"][0]["bauteil_id"] == nur_ort and not e[S5]["sicher"]      # nur Raum + Geschoss
+
+
+def _lastgang(client, params, zeit=30.0):
+    """/api/em/lastgang bis zur fertigen Antwort (erst 202 + Fortschritt in Stücken)."""
+    ende = time.time() + zeit
+    erste = None
+    while True:
+        r = client.get("/api/em/lastgang", params=params)
+        if erste is None:
+            erste = r.status_code
+        if r.status_code != 202:
+            return r, erste
+        d = r.json()
+        assert d["zustand"] == "laedt" and 0 <= d["fertig"] <= d["gesamt"]
+        assert time.time() < ende, "Lastgang kommt nicht"
+        time.sleep(0.05)
+
+
+def test_lastgang(client, em_server):
+    import base64
+
+    import numpy as np
+
+    from app import em, lastgang
+    gid, (b1,) = _zaehler_anlegen(client, [("Hauptzähler", "X01001-ANL001TEI001ZZZ101")])
+    heute = date.today()
+    sprung = heute - timedelta(days=100)
+
+    def wert(mid, t):
+        # nachts (UTC 1–3 Uhr) 0 bzw. ab dem Sprungtag 0,3 m³/h, tags 2 m³/h, kleine Schwankung je Tag
+        nacht = 0.3 if lastgang.ortszeit(t.isoformat()).date() >= sprung else 0.0     # ab dem Ortstag
+        return nacht + (2.0 + 0.01 * (t.toordinal() % 7) if 6 <= t.hour < 20 else 0.0) + (0.0 if t.hour in (1, 2, 3) else 0.05)
+    FakeEm.stundenwert = staticmethod(wert).__func__
+    r, erste = _lastgang(client, {"em_id": M1, "gebaeude_id": gid})
+    assert erste == 202 and r.status_code == 200, r.text
+    d = r.json()
+    von, bis = em.lastgang_zeitraum(heute)
+    assert d["em"]["id"] == M1 and d["einheit"] == "m³" and d["leistung_einheit"] == "m³/h"
+    assert d["bauteil_id"] == b1 and d["von"] == von.isoformat() and d["bis"] == bis.isoformat()
+    assert [e["id"] for e in d["eltern"]] == [M0]                 # virtuelle Summe zählt nicht
+    assert [k["id"] for k in d["kinder"]] == [M2] and d["kinder"][0]["bauteil_id"] is None
+    assert d["aufloesung"] == "stunde" and len(d["tage"]["datum"]) == em.LASTGANG_TAGE
+    m = np.frombuffer(base64.b64decode(d["stunden"]), dtype="<f4").reshape(em.LASTGANG_TAGE, 24)
+    # nur die Stunde 2 am Tag der Umstellung auf Sommerzeit fehlt (die gibt es nicht)
+    maerz = [i for i, t in enumerate(d["tage"]["datum"]) if t == lastgang._letzter_sonntag(int(t[:4]), 3).isoformat()]
+    assert maerz and np.isnan(m).sum() == len(maerz) and all(np.isnan(m[i, 2]) for i in maerz)
+    # Einheit zurückgerechnet (EM liefert „kWh“ = m³ × 10,3), Grundlast springt am Sprungtag
+    assert max(v for v in d["tage"]["max"] if v is not None) == pytest.approx(0.3 + 2.06 + 0.05, abs=0.001)
+    assert [s["datum"] for s in d["spruenge"]["min"]] == [sprung.isoformat()]
+    assert d["spruenge"]["min"][0]["nachher"] == pytest.approx(0.3, abs=0.001)
+    # Stücke zu höchstens LASTGANG_STUECK Tagen, ein Zähler je Anfrage, ab dem Vortag (Ortszeit)
+    stuecke = em._stuecke(von, bis)
+    assert FakeEm.pakete == [1] * len(stuecke) and len(stuecke) == -(-(em.LASTGANG_TAGE + 1) // em.LASTGANG_STUECK)
+    assert stuecke[0][0] == von - timedelta(days=1) and stuecke[-1][1] == bis
+    # zweiter Aufruf aus dem Zwischenspeicher, auch ohne Gebäude
+    r2 = client.get("/api/em/lastgang", params={"em_id": M1})
+    assert r2.status_code == 200 and r2.json()["bauteil_id"] is None and len(FakeEm.pakete) == len(stuecke)
+    assert lastgang.leistung_einheit(r2.json()["einheit"]) == "m³/h"
+    # unbekannter Zähler, Strom in kWh
+    assert client.get("/api/em/lastgang", params={"em_id": "gibt-es-nicht"}).status_code == 404
+    r3, _ = _lastgang(client, {"em_id": M3})
+    assert r3.json()["leistung_einheit"] == "kW" and r3.json()["eltern"] == []
+
+
+def test_lastgang_fehler_und_nicht_eingerichtet(client, em_server, monkeypatch):
+    FakeEm.kaputt = True
+    r, erste = _lastgang(client, {"em_id": M2})
+    assert erste == 202 and r.status_code == 502 and "500" in r.json()["detail"]
+    assert PASSWORT not in r.text
+    # Fehlerpause: kein neuer Versuch, bis sie abgelaufen ist
+    n = len(FakeEm.anfragen)
+    assert client.get("/api/em/lastgang", params={"em_id": M2}).status_code == 502 and len(FakeEm.anfragen) == n
+    monkeypatch.delenv("GN_EM_URL")
+    assert client.get("/api/em/lastgang", params={"em_id": M2}).status_code == 409

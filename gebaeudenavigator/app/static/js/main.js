@@ -12,6 +12,7 @@ import { anlagenBaum } from './anlagen.js';
 import { oeffneSchema } from './schema.js';
 import { kurzEm } from './em.js';
 import { zeigeZaehlerschema } from './zaehlerschema.js';
+import { zeigeLastgang } from './lastgang.js';
 import { zeigeLegende, schliesseLegende } from './legende.js';
 import { Huelle } from './huelle.js';
 
@@ -676,6 +677,11 @@ const app = {
     if (d.zaehler.length) app.zeigeZaehlerBereiche(d);
     zeigeZaehlerschema(panel, d, sch, { hervor: bauteilId });
     return true;
+  },
+
+  // Lastgang eines EM-Zählers (Stundenwerte über zwei Jahre) im breiten Panel
+  zeigeLastgang(emId, { zurueck = null } = {}) {
+    return zeigeLastgang(app, panel, emId, { zurueck });
   },
 
   // Aus der Zähler-Karte

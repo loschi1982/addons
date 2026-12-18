@@ -1,5 +1,6 @@
 """Energiemanager: Status, Zählerliste (Auswahl im Formular), Kennzahlen je Zähler-Bauteil,
-Zählerschema (Baum aus EM-Zählerbaum + Zählern im Leitungsnetz), Zuordnungsvorschläge EM ↔ Bauteil."""
+Zählerschema (Baum aus EM-Zählerbaum + Zählern im Leitungsnetz), Zuordnungsvorschläge EM ↔ Bauteil,
+Lastgang (Stundenwerte über zwei Jahre) je EM-Zähler."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ from datetime import date
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse
 
-from .. import db, em, em_zuordnung, fluss, netz
+from .. import db, em, em_zuordnung, fluss, lastgang as lastgang_rechnung, netz
 
 router = APIRouter(prefix="/api/em")
 
@@ -293,4 +294,35 @@ def zaehler(bauteil_id: int):
         "em_eltern": [_kurz(p) for p in eltern],
         "grundlast": {**(_grundlast_info(g, ist_unterzaehler(m, nach_id)) or {}), "tage": g.get("tage", [])},
         "netz": fluss.zaehler_von(row["gebaeude_id"], bauteil_id),
+    }
+
+
+@router.get("/lastgang")
+def lastgang(em_id: str = Query(..., min_length=1, max_length=64), gebaeude_id: int | None = None):
+    """Lastgang eines EM-Zählers (auch ohne Bauteil): Tageswerte, Stundenmatrix (base64 float32,
+    Tage × 24 Ortsstunden), Sprünge, Datenqualität; dazu EM-Eltern und Unterzähler zum Weiterklicken
+    (mit ``gebaeude_id`` samt zugeordnetem Bauteil). Erstes Laden: 202 mit Fortschritt in Stücken."""
+    liste = _liste()
+    nach_id = {x["id"]: x for x in liste}
+    m = nach_id.get(em_id)
+    if m is None:
+        raise HTTPException(404, "Im Energiemanager gibt es keinen Zähler mit dieser ID.")
+    try:
+        erg, lauf = em.lastgang(em_id)
+    except em.EmFehler as ex:
+        raise HTTPException(502, str(ex)) from None
+    if lauf:
+        return JSONResponse({"zustand": "laedt", **lauf}, status_code=202)
+    bauteil_von: dict[str, int] = {}
+    if gebaeude_id is not None:
+        treffer, _ = _zuordnung(gebaeude_id, liste)
+        bauteil_von = {mm["id"]: b for b, mm in treffer.items()}
+    kinder = sorted(em.kinder(liste).get(em_id, []), key=lambda k: k["name"])
+    return {
+        "em": {**_kurz(m), "standort": em_zuordnung.standort(m), "virtuell": bool(m.get("virtuell"))},
+        "bauteil_id": bauteil_von.get(em_id),
+        "eltern": [{**_kurz(p), "bauteil_id": bauteil_von.get(p["id"])} for p in em_eltern(m, nach_id)],
+        "kinder": [{**_kurz(k), "bauteil_id": bauteil_von.get(k["id"]), "virtuell": bool(k.get("virtuell"))} for k in kinder],
+        "einheit": m["einheit"], "leistung_einheit": lastgang_rechnung.leistung_einheit(m["einheit"]),
+        **erg, "stand": date.today().isoformat(),
     }

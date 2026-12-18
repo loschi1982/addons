@@ -81,6 +81,11 @@ function emInhalt(app, d) {
   ];
   const hw = hinweise({ ...d, unterzaehler_em: d.unterzaehler.length });
   if (hw.length) teile.push(el('div', { class: 'badges' }, hw));
+  const lastgang = (id) => app.zeigeLastgang(id, { zurueck: () => app.zeigeBauteil(d.bauteil_id, { fliegen: false }) });
+  teile.push(el('div', { class: 'knoepfe' }, el('button', {
+    class: 'knopf', type: 'button', title: 'Stundenwerte der letzten zwei Jahre: Grundlast, Spitzen, Sprünge, Datenlücken',
+    onclick: () => lastgang(d.em.id),
+  }, 'Lastgang')));
   teile.push(el('dl', { class: 'eigenschaften' },
     d.em_eltern?.length ? [
       el('dt', { text: 'Im EM unter' }),
@@ -108,7 +113,11 @@ function emInhalt(app, d) {
       class: k.bauteil_id ? '' : 'still', onclick: k.bauteil_id ? () => app.zeigeBauteil(k.bauteil_id) : null,
     }, el('div', { class: 'haupt' }, el('div', { text: k.name }),
       el('div', { class: 'neben', text: k.bauteil_id ? 'im Plan gesetzt' : 'noch kein Bauteil mit diesem EM-Zähler' })),
-    el('span', { class: 'zahl', text: menge(k.j12, k.einheit) })))));
+    el('span', { class: 'zahl', text: menge(k.j12, k.einheit) }),
+    el('button', {
+      class: 'knopf klein', type: 'button', title: `Lastgang ${k.name}`,
+      onclick: (ev) => { ev.stopPropagation(); lastgang(k.id); },
+    }, 'Lastgang')))));
   }
   if (d.netz) {
     const n = d.netz;

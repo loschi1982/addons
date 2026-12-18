@@ -637,3 +637,31 @@ nav.pfad { color: var(--grau); font-size: 13px; margin: -4px 0 6px; }
 .formular .haken-liste input, .haken-liste input { width: 16px; height: 16px; margin: 0; padding: 0; accent-color: var(--primaer); }
 .legende-neu { border-top: 1px solid var(--rand); padding-top: 8px; }
 .legende-neu h4 { margin: 0; }
+
+/* Lastgang (0.25): Tageswerte als Linie, Stundenwerte als Teppich, im breiten Panel */
+.lg { position: relative; }
+.lg-titel { gap: 10px; }
+.lg h4 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; color: var(--grau); }
+.lg-steuer { display: flex; flex-wrap: wrap; gap: 0 14px; }
+#panel .lg-steuer .chips { flex: none; flex-wrap: wrap; margin: 4px 0; }
+.lg-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+.lg-nav .chip { font-size: 13px; padding: 2px 10px; }
+.lg-grafik { width: 100%; overflow: hidden; }
+.lg-svg { display: block; }
+.lg-achse { fill: #666; font-size: 11px; font-variant-numeric: tabular-nums; }
+.lg-treffer, .lg-teppich { cursor: crosshair; touch-action: pan-y; }
+.lg-teppich { display: block; }
+.lg-legende { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; margin: 2px 0 4px; }
+.lg-strich { display: inline-block; width: 16px; height: 2px; vertical-align: middle; }
+.lg-sprung { display: inline-block; width: 0; height: 12px; border-left: 1.5px dashed #666; vertical-align: middle; margin: 0 3px; }
+.lg-feld { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
+.lg-skala { display: inline-block; width: 90px; height: 10px; border-radius: 2px; vertical-align: -1px; }
+.lg-tipp { position: absolute; z-index: 5; pointer-events: none; background: #fff; border: 1px solid var(--rand); border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .12); padding: 6px 8px; font-size: 12px; line-height: 1.35; max-width: 260px; }
+.lg-tipp .grau { color: var(--grau); }
+.lg-spruenge tbody tr { cursor: pointer; }
+.lg-spruenge tbody tr:hover td, .lg-spruenge tbody tr.aktiv td { background: #fff3ea; }
+.lg-tabelle summary { cursor: pointer; color: var(--primaer); margin: 12px 0 6px; font-size: 14px; }
+.lg-tabelle-fenster { max-height: 360px; overflow: auto; }
+.liste.kompakt li .knopf.klein { margin-left: 6px; flex: none; }
+.zs-karte + .zs-karte { margin-left: 2px; }

@@ -17,6 +17,10 @@ um (auch Wasser). Meldet die Reihe „kWh“, der Zähler aber eine andere Einhe
 und Anfrage). Darum Anfragen zu höchstens ``PAKET`` Zählern, Zwischenspeicher **je Zähler**
 und für die Übersicht (``vorladen``) ein Hintergrund-Thread – alle 18 EPH-Zähler samt
 Unterzählern in einer Anfrage liefen in den Timeout.
+
+**Lastgang** (``lastgang``): Stundenwerte eines Zählers über ``LASTGANG_TAGE`` in Stücken zu
+``LASTGANG_STUECK`` Tagen, im Hintergrund-Thread mit Fortschritt; zwischengespeichert wird nur das
+Ergebnis von ``lastgang.auswerten`` (kompakt, je Zähler und Tag).
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ import urllib.request
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 
+from . import lastgang as lastgang_rechnung
 from .config import get_settings
 
 log = logging.getLogger("gebaeudenavigator.em")
@@ -47,6 +52,8 @@ FAKTOR = {"m³": 10.3, "l": 9.8, "kg": 4.8, "MWh": 1000.0}
 MONATE = 25                 # laufender Monat + 24 volle
 GRUNDLAST_TAGE = 28
 MIN_STUNDEN = 20            # Tag zählt für die Grundlast nur mit so vielen Stundenwerten
+LASTGANG_TAGE = 735         # Lastgang: 105 Wochen bis gestern (zwei Jahre + Vorjahresvergleich)
+LASTGANG_STUECK = 92        # Tage Stundenwerte je Anfrage (der EM rechnet je Reihe aus den Ablesungen)
 
 _sperre = threading.Lock()
 _token: dict = {}
@@ -390,3 +397,77 @@ def kennzahlen(mid: str, monate: dict[str, dict[str, float]], kinder_ids: list[s
         "daten_bis": belegt[-1] if belegt else None,
         "zeitraum": [zwoelf[0], zwoelf[-1]],
     }
+
+
+# ---------------------------------------------------------------------------
+# Lastgang (Stundenwerte über zwei Jahre)
+# ---------------------------------------------------------------------------
+
+def lastgang_zeitraum(heute: date) -> tuple[date, date]:
+    """Ortstage von…bis (bis gestern – heute ist noch nicht vollständig)."""
+    bis = heute - timedelta(days=1)
+    return bis - timedelta(days=LASTGANG_TAGE - 1), bis
+
+
+def _stuecke(von: date, bis: date) -> list[tuple[date, date]]:
+    """UTC-Tage in Stücken; ab dem Vortag, weil der Ortstag um 22/23 Uhr UTC beginnt."""
+    out, a = [], von - timedelta(days=1)
+    while a <= bis:
+        b = min(bis, a + timedelta(days=LASTGANG_STUECK - 1))
+        out.append((a, b))
+        a = b + timedelta(days=1)
+    return out
+
+
+def lastgang(mid: str, heute: date | None = None) -> tuple[dict | None, dict | None]:
+    """(Ergebnis, None) aus dem Zwischenspeicher oder (None, Fortschritt ``{"fertig", "gesamt"}`` in
+    Stücken) – dann holt ein Hintergrund-Thread die Stundenwerte. Scheiterte das Holen, steht der Zähler
+    in der Fehlerpause → ``EmFehler``."""
+    heute = heute or date.today()
+    tag = heute.isoformat()
+    schl = ("lastgang", mid, tag)
+    with _sperre:
+        jetzt = time.time()
+        c = _cache.get(schl)
+        if c and c[0] > jetzt:
+            return c[1], None
+        f = _fehler.get(schl)
+        if f and f[0] > jetzt:
+            raise EmFehler(f[1])
+        lauf = _laeufe.get(schl)
+        if lauf is None or not lauf["thread"].is_alive():
+            von, bis = lastgang_zeitraum(heute)
+            stuecke = _stuecke(von, bis)
+            lauf = {"fertig": 0, "gesamt": len(stuecke)}
+
+            def arbeit(lauf=lauf) -> None:
+                t0 = time.time()
+                try:
+                    werte: list[tuple[str, float]] = []
+                    for a, b in stuecke:
+                        werte += _reihen([mid], a, b, "hourly").get(mid, [])
+                        with _sperre:
+                            lauf["fertig"] += 1
+                    erg = lastgang_rechnung.auswerten(werte, von, bis)
+                except EmFehler as e:
+                    log.warning("Energiemanager (Lastgang): %s", e)
+                    with _sperre:
+                        _fehler[schl] = (time.time() + FEHLER_PAUSE_S, str(e))
+                    return
+                except Exception:
+                    log.exception("Energiemanager: Lastgang fehlgeschlagen")
+                    with _sperre:
+                        _fehler[schl] = (time.time() + FEHLER_PAUSE_S, "Lastgang konnte nicht berechnet werden.")
+                    return
+                with _sperre:
+                    ende = time.time()
+                    for k in [k for k, v in _cache.items() if k[0] == "lastgang" and v[0] <= ende]:
+                        del _cache[k]
+                    _cache[schl] = (ende + GUELTIG_S, erg)
+                    _fehler.pop(schl, None)
+                log.info("Energiemanager: Lastgang %d Stundenwerte in %.1f s", len(werte), time.time() - t0)
+
+            lauf["thread"] = threading.Thread(target=arbeit, name="em-lastgang", daemon=True)
+            _laeufe[schl] = lauf
+            lauf["thread"].start()
+        return None, {"fertig": lauf["fertig"], "gesamt": lauf["gesamt"]}

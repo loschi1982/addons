@@ -33,6 +33,7 @@ gebaeudenavigator/
 │   ├── fluss.py       # Fließrichtung, automatische „versorgt“-Verknüpfungen, Zählerbereiche
 │   ├── zusammenhaenge.py # regelt/überwacht/misst … aus der Kennzeichnung (Etiketten-Stapel, Nummer, Zone, Register)
 │   ├── em.py          # Energiemanager-Client (Login, Zählerbaum, Zeitreihen, Cache)
+│   ├── lastgang.py    # Lastgang aus Stundenwerten: Ortszeit (eigene Sommerzeitregel), Tageswerte, Datenqualität, Sprünge
 │   ├── anlagennamen.py # Klartextnamen der Lüftungsanlagen aus Plantexten („Anl. 95 - Archiv“) und EM-Standort
 │   ├── em_zuordnung.py # Vorschläge EM-Zähler ↔ Zähler-Bauteil (Standort-Text, Bauteile dahinter, Raum, Nummer)
 │   ├── gewerke.py     # Gewerke nach DIN 276: Liste, Medium/Planart/KG → Gewerk, Rangfolge je Bauteil
@@ -44,7 +45,7 @@ gebaeudenavigator/
 │   │                  # koten (Höhenkoten), geraete (Elektrogeräte), geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz, legende (Unterprozesse)
 │   ├── routers/       # system stamm plaene legenden hoehen geraete huelle bauteile szene etiketten aks netz em anlagennamen
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
-│                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck,em,zaehlerschema,legende,huelle}.js vendor/
+│                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck,em,zaehlerschema,lastgang,legende,huelle}.js vendor/
 └── tests/             # conftest baut synthetische DXF (UTM-Versatz, Bulges, Blöcke, Raumstempel, XREF)
 ```
 
@@ -722,6 +723,31 @@ gebaeudenavigator/
     EPH lokal: 228 Bauteile mit Stromkreis, 210 davon mit Verteiler-Bauteil (Durchlauferhitzer 81 von 98, Umluftkühlgeräte
     89 von 612, Hygienespülungen 24 von 78 – mehr beschriften die Pläne nicht).
 
+40. **Lastgang** (0.25.0, keine Migration, Rico: Verbrauchsänderungen eingrenzen – „ab wann“). `GET /api/em/lastgang?em_id`
+    (jeder EM-Zähler, auch ohne Bauteil; mit `gebaeude_id` samt Bauteil der Eltern/Kinder). `em.lastgang`: Stundenwerte über
+    `LASTGANG_TAGE` = 735 Tage bis **gestern** in Stücken zu `LASTGANG_STUECK` = 92 Tagen (ein Zähler je Anfrage, ab dem Vortag,
+    weil der Ortstag um 22/23 Uhr UTC beginnt), Hintergrund-Thread wie `vorladen` → 202 `{fertig, gesamt}` in Stücken;
+    zwischengespeichert wird nur das Ergebnis (~140 KB je Zähler, abgelaufene fliegen beim nächsten Speichern raus).
+    **Zeitzone**: der echte EM rechnet `date_trunc` und liefert ISO mit Versatz; im Alpine-Container gibt es **kein tzdata** →
+    `lastgang.ortszeit` mit eigener Regel (MESZ letzter Sonntag März 01:00 UTC bis letzter Sonntag Oktober 01:00 UTC). Doppelte
+    Stunde im Oktober: Matrix mittelt (Wert = mittlere Leistung), Tagessumme nimmt beide; März: Stunde 2 fehlt (NaN).
+    `lastgang.auswerten`: Tageswerte n/min/mittel/max/summe (min/mittel/max nur ab `MIN_STUNDEN`, Zähler mit überwiegend
+    Tageswerten → `aufloesung` `tag`, nur Summe), Matrix Tage × 24 als base64 `<f4`, Farbskala 2/98 %. **Qualität** je Tag
+    (ein Kennzeichen): `luecke` > `spitze` (> 5 × 99-%-Wert oder deutlich negativ) > `ersatz` (Tag = Vortag oder alle Stunden
+    gleich > 0 – so sehen die EM-Glättung eingefrorener Stände und nachgetragene Ersatzwerte aus) > `null` (≥ 3 Tage ganz 0, nur wenn die
+    Grundlast sonst > 0 ist – Heizung im Sommer und Wasser nachts dürfen 0 sein) > `teil`. **Sprünge** je Größe auf sauberen
+    Tagen: Median 14 Tage davor/danach (je ≥ 7 gültig), Rauschen 1,4826 × MAD (≥ 2 % des 90-%-Werts), ≥ 4 × Rauschen, ≥ 15 % des
+    höheren Niveaus, ≥ 5 % des 90-%-Werts; je ±14 Tage der stärkste. **Falle**: bei klaren Stufen haben viele Nachbartage gleich
+    viele Punkte (ein paar Tage des anderen Niveaus ändern den Median nicht) → die genaue Grenze kommt aus dem größten
+    Unterschied der Mittelwerte über je 7 Tage in ±7 Tagen (vorher bis 3 Tage daneben). Prozent nur, wenn das Niveau davor nicht
+    fast 0 ist. Der Sprungtag ist der erste **Ortstag** mit neuem Tagesminimum – beginnt eine Änderung um 0 Uhr UTC, ist das
+    der Folgetag (die ersten 1–2 Ortsstunden gehören noch zum alten Niveau).
+    **Client** `lastgang.js` (Panel `.breit`): Linie (Größe, Zeitraum, Vorjahr 364 Tage, Sprünge gestrichelt, Qualitätsstreifen,
+    Fadenkreuz + Tipp), Teppich als Canvas (n × 24 Pixel per `ImageData`, ohne Glättung hochskaliert, an der Linie
+    ausgerichtet), Sprungliste, Qualität, Tabelle (erst beim Aufklappen). Einstiege: EM-Abschnitt der Karte, Unterzähler dort,
+    `∿` im Zählerschema (auch `em:`-Knoten), Eltern/Kinder-Chips im Lastgang (← zurück führt den Weg zurück).
+    localStorage `lastgang` (Größe, Zeitraum, Vorjahr); Grundlast fast immer 0 → Mittel (nur für diesen Zähler).
+
 ## Entwicklung (lokal, Windows)
 ```bash
 PY=/c/Users/rico.loschwitz/tools/gn-venv/Scripts/python.exe
@@ -851,4 +877,5 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.24.0 Stromkreise zu Durchlauferhitzern, Umluftkühlern, Hygienespülungen …; lokal mit HA-Daten geprüft (PC + Handy)
 - [x] 0.24.0 auf HA (2026-12-18, cca70ee): Abgleich lief von selbst (65 s), 237 Bauteile mit Stromkreis, 219 mit Verteiler
       (lokal 228/210 – alle gleich, HA hat 9 mehr: Symbole, die in der lokalen Kopie fehlen); Szene, Absperrkette, EM-Vorschläge unverändert
+- [x] 0.25.0 Lastgang je EM-Zähler (Stundenwerte zwei Jahre, Tageswerte, Teppich, Sprünge, Datenqualität); lokal mit Fake-EM geprüft (PC + Handy)
 - [ ] Danach: HA-Live-Werte, Offline

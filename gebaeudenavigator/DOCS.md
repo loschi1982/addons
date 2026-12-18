@@ -494,6 +494,33 @@ Minuten dauern; solange steht dort „Werte werden geholt (x von y)“. Ist der 
 nicht erreichbar, läuft der Gebäudenavigator ohne die Werte weiter. Der Status steht unter
 **Verwaltung → Geschosse & Pläne → Verknüpfungen aus dem Netz**.
 
+### Lastgang
+**Lastgang** in der Zählerkarte (auch neben jedem Unterzähler und als **∿** im Zählerschema,
+dort auch für Zähler, die es nur im Energiemanager gibt) zeigt die Stundenwerte der letzten
+zwei Jahre (bis gestern):
+- **Tageswerte** als Linie: **Grundlast** (kleinster Stundenwert je Tag), **Mittel**, **Spitze**
+  (größter Stundenwert) oder **Tagessumme**; Zeitraum 90 Tage, 1 Jahr oder alles; **Vorjahr**
+  legt dieselbe Größe 364 Tage früher (gleiche Wochentage) grau dahinter. Antippen oder
+  Darüberfahren zeigt den Tag mit Wert, Vorjahr und Zahl der Stundenwerte. Ist die Grundlast
+  fast immer 0 (Heizung), ist **Mittel** vorgewählt.
+- **Stundenwerte** als Teppich: je Spalte ein Tag (an der Linie darüber ausgerichtet), je Zeile
+  eine Stunde in Ortszeit, hell = wenig, dunkel = viel. So sieht man Nachtbetrieb, Wochenenden,
+  Sommerpause und ab wann sich etwas geändert hat.
+- **Sprünge**: Tage, ab denen sich das Niveau deutlich ändert (Median der 14 Tage davor gegen
+  danach, gemessen an der Streuung). Gestrichelt in Linie und Teppich; Antippen in der Liste
+  hebt den Sprung hervor. Ein Sprung sagt, *ab wann* – nicht *warum*.
+- **Datenqualität** als Streifen unter der Linie: keine Werte, unvollständige Tage,
+  **Ersatzwerte** (Tag wie der Vortag oder alle Stunden gleich – so sehen nachgetragene oder
+  gleichmäßig verteilte Werte aus), **Ausreißer** (z. B. Nachholwert nach einer Lücke) und
+  **Nullwerte am Stück** bei Zählern, die sonst nie auf 0 fallen (Ausfall?). Ersatzwerte und
+  Ausreißer zählen bei den Sprüngen nicht.
+- Oben die Zähler darüber und die Unterzähler im Energiemanager – antippen öffnet deren Lastgang.
+- **Tageswerte als Tabelle** zum Nachlesen.
+
+Liefert ein Zähler im Energiemanager nur Tageswerte, gibt es nur die Tagessumme. Das erste
+Öffnen holt die Stundenwerte im Hintergrund in Vierteljahres-Stücken (je nach Energiemanager
+einige Sekunden bis eine Minute), danach eine Stunde aus dem Zwischenspeicher.
+
 ### EM-Zähler zuordnen
 **Verwaltung → EM-Zähler** (nur mit eingerichtetem Energiemanager) listet die EM-Zähler, die
 noch an keinem Bauteil hängen, und schlägt je Zähler einen Plan-Zähler gleichen Mediums vor
