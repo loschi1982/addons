@@ -1,8 +1,11 @@
 // overlay.js – HTML/SVG über der 3D-Szene: Bauteil-Pins, Raumnummern,
 // Kettenlinien und Messlinie. Wird nach jedem Rendern neu positioniert.
 // Pins als HTML statt Sprites: scharf, groß antippbar, per CSS animierbar.
+// Begehung (z.begehung): nur, was von dort zu sehen ist (begehung.js `sicht`), Raumschilder in 2,2 m Höhe,
+// Zählerkarten zeichnet begehung.js selbst (zeichneOverlay).
 
 import { el } from './dom.js';
+import { RAUMSCHILD_M } from './begehung.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 // Elektrogeräte aus dem Plan: anklickbar ab so viel Pixel je Meter (dichter wäre ein Teppich aus Kreisen)
@@ -24,6 +27,7 @@ export class Overlay {
     this.raumEbene = document.getElementById('overlay-raeume');
     this.linien = document.getElementById('overlay-linien');
     this.marker = new Map();        // bauteil_id -> Element
+    this.gezeigt = new Set();       // ids der Pins, die gerade nicht versteckt sind
     this.raumPool = [];
     this.tuerPool = [];
     this.markerEbene.addEventListener('click', (ev) => {
@@ -58,7 +62,7 @@ export class Overlay {
       m.classList.toggle('aus-betrieb', b.status === 'ausser_betrieb');
     }
     for (const [id, m] of this.marker) {
-      if (!vorhanden.has(id)) { m.remove(); this.marker.delete(id); }
+      if (!vorhanden.has(id)) { m.remove(); this.marker.delete(id); this.gezeigt.delete(id); }
     }
     this.aktualisiere();
   }
@@ -73,10 +77,22 @@ export class Overlay {
     const z = this.z;
     const pxm = v.pixelJeMeter();
     const mitEtikett = pxm > 9;
+    const bg = z.begehung;                 // Begehung: nur Sichtbares (ohne Wand dazwischen, in der Nähe)
     const kette = z.kette ? new Set(z.kette.knoten.map((k) => k.id)) : null;
     const positionen = new Map();
 
-    for (const [id, m] of this.marker) {
+    // Begehung: nur die Pins in Sichtweite und die eben noch gezeigten anfassen (sonst ~16 000 je Bild)
+    let ids = this.marker.keys();
+    if (bg) {
+      ids = new Set(this.gezeigt);
+      for (const id of bg.sicht.pins) ids.add(id);
+      if (z.auswahl != null) ids.add(z.auswahl);
+    }
+    if (bg) bg.bereiteKartenVor();
+    const versteck = (id, m) => { if (!m.hidden) m.hidden = true; this.gezeigt.delete(id); };
+    for (const id of ids) {
+      const m = this.marker.get(id);
+      if (!m) { this.gezeigt.delete(id); continue; }
       const b = z.bauteile.get(id);
       const sichtbarGeschoss = b && v.istSichtbar(b.geschoss_id);
       // ausgeblendete Ebene – außer ausdrücklich gezeigt (Auswahl, Anlage/Netzbereich, Kette)
@@ -87,12 +103,14 @@ export class Overlay {
       // hervorgehobene (Anlage, Netzbereich, Kette) bleiben immer sichtbar
       const fremd = b && b.geschoss_id !== z.aktivGeschoss && !z.optionen.andereBauteile
         && id !== z.auswahl && !z.hervorgehoben?.has(id) && !kette?.has(id);
-      if (!b || !sichtbarGeschoss || ausserhalbNetz || fremd || gefiltert) { m.hidden = true; continue; }
+      const nichtInSicht = bg && !bg.sicht.pins.has(id) && id !== z.auswahl;
+      if (!b || !sichtbarGeschoss || ausserhalbNetz || fremd || gefiltert || nichtInSicht) { versteck(id, m); continue; }
       const p = v.projiziere(b.x, b.y, this.weltHoehe(b));
-      if (!p || p.x < -40 || p.y < -40 || p.x > v.breite + 40 || p.y > v.hoehePx + 40) { m.hidden = true; continue; }
-      m.hidden = false;
+      if (!p || p.x < -40 || p.y < -40 || p.x > v.breite + 40 || p.y > v.hoehePx + 40) { versteck(id, m); continue; }
+      if (m.hidden) m.hidden = false;
+      this.gezeigt.add(id);
       positionen.set(id, p);
-      m.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
+      m.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)${bg?.sicht.fern.has(id) && id !== z.auswahl ? ' scale(.72)' : ''}`;
       m.classList.toggle('gewaehlt', id === z.auswahl);
       m.classList.toggle('in-kette', !!kette && kette.has(id));
       // Anlage „im Plan zeigen“: ihre Bauteile kräftig (auch auf anderen Geschossen), der Rest blass
@@ -101,12 +119,13 @@ export class Overlay {
       m.classList.toggle('blass', anlage
         ? !anlage.has(id) && id !== z.auswahl
         : b.geschoss_id !== z.aktivGeschoss || (!!kette && !kette.has(id) && id !== z.auswahl));
-      m.classList.toggle('mit-etikett', mitEtikett);
+      m.classList.toggle('mit-etikett', bg ? bg.sicht.etikett.has(id) : mitEtikett);
     }
     this._raeume(pxm);
     this._tueren(pxm);
     this._geraete(pxm);
     this._linien(positionen);
+    if (bg) bg.zeichneOverlay(positionen);
   }
 
   pulsiere(id) {
@@ -121,7 +140,24 @@ export class Overlay {
   _raeume(pxm) {
     const v = this.viewer, z = this.z;
     let n = 0;
-    if (v.modus === '2d' && pxm > 5 && z.filter.raeume) {
+    if (z.begehung) {
+      // Raumschilder: Nummer + Name in 2,2 m Höhe, nur Räume in Sichtweite (Ebene „Räume“ aus → keine)
+      for (const r of z.filter.raeume ? z.begehung.sicht.raeume : []) {
+        const p = v.projiziere(r.x, r.y, v.bodenHoehe(r.geschoss_id, r.x, r.y) + RAUMSCHILD_M);
+        if (!p || p.x < -60 || p.y < -20 || p.x > v.breite + 60 || p.y > v.hoehePx + 20) continue;
+        let e = this.raumPool[n];
+        if (!e) { e = el('div', { class: 'raum-label' }); this.raumPool.push(e); this.raumEbene.append(e); }
+        if (e.dataset.nummer !== r.nummer || e.dataset.name !== 'schild') {
+          e.dataset.nummer = r.nummer;
+          e.dataset.name = 'schild';
+          e.replaceChildren(r.nummer, r.name ? el('small', { text: r.name }) : '');
+        }
+        e.classList.add('schild');
+        e.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, -50%)`;
+        e.hidden = false;
+        n++;
+      }
+    } else if (v.modus === '2d' && pxm > 5 && z.filter.raeume) {
       const mitName = pxm > 16;
       const h = v.hoehe(z.aktivGeschoss);
       for (const r of z.raeume) {
@@ -131,6 +167,7 @@ export class Overlay {
         if (n >= 400) break;
         let e = this.raumPool[n];
         if (!e) { e = el('div', { class: 'raum-label' }); this.raumPool.push(e); this.raumEbene.append(e); }
+        e.classList.remove('schild');
         if (e.dataset.nummer !== r.nummer || e.dataset.name !== String(mitName)) {
           e.dataset.nummer = r.nummer;
           e.dataset.name = String(mitName);
@@ -141,7 +178,7 @@ export class Overlay {
         n++;
       }
     }
-    for (let i = n; i < this.raumPool.length; i++) this.raumPool[i].hidden = true;
+    for (let i = n; i < this.raumPool.length; i++) if (!this.raumPool[i].hidden) this.raumPool[i].hidden = true;
   }
 
   // Türnummern aus dem Plan: nur in 2D und erst bei stärkerem Zoom (liegen dicht)
@@ -164,7 +201,7 @@ export class Overlay {
         n++;
       }
     }
-    for (let i = n; i < this.tuerPool.length; i++) this.tuerPool[i].hidden = true;
+    for (let i = n; i < this.tuerPool.length; i++) if (!this.tuerPool[i].hidden) this.tuerPool[i].hidden = true;
   }
 
   // Elektrogeräte aus den TGA-Plänen: hervorgehobene (Stromkreis, Verteiler) immer auf allen sichtbaren
@@ -197,7 +234,14 @@ export class Overlay {
         if (v.istSichtbar(g.geschoss_id)) zeige(g, ' hervor');
       }
     }
-    const liste = z.geraete.get(z.aktivGeschoss)?.liste;
+    const liste = z.begehung ? null : z.geraete.get(z.aktivGeschoss)?.liste;
+    if (z.begehung && v.zeigtLeitungen(z.aktivGeschoss)) {
+      // Begehung: Geräte in der Nähe ohne Wand dazwischen (begehung.js), unabhängig vom Zoom
+      for (const g of z.begehung.sicht.geraete) {
+        if (hervor?.ids.has(g.id) || !z.ebeneAn(g.ebene)) continue;
+        zeige(g, hervor ? ' blass' : '');
+      }
+    }
     if (liste && v.zeigtLeitungen(z.aktivGeschoss)) {
       const alle = pxm >= GERAET_PX;
       for (const g of liste) {
@@ -208,7 +252,7 @@ export class Overlay {
         zeige(g, hervor ? ' blass' : '');
       }
     }
-    for (let i = n; i < this.geraetPool.length; i++) this.geraetPool[i].hidden = true;
+    for (let i = n; i < this.geraetPool.length; i++) if (!this.geraetPool[i].hidden) this.geraetPool[i].hidden = true;
   }
 
   _linien(positionen) {

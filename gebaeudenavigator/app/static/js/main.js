@@ -16,6 +16,7 @@ import { zeigeLastgang } from './lastgang.js';
 import { zeigeAnlagenUebersicht } from './anlagennetz.js';
 import { zeigeLegende, schliesseLegende } from './legende.js';
 import { Huelle } from './huelle.js';
+import { Begehung } from './begehung.js';
 
 // --- Zustand ------------------------------------------------------------------
 
@@ -91,6 +92,7 @@ const leitungenAn = (g) => !['gew:' + g, 'lt:' + g, 'lt:*'].some((k) => z.ebenen
 
 const viewer = new Viewer($('#leinwand'), () => overlay?.aktualisiere());
 let overlay = null;
+let begehung = null;       // Begehung (begehung.js), angelegt nach Panel und Overlay
 
 // --- App-Funktionen (vom Panel und der Verwaltung genutzt) -------------------
 
@@ -188,6 +190,7 @@ const app = {
     z.aktivGeschoss = id;
     speicher(`geschoss_${z.gebaeude.id}`, String(id));
     viewer.setzeAktiv(id);
+    begehung?.geschossGewechselt(id);
     zeichneGeschossLeiste();
     zeichneEbenen();
     zeigeLeer();
@@ -827,6 +830,68 @@ const app = {
     overlay?.aktualisiere();
   },
 
+  // --- Begehung ----------------------------------------------------------------------
+
+  // Start in einem Raum ({raum}), vor einem Bauteil ({bauteilId}) oder an der Bildmitte ({} = „hier“)
+  starteBegehung({ raum = null, bauteilId = null } = {}) {
+    if (z.aktion) app.beendeAktion();
+    const bauteil = bauteilId != null ? z.bauteile.get(bauteilId) : null;
+    if (bauteilId != null && !bauteil) { toast('Bauteil nicht gefunden.', 'fehler'); return; }
+    let gid = raum?.geschoss_id ?? bauteil?.geschoss_id ?? z.aktivGeschoss;
+    if (gid == null) { toast('Erst ein Geschoss anlegen.', 'fehler'); return; }
+    let x = raum?.x, y = raum?.y;
+    if (!raum && !bauteil) {
+      const t = viewer.steuerung.target;      // Bildmitte (2D wie 3D)
+      x = t.x; y = -t.z;
+    }
+    if (gid !== z.aktivGeschoss) app.waehleGeschoss(gid);
+    gid = z.aktivGeschoss;
+    panel.verstecke();
+    if (viewer.modus !== '3d') setzeModus('3d');
+    if (bauteil) begehung.startVorBauteil(bauteil); else begehung.start({ geschossId: gid, x, y });
+    zeigeModusKnopf('begehen');
+    zeichneGeschossLeiste();
+    overlay.aktualisiere();
+    ladeLeitungen();
+  },
+
+  beendeBegehung() {
+    if (!begehung?.aktiv) return;
+    begehung.ende();
+    zeigeModusKnopf('3d');
+    zeichneGeschossLeiste();
+    overlay.aktualisiere();
+    ladeLeitungen();
+  },
+
+  // Raum-Link (?raum=EG-208): Raum im gewählten Gebäude, sonst in allen Gebäuden suchen und dorthin wechseln
+  async begeheRaum(nummer) {
+    const gleich = (a, b) => a.replace(/\s+/g, '').toLowerCase() === b.replace(/\s+/g, '').toLowerCase();
+    let raum = z.raeume.find((r) => r.nummer === nummer) || z.raeume.find((r) => gleich(r.nummer, nummer));
+    if (!raum) {
+      let treffer;
+      try { treffer = await api.get(`/api/raeume/finde${api.qs({ nummer })}`); } catch (e) { fehler(e); return; }
+      if (!treffer.length) { toast(`Raum ${nummer} nicht gefunden.`, 'fehler'); return; }
+      const f = treffer[0];
+      if (f.gebaeude_id !== z.gebaeude.id) {
+        try { await app.wechsleGebaeude(f.gebaeude_id); } catch (e) { fehler(e); return; }
+      }
+      raum = z.raeume.find((r) => r.id === f.id) || f;
+    }
+    app.starteBegehung({ raum });
+  },
+
+  raumLink(nummer) {
+    const basis = qrBasis();
+    return `${basis}${basis.includes('?') ? '&' : '?'}raum=${encodeURIComponent(nummer)}`;
+  },
+
+  druckeRaumEtiketten(nummern, groesse) {
+    const cm = groesse || Number(speicher('etikett_cm')) || 4;
+    window.open(api.url(`/api/etiketten/raeume${api.qs({ gebaeude_id: z.gebaeude.id, nummern: nummern.join(','), groesse_cm: cm, basis: qrBasis() })}`),
+      '_blank', 'noopener');
+  },
+
   druckeEtiketten(kennungen, groesse) {
     const basis = qrBasis();
     const cm = groesse || Number(speicher('etikett_cm')) || 4;
@@ -838,6 +903,8 @@ const app = {
 
 const panel = new Panel(app);
 app.panel = panel;
+begehung = new Begehung(app);
+app.begehung = begehung;
 overlay = new Overlay(viewer, z, {
   beiMarker: (id) => {
     if (z.aktion?.art === 'strang') { app.strangTipp(id); return; }
@@ -930,6 +997,7 @@ function wendeEbenenAn() {
   viewer.setzeLeitungsFilter({ an: true, aus: mit('med:'), gewerkeAus, alle: z.leitungenAlle });
   $('#btn-ebenen').classList.toggle('angepasst', aus.size > 0 || z.optionen.andereBauteile || !z.filter.ausserBetrieb);
   zeichneEbenen();
+  begehung?.auffrischen();
   overlay?.aktualisiere();
   ladeLeitungen();
 }
@@ -964,6 +1032,7 @@ function ladeGeraete() {
             stand: st.stand,
             liste: d.geraete.map((r) => ({ ...Object.fromEntries(d.spalten.map((s, i) => [s, r[i]])), geschoss_id: g.id })),
           });
+          begehung?.auffrischen();
           overlay?.aktualisiere();
         } catch (e) { fehler(e); break; }
       }
@@ -1196,7 +1265,7 @@ const handyBreite = () => window.matchMedia('(max-width: 700px)').matches;
 let leisteAktiv = null;
 function zeichneGeschossLeiste() {
   const leiste = $('#geschoss-leiste');
-  const dreiD = viewer.modus === '3d';
+  const dreiD = viewer.modus === '3d' && !begehung?.aktiv;   // Begehung: immer nur das eigene Geschoss
   const anzahl = new Map();
   for (const b of z.bauteile.values()) anzahl.set(b.geschoss_id, (anzahl.get(b.geschoss_id) || 0) + 1);
   // oben im Haus = oben in der Liste
@@ -1288,12 +1357,19 @@ function zeigeLeer() {
 }
 
 function setzeModus(modus) {
+  // „Begehen“: erst fragen, wo es losgeht (die Ansicht 2D/3D bleibt bis zum Start)
+  if (modus === 'begehen') { if (!begehung.aktiv) begehung.zeigeStart(); return; }
+  if (begehung?.aktiv) app.beendeBegehung();
   speicher('modus', modus);
-  for (const b of document.querySelectorAll('#modus-wahl button')) b.classList.toggle('aktiv', b.dataset.modus === modus);
+  zeigeModusKnopf(modus);
   if (viewer.modus !== modus) viewer.setzeModus(modus);
   zeichneGeschossLeiste();
   overlay.aktualisiere();
   ladeLeitungen();
+}
+
+function zeigeModusKnopf(modus) {
+  for (const b of document.querySelectorAll('#modus-wahl button')) b.classList.toggle('aktiv', b.dataset.modus === modus);
 }
 
 // --- Geschosse in 3D: Stapel und Spreizung --------------------------------------
@@ -1528,6 +1604,13 @@ function naechsterRaum(geschossId, x, y, maxM = 12) {
 
 async function tippen(cx, cy) {
   const a = z.aktion;
+  if (!a && begehung.aktiv) {
+    // Begehung: Fassadenelement wie sonst, Boden antippen = hingehen
+    const i = viewer.elementBei(cx, cy);
+    if (i !== null) { app.zeigeFassadenelement(i); return; }
+    begehung.tippe(cx, cy);
+    return;
+  }
   if (!a) {
     // Übersicht „Leitungen nach Anlage“: Leitung angetippt → Anlage wählen
     if (z.netz?.art === 'anlagen' && z.netz.waehle) {
@@ -1601,6 +1684,27 @@ function deepLink() {
   return null;
 }
 
+// Raum-Link: ?raum=EG-208 startet die Begehung dort (Raum-Etikett); Parameter danach entfernen wie ?b=
+function raumLink() {
+  const quellen = [];
+  try { if (window.top !== window) quellen.push(window.top.location); } catch (_) { /* fremder Ursprung */ }
+  quellen.push(window.location);
+  for (const ort of quellen) {
+    const r = new URLSearchParams(ort.search).get('raum');
+    if (r && r.trim()) {
+      z.deepLink = { quelle: ort === window.location ? 'iframe' : 'haupt-url', wert: `raum=${r}` };
+      try {
+        const u = new URL(ort.href);
+        u.searchParams.delete('raum');
+        const h = ort === window.location ? window.history : window.top.history;
+        h.replaceState(h.state, '', u.pathname + u.search + u.hash);
+      } catch (_) { /* nicht schlimm */ }
+      return r.trim().slice(0, 40);
+    }
+  }
+  return null;
+}
+
 // --- Verdrahtung ------------------------------------------------------------------
 
 function verdrahte() {
@@ -1655,6 +1759,7 @@ function verdrahte() {
     if (!$('#ebenen').hidden) zeigeEbenenFenster(false);
     else if (handyBreite() && geschossListeOffen()) zeigeGeschossListe(false);
     else if (z.aktion) app.beendeAktion();
+    else if (begehung.aktiv && !e.target?.closest?.('input, textarea, select')) app.beendeBegehung();
   });
 }
 
@@ -1683,7 +1788,9 @@ async function start() {
     return;
   }
   const k = deepLink();
+  const raum = raumLink();
   if (k) app.zeigeKennung(k);
+  else if (raum) app.begeheRaum(raum);
 }
 
 start();

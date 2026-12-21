@@ -103,6 +103,22 @@ def _norm(text: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.combining(c))
 
 
+@router.get("/raeume/finde")
+def raum_finden(nummer: str):
+    """Räume mit genau dieser Nummer in allen Gebäuden (Raum-Link ``?raum=`` → Begehung, auch in einem anderen
+    Gebäude). Groß-/Kleinschreibung und Leerzeichen egal; gleiche Schreibweise zuerst."""
+    ziel = _norm(nummer).replace(" ", "")
+    if not ziel:
+        return []
+    with db.verbindung() as conn:
+        out = [dict(r) for r in conn.execute(
+            "SELECT r.id, g.gebaeude_id, r.geschoss_id, r.nummer, r.name, r.x, r.y FROM raeume r "
+            "JOIN geschosse g ON g.id = r.geschoss_id ORDER BY g.gebaeude_id, g.sortierung, r.id")
+            if _norm(r["nummer"]).replace(" ", "") == ziel]
+    out.sort(key=lambda r: r["nummer"] != nummer.strip())
+    return out
+
+
 @router.get("/suche")
 def suche(q: str, gebaeude_id: int | None = None, limit: int = 30):
     begriffe = [_norm(w) for w in q.split() if w.strip()]

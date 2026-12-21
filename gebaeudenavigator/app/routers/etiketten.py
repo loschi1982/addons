@@ -1,7 +1,7 @@
 """QR-Etiketten und Etiketten-Vorrat.
 
 Der QR-Code enthält einen Link (``<basis>?b=LH-0042``), damit die normale
-Handykamera das Bauteil direkt öffnet. Die Basis ist die URL des HA-Panels
+Handykamera das Bauteil direkt öffnet. Raum-Etiketten (``<basis>?raum=EG-208``) starten die Begehung im Raum. Die Basis ist die URL des HA-Panels
 (vom Browser ermittelt oder per Option ``qr_basis_url`` fest vorgegeben).
 
 Lesedistanz (übernommen aus ar-building-v2/admin/js/qr-tools.js): Handy-Kamera
@@ -37,6 +37,11 @@ def lesedistanz_cm(kante_cm: float, module: int) -> int:
 def qr_ziel(basis: str, k: str) -> str:
     trenner = "&" if "?" in basis else "?"
     return f"{basis}{trenner}b={quote(k)}"
+
+
+def qr_raum_ziel(basis: str, nummer: str) -> str:
+    trenner = "&" if "?" in basis else "?"
+    return f"{basis}{trenner}raum={quote(nummer, safe='')}"
 
 
 def _basis_pruefen(basis: str) -> str:
@@ -127,13 +132,50 @@ def etiketten(request: Request, kennungen: str, groesse_cm: float = 4.0, basis: 
             f'<div class="z2">{zeile2}</div></div></div>'
         )
 
+    return _druckseite(request, karten, b, groesse_cm)
+
+
+@router.get("/etiketten/raeume", response_class=HTMLResponse)
+def raum_etiketten(request: Request, gebaeude_id: int, nummern: str, groesse_cm: float = 4.0, basis: str = ""):
+    """Druckseite für Raum-Etiketten: der QR-Code startet die Begehung in diesem Raum (``?raum=``)."""
+    b = _basis_pruefen(basis)
+    if groesse_cm not in GROESSEN_CM:
+        raise HTTPException(422, "Ungültige Etikettengröße.")
+    liste = [n.strip() for n in nummern.split(",") if n.strip()]
+    if not liste or len(liste) > 500:
+        raise HTTPException(422, "1 bis 500 Raumnummern angeben.")
+    if any(not re.fullmatch(r"[A-Za-z0-9\-_./+]{1,40}", n) for n in liste):
+        raise HTTPException(422, "Ungültige Raumnummer.")
+    with db.verbindung() as conn:
+        infos = {}
+        for r in conn.execute(
+            "SELECT r.nummer, r.name, g.kurz AS geschoss FROM raeume r JOIN geschosse g ON g.id = r.geschoss_id "
+            "WHERE g.gebaeude_id=? ORDER BY g.sortierung, r.id", (gebaeude_id,),
+        ):
+            infos.setdefault(r["nummer"], r)
+    karten = []
+    for n in liste:
+        svg = segno.make_qr(qr_raum_ziel(b, n), error="m").svg_inline(border=4, omitsize=True, dark="#000", light="#fff")
+        info = infos.get(n)
+        zeile1 = html.escape(info["name"]) if info and info["name"] else "&nbsp;"
+        zeile2 = html.escape(f"Raum · {info['geschoss']} · Begehung starten") if info else "Raum · Begehung starten"
+        karten.append(
+            f'<div class="etikett"><div class="qr">{svg}</div><div class="text">'
+            f'<div class="kennung">{html.escape(n)}</div><div class="z1">{zeile1}</div>'
+            f'<div class="z2">{zeile2}</div></div></div>'
+        )
+    return _druckseite(request, karten, b, groesse_cm)
+
+
+def _druckseite(request: Request, karten: list[str], b: str, groesse_cm: float) -> HTMLResponse:
     ingress = request.headers.get("X-Ingress-Path", "").rstrip("/")
     nonce = getattr(request.state, "nonce", "")
     g = groesse_cm
+    anzahl = len(karten)
     seite = f"""<!doctype html>
 <html lang="de"><head><meta charset="utf-8">
 <base href="{html.escape(ingress)}/">
-<title>Etiketten ({len(liste)})</title>
+<title>Etiketten ({anzahl})</title>
 <style nonce="{nonce}">
   @page {{ margin: 8mm; }}
   body {{ font-family: Arial, Helvetica, sans-serif; margin: 0; color: #000; background: #fff; }}
@@ -150,7 +192,7 @@ def etiketten(request: Request, kennungen: str, groesse_cm: float = 4.0, basis: 
   .z2 {{ font-size: {max(g * 1.9, 6):.0f}pt; color: #333; margin-top: 0.5mm; overflow-wrap: anywhere; }}
   @media print {{ .hinweis {{ display: none; }} .etikett {{ border-color: #ccc; }} }}
 </style></head><body>
-<div class="hinweis">{len(liste)} Etikett(en), QR-Kante {g:g} cm. Ziel: {html.escape(b)}
+<div class="hinweis">{anzahl} Etikett(en), QR-Kante {g:g} cm. Ziel: {html.escape(b)}
 <button id="drucken" type="button">Drucken</button></div>
 <div class="bogen">{''.join(karten)}</div>
 <script nonce="{nonce}" src="static/{__version__}/js/druck.js"></script>

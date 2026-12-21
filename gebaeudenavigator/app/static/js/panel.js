@@ -188,6 +188,10 @@ export class Panel {
 
     const knoepfe = [
       el('button', { class: 'knopf', type: 'button', onclick: () => this.app.zeigeBauteil(b.id, { fliegen: true }) }, 'Im Plan zeigen'),
+      el('button', {
+        class: 'knopf', type: 'button', title: 'Begehung 1,5 m vor diesem Bauteil beginnen, Blick darauf',
+        onclick: () => this.app.starteBegehung({ bauteilId: b.id }),
+      }, 'Von hier begehen'),
       el('button', { class: 'knopf kette', type: 'button', onclick: () => this.zeigeKette('auf') }, 'Was sperrt das ab?'),
       el('button', { class: 'knopf kette', type: 'button', onclick: () => this.zeigeKette('ab') }, 'Was hängt dran?'),
       this.z.geschosse.some((g) => g.tga?.length) ? el('button', {
@@ -600,8 +604,21 @@ export class Panel {
         el('div', {}, el('div', { class: 'kennung-gross', text: raum.nummer }), el('div', { class: 'unterzeile', text: g?.name || '' }))),
       el('h2', { text: raum.name || 'Raum' }),
       raum.flaeche ? el('p', { class: 'hinweistext', text: `Fläche laut Plan: ${zahl(raum.flaeche)} m²` }) : null,
+      el('div', { class: 'knoepfe' },
+        el('button', {
+          class: 'knopf primaer', type: 'button', title: 'Begehung in diesem Raum beginnen',
+          onclick: () => this.app.starteBegehung({ raum }),
+        }, 'Hier begehen'),
+        el('button', {
+          class: 'knopf', type: 'button', title: 'Link, der die Begehung in diesem Raum startet',
+          onclick: () => kopiere(this.app.raumLink(raum.nummer)),
+        }, 'Link kopieren'),
+        el('button', {
+          class: 'knopf', type: 'button', title: 'Etikett mit QR-Code für die Tür – startet die Begehung in diesem Raum',
+          onclick: () => this.app.druckeRaumEtiketten([raum.nummer]),
+        }, 'QR-Etikett')),
       this.darf ? el('div', { class: 'knoepfe' }, el('button', {
-        class: 'knopf primaer', type: 'button', onclick: () => this.app.starteSetzen({ raum: raum.nummer }),
+        class: 'knopf', type: 'button', onclick: () => this.app.starteSetzen({ raum: raum.nummer }),
       }, '+ Bauteil in diesem Raum')) : null,
       el('h3', { text: `Bauteile im Raum (${liste.length})` }),
       liste.length ? el('ul', { class: 'liste' }, liste.map((b) => this.bauteilZeile(b)))
@@ -1040,4 +1057,22 @@ function beschreibeDetails(d) {
     if (v && typeof v === 'object') return `${k}: ${beschreibeDetails(v)}`;
     return `${k}: ${v}`;
   }).join('; ');
+}
+
+// Text in die Zwischenablage (im HA-Panel ist die Clipboard-API manchmal gesperrt → Rückfall über ein Textfeld)
+async function kopiere(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Link kopiert.');
+    return;
+  } catch (_) { /* Rückfall */ }
+  const feld = el('textarea', { readonly: true, style: { position: 'fixed', left: '-9999px' } });
+  feld.value = text;
+  document.body.append(feld);
+  feld.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+  feld.remove();
+  if (ok) toast('Link kopiert.');
+  else window.prompt('Link zum Kopieren:', text);
 }

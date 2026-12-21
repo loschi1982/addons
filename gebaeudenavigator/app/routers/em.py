@@ -297,6 +297,37 @@ def zaehler(bauteil_id: int):
     }
 
 
+@router.get("/kurz/{bauteil_id}")
+def zaehler_kurz(bauteil_id: int):
+    """Wenige Werte für die Begehung (Zähler in Sichtweite): EM-Zähler, 13 Monate mit Vorjahr, 12-Monats-Verbrauch.
+    Ohne Grundlast (Stundenwerte), Netz und Unterzähler – kommt meist aus dem Zwischenspeicher. Zähler ohne EM-Feld
+    bzw. ohne Treffer im EM: ``em`` null + ``grund`` (kein 404 – die Begehung fragt jeden Zähler in Sichtweite)."""
+    with db.verbindung() as conn:
+        row = conn.execute("SELECT felder FROM bauteile WHERE id=?", (bauteil_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Bauteil nicht gefunden.")
+    wert = (json.loads(row["felder"] or "{}") or {}).get(em.FELD)
+    if not wert:
+        return {"bauteil_id": bauteil_id, "em": None, "grund": "Am Bauteil ist kein EM-Zähler eingetragen."}
+    m = em.zuordnen(str(wert), _liste())
+    if m is None:
+        return {"bauteil_id": bauteil_id, "em": None, "grund": f"Im Energiemanager gibt es keinen Zähler „{wert}“."}
+    try:
+        monate = em.monatswerte([m["id"]])
+    except em.EmFehler as ex:
+        raise HTTPException(502, str(ex)) from None
+    heute = date.today()
+    w = monate.get(m["id"], {})
+    reihe = []
+    for i in range(12, -1, -1):
+        mon = em.monatsanfang(heute, i).isoformat()[:7]
+        reihe.append({"monat": mon, "wert": w.get(mon), "vorjahr": w.get(em.monatsanfang(heute, i + 12).isoformat()[:7]),
+                      "laufend": i == 0})
+    kz = em.kennzahlen(m["id"], monate, [])
+    return {"bauteil_id": bauteil_id, "em": _kurz(m), "monate": reihe,
+            **{k: kz[k] for k in ("j12", "vj12", "aenderung", "daten_bis", "zeitraum")}}
+
+
 @router.get("/lastgang")
 def lastgang(em_id: str = Query(..., min_length=1, max_length=64), gebaeude_id: int | None = None):
     """Lastgang eines EM-Zählers (auch ohne Bauteil): Tageswerte, Stundenmatrix (base64 float32,

@@ -74,6 +74,12 @@ def kopie(art: str, jetzt: datetime | None = None) -> Path:
     """Kopie der laufenden Datenbank anlegen (``hand``, ``vor-ruecksetzen``), danach aufräumen."""
     ort = ortszeit(jetzt)
     ziel = ordner() / (f"nacht-{ort:%Y-%m-%d}.db" if art == "nacht" else f"{art}-{ort:%Y%m%d-%H%M%S}.db")
+    # zwei Kopien in derselben Sekunde: nie überschreiben – sonst schrieb „Zurücksetzen auf vor-ruecksetzen-X“ erst
+    # den jetzigen Stand nach X und spielte dann genau diesen zurück (die Kopie davor war verloren)
+    n = 2
+    while art != "nacht" and ziel.exists():
+        ziel = ziel.with_name(f"{art}-{ort:%Y%m%d-%H%M%S}-{n}.db")
+        n += 1
     conn = db._verbinde()
     try:
         kopiere(conn, ziel)

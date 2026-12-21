@@ -685,3 +685,93 @@ nav.pfad { color: var(--grau); font-size: 13px; margin: -4px 0 6px; }
 .lg-tabelle-fenster { max-height: 360px; overflow: auto; }
 .liste.kompakt li .knopf.klein { margin-left: 6px; flex: none; }
 .zs-karte + .zs-karte { margin-left: 2px; }
+
+/* Begehung ----------------------------------------------------------------- */
+/* HUD über der Bühne; leere Flächen lassen Ziehen/Tippen zur Leinwand durch */
+#begehung { position: absolute; inset: 0; z-index: 12; pointer-events: none; }
+#begehung > * { pointer-events: auto; }
+.bg-kopf {
+  position: absolute; top: 8px; left: 8px; right: calc(8px + var(--verdeckt-rechts, 0px));
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; pointer-events: none;
+}
+.bg-kopf > * { pointer-events: auto; }
+.bg-ort {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0;
+  background: rgba(16, 42, 67, .88); color: #fff; border-radius: 10px; padding: 6px 12px; box-shadow: var(--schatten);
+}
+.bg-ort strong { font: 700 16px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.bg-ort .bg-raumname { font-weight: 600; }
+.bg-ort .bg-geschossname { opacity: .85; font-size: 13px; }
+.bg-knoepfe { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+.bg-knoepfe > button, .bg-paar button {
+  border: 1px solid var(--rand); background: #fff; border-radius: 8px; padding: 6px 10px; font-weight: 600;
+  box-shadow: 0 1px 4px rgba(16, 24, 40, .18); min-height: 36px;
+}
+.bg-knoepfe .segment { box-shadow: 0 1px 4px rgba(16, 24, 40, .18); }
+.bg-knoepfe .segment button { padding: 6px 12px; min-height: 34px; }
+.bg-paar { display: inline-flex; gap: 4px; }
+.bg-paar button { width: 40px; padding: 6px 0; }
+.bg-paar button:disabled { opacity: .45; cursor: default; }
+.bg-wand.aktiv { background: var(--warn-hell); border-color: var(--warn); color: var(--warn); }
+.bg-ende { color: var(--primaer); }
+.bg-karte {
+  position: absolute; right: calc(12px + var(--verdeckt-rechts, 0px)); bottom: calc(12px + env(safe-area-inset-bottom));
+  width: 190px; height: 190px; border-radius: 12px; border: 1px solid var(--rand); box-shadow: var(--schatten);
+  background: #fff; cursor: crosshair;
+}
+.bg-stick {
+  position: absolute; left: 16px; bottom: calc(18px + env(safe-area-inset-bottom)); width: 112px; height: 112px;
+  border-radius: 50%; background: rgba(16, 42, 67, .18); border: 2px solid rgba(255, 255, 255, .7);
+  touch-action: none; display: flex; align-items: center; justify-content: center;
+}
+.bg-stick-knopf {
+  width: 48px; height: 48px; border-radius: 50%; background: rgba(27, 94, 123, .85); border: 2px solid #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .3); pointer-events: none;
+}
+.bg-hilfe {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom));
+  max-width: min(640px, calc(100% - 240px)); background: rgba(16, 42, 67, .85); color: #fff; border-radius: 10px;
+  padding: 6px 12px; font-size: 13px; text-align: center; transition: opacity .6s; pointer-events: none !important;
+}
+.bg-hilfe.weg { opacity: 0; }
+/* Raumschild in der Begehung: kleines Schild statt Plan-Beschriftung */
+.raum-label.schild {
+  background: rgba(255, 255, 255, .92); border: 1px solid #b8c2cc; border-radius: 4px; padding: 1px 6px;
+  text-shadow: none; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); font-size: 12px;
+}
+body.begehung .fab { display: none; }
+/* Zählerkarten an den Zähler-Pins */
+#overlay-begehung { position: absolute; inset: 0; }
+.bg-zaehler {
+  position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; text-align: left;
+  width: 212px; padding: 8px 10px 6px; border-radius: 10px; border: 1px solid var(--rand); background: rgba(255, 255, 255, .96);
+  box-shadow: var(--schatten); font: 12px/1.35 system-ui, sans-serif; color: var(--text); will-change: transform;
+}
+.bg-zaehler:hover { border-color: var(--primaer); }
+.bz-kopf { display: flex; flex-direction: column; margin-bottom: 2px; }
+.bz-kopf strong { font: 700 12px/1.3 ui-monospace, "Cascadia Mono", Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bz-kopf span { color: var(--grau); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bz-em { color: var(--grau); font-size: 11px; }
+.bz-wert { display: flex; flex-wrap: wrap; gap: 0 8px; font-weight: 600; margin: 2px 0 4px; }
+.bz-aenderung { font-weight: 500; color: var(--grau); }
+.bz-aenderung.mehr { color: var(--warn); }
+.bz-kurve { display: block; width: 188px; height: 44px; }
+.bz-legende { display: flex; align-items: center; gap: 4px; color: var(--grau); font-size: 11px; min-height: 16px; white-space: nowrap; overflow: hidden; }
+.bz-legende.wert { display: block; white-space: normal; color: var(--text); }
+.bz-legende.wert strong { font-weight: 600; }
+.bz-legende i { display: inline-block; width: 14px; height: 0; border-top: 2px solid #1b5e7b; margin-left: 4px; }
+.bz-legende i:first-child { margin-left: 0; }
+.bz-legende i.l-vj { border-top: 2px dashed #8a94a0; }
+.bz-leer { color: var(--grau); }
+.bg-suche { width: 100%; padding: 9px 12px; border: 1px solid var(--rand); border-radius: 10px; margin: 6px 0; }
+.bg-bedienung { margin: 0; padding-left: 18px; color: var(--grau); font-size: 13px; }
+@media (max-width: 700px) {
+  .bg-kopf { right: 8px; }
+  .bg-ort strong { font-size: 14px; }
+  .bg-knoepfe { margin-left: 0; }
+  .bg-knoepfe > button, .bg-paar button { padding: 5px 8px; }
+  .bg-karte { width: 116px; height: 116px; top: 104px; bottom: auto; right: 8px; }
+  .bg-hilfe { max-width: calc(100% - 150px); left: auto; right: 8px; transform: none; bottom: calc(18px + env(safe-area-inset-bottom)); }
+  .bg-zaehler { width: 176px; }
+  .bz-kurve { width: 154px; height: 40px; }
+}

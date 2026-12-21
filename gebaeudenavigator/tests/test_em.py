@@ -606,3 +606,31 @@ def test_lastgang_fehler_und_nicht_eingerichtet(client, em_server, monkeypatch):
     assert client.get("/api/em/lastgang", params={"em_id": M2}).status_code == 502 and len(FakeEm.anfragen) == n
     monkeypatch.delenv("GN_EM_URL")
     assert client.get("/api/em/lastgang", params={"em_id": M2}).status_code == 409
+
+
+def test_kurz_fuer_begehung(client, em_server):
+    """Zähler in Sichtweite: 13 Monate mit Vorjahr und 12-Monats-Verbrauch, nur Monatswerte (keine Stundenwerte)."""
+    gid, (haupt, ohne_em) = _zaehler_anlegen(client, [("Hauptzähler", "X01001-ANL001TEI001ZZZ101"), ("Fremd", "GIBT-ES-NICHT")])
+    zeitreihen = lambda: sum(1 for a in FakeEm.anfragen if a == "/api/v1/analytics/timeseries")
+    r = client.get(f"/api/em/kurz/{haupt}")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["bauteil_id"] == haupt and d["em"]["id"] == M1 and d["em"]["einheit"] == "m³"
+    assert len(d["monate"]) == 13 and d["monate"][-1]["laufend"] and not any(m["laufend"] for m in d["monate"][:-1])
+    monate = [m["monat"] for m in d["monate"]]
+    assert monate == sorted(monate) and len(set(monate)) == 13
+    assert all(m["wert"] is not None and m["vorjahr"] is not None for m in d["monate"])
+    assert d["j12"] > d["vj12"] and d["aenderung"] == pytest.approx((d["j12"] - d["vj12"]) / d["vj12"] * 100, abs=0.1)
+    assert zeitreihen() == 1                                  # eine Monatsanfrage, kein Lastgang/keine Grundlast
+    assert client.get(f"/api/em/kurz/{haupt}").json() == d and zeitreihen() == 1   # Zwischenspeicher
+    fremd = client.get(f"/api/em/kurz/{ohne_em}").json()                 # kein 404: Begehung fragt jeden Zähler
+    assert fremd["em"] is None and "GIBT-ES-NICHT" in fremd["grund"]
+    assert client.get("/api/em/kurz/999999").status_code == 404
+    g = client.get(f"/api/bauteile/{haupt}").json()["geschoss_id"]
+    leer = client.post("/api/bauteile", json={"name": "Ohne Feld", "typ_id": 1, "geschoss_id": g, "x": 0, "y": 0,
+                                              "zugang": "frei"}).json()["id"]
+    assert client.get(f"/api/em/kurz/{leer}").json()["em"] is None
+    FakeEm.kaputt = True
+    from app import em
+    em.leere_zwischenspeicher()
+    assert client.get(f"/api/em/kurz/{haupt}").status_code == 502

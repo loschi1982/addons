@@ -669,6 +669,8 @@ Unter jedem Eintrag steht, woran er erkannt wurde:
   solches Etikett gescannt, legt man das Bauteil direkt vor Ort an.
 - Scannen mit der normalen Handykamera öffnet das Bauteil in Home Assistant; in der App
   geht es auch über das **QR-Symbol** oben.
+- **Raum-Etiketten**: in der Raumkarte **QR-Etikett** – der Code startet die Begehung in diesem Raum
+  (siehe *Begehung*).
 - Vor dem großen Druck einmal testen: Etikett drucken, mit dem Handy scannen und in
   **Verwaltung → Diagnose** nachsehen, ob die Kennung angekommen ist.
 
@@ -706,6 +708,54 @@ Unter jedem Eintrag steht, woran er erkannt wurde:
   **⤢** passt ein. Am PC lässt sich das Fenster am Kopf verschieben und unten rechts in der
   Größe ändern, am Handy füllt es den Bildschirm. Steht die Legende im Papierbereich der
   Zeichnung (Modellbereich fast leer), wird das größte Layout gezeigt.
+
+## Begehung
+Durchs Gebäude gehen wie bei einem Rundgang – in einem beliebigen Raum beginnen, nicht an einem
+festen Standort. Gezeigt wird nur das Geschoss, in dem man steht (Wände, Grundriss auf dem Boden,
+Leitungen in ihrer Höhe). Alle Türen sind offen: in den Plänen sind Türen Lücken in der Wand,
+gestoppt wird man nur von Wänden.
+
+**Einstieg**
+- **Begehen** neben 2D/3D öffnet *Wo beginnen?*: Raumnummer oder -name eintippen (Treffer im
+  aktuellen Geschoss zuerst, Enter nimmt den ersten) oder **Hier beginnen** (Bildmitte).
+- In der **Raumkarte**: **Hier begehen**, **Link kopieren** (Link der Form `…?raum=EG-101`, öffnet die
+  Begehung direkt in diesem Raum – auch aus einem anderen Gebäude) und **QR-Etikett** (Druckseite
+  mit QR-Code auf diesen Link, Größe wie bei den Bauteil-Etiketten). Ein Raum-Etikett an der Tür
+  startet den Rundgang dort mit der Handykamera.
+- In der **Bauteilkarte**: **Von hier begehen** – man steht 1,5 m davor und schaut darauf.
+
+**Gehen**
+- PC: **W/S** bzw. **↑/↓** vor und zurück, **A/D** seitwärts, **←/→** drehen, **Q/E** ebenfalls drehen,
+  **Umschalt** schneller. Bild ziehen = umsehen (auch nach oben und unten).
+- Handy: **Joystick** unten links (weit ausgelenkt = schneller), auf dem Bild ziehen = umsehen.
+- Boden antippen: man geht dorthin, bis zur nächsten Wand. Die **Minikarte** (Norden oben, etwa
+  30 m Ausschnitt, Blickrichtung als Fächer) antippen: man springt an die Stelle.
+- **Durch Wände** für Stellen, an denen der Plan keine Öffnung hat (z. B. Tür als Linie gezeichnet).
+  Beim Ausschalten rückt man auf die nächste freie Stelle.
+
+**Ansicht**: **Ich** (Augenhöhe 1,63 m) oder **Figur** (Figur 1,75 m, Kamera dahinter; steht hinter ihr
+eine Wand, rückt die Kamera näher und die Figur wird durchsichtig). Taste **V** schaltet um, der Browser
+merkt sich die Wahl.
+
+**Geschoss**: **▼ ▲** oder die Geschossleiste (am PC auch **Bild ↑/↓**). Man bleibt an derselben
+Stelle; steht dort eine Wand, geht es zur nächsten freien Stelle (bis 3 m). Geschosse ohne Grundriss
+lassen sich begehen, aber ohne Wände.
+
+**Was man sieht**
+- Oben links der Raum, in dem man steht (nächster Raumstempel bis 12 m ohne Wand dazwischen).
+- **Bauteile** im aktuellen Geschoss bis 25 m, nicht hinter Wänden – höchstens die 150 nächsten,
+  die Kennung an den 30 nächsten bis 8 m, weiter entfernte kleiner. Antippen öffnet die Karte.
+- **Raumschilder** (Nummer und Name in 2,2 m Höhe) für Räume in Sichtweite bis 15 m.
+- **Elektrogeräte** (Ringe) bis 6 m.
+- **Zähler** im Bild bis 12 m (am PC die drei, am Handy die zwei nächsten) bekommen eine kleine Karte:
+  EM-Zähler, Verbrauch der letzten 12 Monate, Änderung zum Vorjahr und eine Kurve über 13 Monate
+  (kräftig: aktuell, grau gestrichelt: Vorjahr; der laufende Monat gepunktet). Über die Kurve fahren
+  zeigt den Wert des Monats. Antippen öffnet die Zählerkarte mit Lastgang. Ohne EM-Zähler am Bauteil
+  steht dort „keine EM-Werte“.
+- **Ebenen** wirken wie sonst: Gewerke, Bauteile, Leitungen, Räume, Geräte. *Wände* aus blendet sie
+  nur aus – anstoßen kann man trotzdem (dafür **Durch Wände**).
+
+**Beenden**: Knopf **Beenden** oder **Esc** – zurück in 3D mit dem letzten Standort in der Bildmitte.
 
 ## Gewerke
 Jedes Bauteil gehört zu einem Gewerk – danach richten sich die Ebenen. Es ergibt sich

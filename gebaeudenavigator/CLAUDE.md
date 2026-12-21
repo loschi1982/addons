@@ -48,7 +48,8 @@ gebaeudenavigator/
 │   │                  # koten (Höhenkoten), geraete (Elektrogeräte), geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz, legende (Unterprozesse)
 │   ├── routers/       # system stamm plaene legenden hoehen geraete huelle bauteile szene etiketten aks netz em anlagennamen sicherung
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
-│                      #   panel,anlagen,anlagennetz,schema,verwaltung,scanner,foto,druck,em,zaehlerschema,lastgang,legende,huelle}.js vendor/
+│                      #   panel,anlagen,anlagennetz,schema,verwaltung,scanner,foto,druck,em,zaehlerschema,lastgang,legende,huelle,
+#                      #   begehung}.js vendor/
 └── tests/             # conftest baut synthetische DXF (UTM-Versatz, Bulges, Blöcke, Raumstempel, XREF)
 ```
 
@@ -807,7 +808,8 @@ gebaeudenavigator/
 43. **Kopien der Datenbank** (0.28.0, keine Migration, Rico: Bedienfehler ohne Wiederherstellung der ganzen VM rückgängig
     machen). `sicherung.py`: Kopie mit der Backup-API von SQLite in eine `.tmp`, `journal_mode = DELETE` (eine Datei),
     `quick_check`, erst dann `os.replace` auf den Namen. Arten und Anzahl (`BEHALTEN`, neueste nach mtime): `nacht-JJJJ-MM-TT`
-    7, `hand-…` 3, `vor-migration-…` 3, `vor-ruecksetzen-…` 3; `aufraeumen` bei jedem Start (`db.init_db`) und nach jeder
+    7, `hand-…` 3, `vor-migration-…` 3, `vor-ruecksetzen-…` 3 (zweite Kopie derselben Sekunde `…-2`, seit 0.29.0 –
+    vorher überschrieb das Zurücksetzen auf eine eben entstandene `vor-ruecksetzen`-Kopie genau diese); `aufraeumen` bei jedem Start (`db.init_db`) und nach jeder
     Kopie, halbe Kopien > 1 h weg, fremde Dateien bleiben. **Nachts**: Thread prüft alle 10 min (erste Prüfung 5 min nach dem
     Start), fällig ab 3 Uhr **Ortszeit** (`lastgang.utc_versatz`, kein tzdata), wenn die Kopie des Tages fehlt – war das
     Add-on nachts aus, kommt sie beim nächsten Prüfen. Thread endet, wenn der Datenordner wechselt (Tests).
@@ -821,6 +823,36 @@ gebaeudenavigator/
     Zurücksetzen bekommt ein neuer Plan die Nummer eines verwaisten Ordners → Upload leert den Ordner zuerst.
     Liste liest Kopien mit `mode=ro&immutable=1` (Schema, Bauteile, letzte Bauteil-Änderung). Download als
     `application/octet-stream` + `attachment`. Verwaltung → Diagnose → „Kopien der Datenbank“ (nur Bearbeiter).
+
+44. **Begehung** (0.29.0, keine Migration, Rico: Gebäude virtuell begehen, Start in jedem Raum über die Nummer, Ebenen
+    schaltbar, Zähler in Sichtweite mit Kurve, alle Türen offen, Ich-Ansicht ↔ Figur 1,75 m; Wahl: ▲▼-Knöpfe, 13 Monate +
+    Vorjahr, Minikarte/Raumschilder/Start per Link+QR). **Befund** (EPH OG07, LH EG, je 12 Türen): Türen sind schon
+    **Lücken in den Wand-Segmenten**, Türblätter/Aufschläge nur Planlinien → Hindernis = nur Rolle `wand`, an den Daten
+    ändert sich nichts. Räume haben nur Stempelpunkte (keine Umrisse).
+    `begehung.js`: **Raster** je Geschoss aus `viewer.wandSegmente` (die schon gebauten Wand-Strecken, `e.wandSeg`):
+    1-m-Zellen → Segment-Ids (CSR, Zeilenstreifen genau gerastert), gebaut beim ersten Gebrauch, Stand = Plan-Hash +
+    Zuschnitt. Kollision Radius 0,25 m, Teilschritte ≤ 0,1 m, dreimal Herausschieben entlang der Normalen (gleitet an
+    der Wand). Sicht = keine Wand zwischen Standort und Ziel in der Draufsicht (`sieht`, `KULANZ_M` 0,3 m am Ziel – Pins
+    an der Wand). `freierPunkt` Spirale bis 3 m, Startblick = längster freier Strahl aus 16. Kamera Ich 1,63 m, fov 70,
+    near 0,05; Figur 2,8 m dahinter/0,6 m höher, Wand dahinter → näher (min 0,3 m), Figur unter 1,2 m halb durchsichtig.
+    `viewer.setzeBegehung` merkt fov/near/far/OrbitControls, nur aktives Geschoss, Spreizung 0, Einpassen/Hinfliegen aus,
+    `pixelJeMeter` fest 60. Eigene rAF-Schleife fordert Bilder nur bei Bewegung an.
+    **Sicht-Abfrage** alle 200 ms (nicht je Bild): Pins ≤ 25 m ohne Wand dazwischen, nur Filter-sichtbare, höchstens
+    `MAX_PINS` 150 nach Abstand, Etikett an 30 ≤ 8 m, > 12 m kleiner (`scale(.72)`) – in einer Technikzentrale waren es
+    sonst 270 Pins und 70 Etiketten; Räume ≤ 15 m (12), Geräte ≤ 6 m (80, nur eingeschaltete Ebenen), Zähler im Bild ≤ 12 m
+    (3, Handy 2). **Overlay**: in der Begehung nur Kandidaten anfassen (`gezeigt` ∪ Sicht ∪ Auswahl) und `hidden` nur bei
+    Änderung schreiben – vorher liefen je Bild alle ~15 800 Marker durch (240–380 ms je Bild, jetzt 0,1–2 ms). Zählerkarten:
+    bauen und messen **vor** dem Schreiben der Pins (`bereiteKartenVor`), sonst erzwingt `offsetHeight` ein Layout über alle
+    Pins; Platz rechts/links über/unter dem Pin, an Kopfleiste/Minikarte (`_hudFlaechen`, gemessen mit der Sicht-Abfrage
+    und im Stand alle 0,5 s – die Minikarte rückt, wenn das Panel zugeht) und anderen Karten vorbei. Im Testbrowser
+    (Software-Grafik) bleiben Ausreißer bis ~200 ms in `UpdateLayoutTree` – ohne 3D-Zeichnen max. 46 ms, also Grafik.
+    **Server**: `GET /api/em/kurz/{bauteil}` (13 Monate wert/vorjahr/laufend + Kennzahlen, aus `em.monatswerte`
+    zwischengespeichert, ohne Grundlast/Netz/Unterzähler); Bauteil ohne EM-Feld oder ohne Treffer → 200 mit `em: null` +
+    `grund` (kein 404, sonst rote Konsole bei jedem Zähler ohne EM); EM-Fehler 502. `GET /api/raeume/finde?nummer=`
+    (alle Gebäude, wie die Suche normalisiert, ohne Leerzeichen, genaue Schreibweise zuerst). `GET /api/etiketten/raeume`
+    (Druckseite wie Bauteil-Etiketten, gemeinsam `_druckseite`; QR auf `qr_raum_ziel` = `<basis>?raum=<nummer>`).
+    **Raum-Link** `?raum=` liest `main.js` wie `?b=` aus `window.top.location` (entfernt ihn, `z.deepLink`), Start nach
+    der Szene: Raum im eigenen Gebäude, sonst `/api/raeume/finde` + `wechsleGebaeude`.
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -962,4 +994,6 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
       Anlagen-Übersicht danach 0,6 s; Daten 3,6 GB (Original-DWG 2,3 GB, Rohdaten 0,95 GB, Beiwerk 0,1 GB, DB 42 MB)
 - [x] 0.28.0 Kopien der Datenbank jede Nacht (7 Tage), von Hand, Herunterladen, Zurücksetzen im Betrieb (mit Kopie davor);
       alte Migrationskopien bei jedem Start aufgeräumt
+- [x] 0.29.0 Begehung (Ich/Figur, Kollision nur an Wänden, Start im Raum per Suche/Karte/Link/QR, Zähler mit Kurve,
+      Minikarte, Raumschilder); lokal mit von HA geholten Grundrissen + Fake-EM geprüft (PC + Handy)
 - [ ] Danach: HA-Live-Werte, Offline

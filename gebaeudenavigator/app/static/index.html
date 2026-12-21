@@ -45,6 +45,7 @@
       <div class="segment" id="modus-wahl" role="group" aria-label="Ansicht">
         <button type="button" data-modus="2d">2D</button>
         <button type="button" data-modus="3d">3D</button>
+        <button type="button" data-modus="begehen" title="Durchs Gebäude gehen – Ich-Ansicht oder Figur">Begehen</button>
       </div>
       <button id="btn-ebenen" class="ebenen-knopf" type="button" aria-expanded="false" aria-controls="ebenen"
               title="Ebenen: Gebäude und Gewerke (Leitungen, Bauteile) ein-/ausblenden">
@@ -62,7 +63,9 @@
       <svg id="overlay-linien" aria-hidden="true"></svg>
       <div id="overlay-raeume"></div>
       <div id="overlay-marker"></div>
+      <div id="overlay-begehung"></div>
     </div>
+    <div id="begehung" hidden></div>
     <div id="ebenen" class="ebenen-pop" role="dialog" aria-label="Ebenen" hidden></div>
     <div id="hinweis" hidden></div>
     <div id="leer" class="leer" hidden></div>

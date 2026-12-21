@@ -8,7 +8,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from app import auslastung, db, sicherung
+from app import anlagennetz, auslastung, db, sicherung
 from app.config import get_settings
 
 from conftest import warte_auf_plan
@@ -51,6 +51,14 @@ def test_kopie_ist_eine_gepruefte_datei_und_alte_werden_aufgeraeumt(client):
     finally:
         conn.close()
 
+
+
+def test_zwei_kopien_in_derselben_sekunde(client):
+    a = sicherung.kopie("vor-ruecksetzen", _utc(2026, 12, 21, 10, 0, 0))
+    b = sicherung.kopie("vor-ruecksetzen", _utc(2026, 12, 21, 10, 0, 0))
+    assert a != b and a.exists() and b.exists() and b.name.endswith("-2.db")
+    assert sicherung.NAME.match(b.name)
+    assert sicherung.kopie("nacht", _utc(2026, 12, 21, 4)) == sicherung.kopie("nacht", _utc(2026, 12, 21, 4))
 
 def test_nacht_ab_drei_uhr_ortszeit(client):
     assert sicherung.nacht_faellig(_utc(2026, 12, 21, 1, 30)) is None          # 02:30 Winterzeit
@@ -97,7 +105,10 @@ def test_liste_kopie_von_hand_und_herunterladen(client):
         assert client.post(f"/api/sicherung/{falsch}/zuruecksetzen").status_code == 404
 
 
-def test_zuruecksetzen_und_rueckgaengig(client):
+def test_zuruecksetzen_und_rueckgaengig(client, monkeypatch):
+    # Vorrechnen nur zählen: der 5-s-Zeitgeber belegte bei langsamem Lauf die Warteschlange vor dem zweiten Zurücksetzen (409)
+    vorrechnen = []
+    monkeypatch.setattr(anlagennetz, "plane_vorrechnen", lambda verzoegerung=None: vorrechnen.append(verzoegerung))
     g = _geschoss(client)
     a = _bauteil(client, g["id"], name="Schieber alt")
     kopie = client.post("/api/sicherung").json()["name"]
@@ -125,6 +136,7 @@ def test_zuruecksetzen_und_rueckgaengig(client):
     assert client.post(f"/api/sicherung/{erg['sicherung']}/zuruecksetzen").status_code == 200
     assert client.get(f"/api/bauteile/{a['id']}").json()["name"] == "Schieber neu"
     assert client.get(f"/api/bauteile/{b['id']}").json()["name"] == "danach gesetzt"
+    assert vorrechnen == [5.0, 5.0]
 
 
 def test_zuruecksetzen_abgelehnt(client):

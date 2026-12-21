@@ -15,6 +15,8 @@
 // (Plan-Ebenen, Geräte, Pins: bodenHoehe).
 // Ebenen (Fenster „Ebenen“): Gebäude (Wände, Grundriss, Details) und Leitungen je Gewerk/Medium
 // lassen sich einzeln ausblenden (setzeGebaeudeEbenen, setzeLeitungsFilter).
+// Begehung (setzeBegehung, begehung.js): Ich-Ansicht bzw. Figur, nur das aktive Geschoss, Kamera von außen gesetzt
+// (OrbitControls aus); die Wand-Segmente (wandSegmente) dienen dort als Hindernis.
 // Gerendert wird nur bei Änderungen (Akku am Handy).
 
 import * as THREE from 'three';
@@ -43,6 +45,9 @@ export const NETZ_STIL = {
 };
 const HOEHE_NETZ = 0.05;       // 2D: über den Leitungen
 const DECKKRAFT_LEITUNG_NETZ = 0.25;   // übrige Leitungen, solange ein Netzbereich gezeigt wird
+// Begehung: Blickwinkel und Sichtweite wie ein Mensch im Raum; Pixel je Meter fest (Schwellen im Overlay)
+const BEGEHUNG = { fov: 70, near: 0.05, far: 800, pxm: 60 };
+const FIGUR = { hoehe: 1.75, kopf: 0.13, rumpf: 0.19, farbe: 0x1b5e7b, kopfFarbe: 0x9fc3d4, keil: 0xff6d00 };
 
 export class Viewer {
   constructor(canvas, beiRender) {
@@ -83,6 +88,8 @@ export class Viewer {
     this._verdecktAnim = null;
     this.dach = null;                      // Huelle (huelle.js) – Dachfläche für Geschosse `auf_dach`
     this.huelleObj = null;                 // three-Objekte der Außenhaut
+    this.begehen = null;                   // Begehung: gemerkte Kamera (fov, near, far) – sonst null
+    this.figur = null;                     // three-Gruppe der Figur (1,75 m)
     this.renderer.localClippingEnabled = true;
     this._schnitt = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6);   // schneidet die Hülle oben ab
 
@@ -181,7 +188,7 @@ export class Viewer {
     this.spreizung = Math.max(0, Number(spreizung) || 0);
     // Beim Auseinanderziehen bleibt das gewählte Geschoss im Bild: Kamera mitführen
     const d = this.hoehe(this.aktiv) - vorher;
-    if (d && this.modus === '3d' && this.steuerung) {
+    if (d && this.modus === '3d' && this.steuerung && !this.begehen) {
       this.steuerung.target.y += d;
       this.kamera.position.y += d;
       this.steuerung.update();
@@ -194,7 +201,7 @@ export class Viewer {
     this.aktiv = geschossId;
     this.aktualisiereDarstellung();
     // 3D: Kamera fährt mit auf die Höhe des neuen Geschosses (Blickwinkel bleibt)
-    if (vorher !== null && this.modus === '3d' && this.steuerung) this._hebe(this.blickHoehe(geschossId) - vorher);
+    if (vorher !== null && this.modus === '3d' && this.steuerung && !this.begehen) this._hebe(this.blickHoehe(geschossId) - vorher);
   }
 
   // Höhe, auf die die Kamera blickt: bei Geschossen auf dem Dach (3D) die mittlere Dachhöhe
@@ -228,7 +235,7 @@ export class Viewer {
 
   istSichtbar(geschossId) {
     if (geschossId === this.aktiv) return true;
-    if (this.modus !== '3d') return false;
+    if (this.modus !== '3d' || this.begehen) return false;   // Begehung: nur das Geschoss, in dem man steht
     switch (this.stapel) {
       case 'einzeln': return false;
       case 'darunter': return this._index(geschossId) <= this._index(this.aktiv);
@@ -241,7 +248,11 @@ export class Viewer {
   hoehe(geschossId) {
     const i = this._index(geschossId);
     if (i < 0) return 0;
-    return this.geschosse[i].hoehe_m + (this.modus === '3d' ? i * this.spreizung : 0);
+    return this.geschosse[i].hoehe_m + (this.modus === '3d' ? i * this._spreizung() : 0);
+  }
+
+  _spreizung() {
+    return this.begehen ? 0 : this.spreizung;
   }
 
   // --- Geschosse ----------------------------------------------------------
@@ -322,6 +333,7 @@ export class Viewer {
     t.flaechen = flaechenObjekt(verbinde([...sammle.linie[1], ...sammle.detail[1]]), 0.01,
       mat(new THREE.MeshBasicMaterial({ color: FARBE.flaeche, side: THREE.DoubleSide })));
     const wandSeg = verbinde(sammle.wand[0]);
+    e.wandSeg = wandSeg;                   // Begehung: Hindernisse (nach dem Zuschnitt)
     t.waende = wandObjekt(wandSeg, mat(new THREE.MeshLambertMaterial({ color: FARBE.wand, side: THREE.DoubleSide })));
     t.kappen = flaechenObjekt(verbinde(sammle.wand[1]), 0, mat(new THREE.MeshBasicMaterial({ color: FARBE.kappe, side: THREE.DoubleSide })));
     t.wandlinien = linienObjekt(wandSeg, 0, mat(new THREE.LineBasicMaterial({ color: FARBE.kappe })));
@@ -347,7 +359,7 @@ export class Viewer {
       o.geometry.dispose();
     }
     for (const m of e.materialien) m.dispose();
-    e.teile = {}; e.materialien = []; e.hash = null;
+    e.teile = {}; e.materialien = []; e.hash = null; e.wandSeg = null;
     if (ganz) {
       for (const planId of [...e.tga.keys()]) this._entsorgeLeitungen(e, planId);
       this._entsorgeNetz(e);
@@ -837,7 +849,7 @@ export class Viewer {
     if (this.huelleObj) {
       // nur 3D, ohne Spreizung (sonst passt sie zu keinem Geschoss); oben abgeschnitten über dem höchsten
       // sichtbaren Geschoss – ist ein Geschoss auf dem Dach zu sehen, die ganze Hülle
-      this.huelleObj.gruppe.visible = dreiD && this.gebaeude.huelle && !this.spreizung;
+      this.huelleObj.gruppe.visible = dreiD && this.gebaeude.huelle && !this._spreizung();
       let oben = -Infinity, dach = false;
       for (const g of this.geschosse) {
         if (!this.istSichtbar(g.id)) continue;
@@ -862,6 +874,7 @@ export class Viewer {
   }
 
   einpassen() {
+    if (this.begehen) { this.anfordern(); return; }
     const e = this.ebenen.get(this.aktiv);
     const b = (this.modus === '2d' && e?.bbox) ? e.bbox : this.gesamtBox();
     const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
@@ -884,6 +897,7 @@ export class Viewer {
   // Kamera sanft zu einem Punkt (Gebäudekoordinaten + Welthöhe) bewegen
   // exakt: Ausschnitt genau auf naheM (auch herauszoomen), sonst nur heran
   fliegeZu(x, y, weltHoehe, { naheM = 18, exakt = false } = {}) {
+    if (this.begehen) { this.anfordern(); return; }   // in der Begehung führt begehung.js die Kamera
     const s = this.steuerung, k = this.kamera;
     const zielTarget = new THREE.Vector3(x, weltHoehe, -y);
     const startTarget = s.target.clone();
@@ -914,6 +928,73 @@ export class Viewer {
     this._flug = requestAnimationFrame(schritt);
   }
 
+  // --- Begehung -------------------------------------------------------------
+
+  // Wand-Segmente eines Geschosses (x1, y1, x2, y2 in Gebäudekoordinaten) + Stand (neuer Plan/Zuschnitt = neuer Stand)
+  wandSegmente(geschossId) {
+    const e = this.ebenen.get(geschossId);
+    if (!e?.hash) return null;
+    return { seg: e.wandSeg || new Float32Array(0), stand: `${e.hash}|${e.schnitt || ''}`, bbox: e.bbox };
+  }
+
+  // an: Kamera für die Begehung (OrbitControls aus, Blickwinkel 70°), nur das aktive Geschoss, ohne Spreizung.
+  // aus: alte Kamera zurück, Blick von schräg oben auf `zurueck` = {x, y, h, richtung} (Standort beim Beenden).
+  setzeBegehung(an, zurueck = null) {
+    if (!!an === !!this.begehen) return;
+    const k = this.perspektive;
+    if (an) {
+      if (this.modus !== '3d') this.setzeModus('3d', false);
+      cancelAnimationFrame(this._flug);
+      this.begehen = { fov: k.fov, near: k.near, far: k.far };
+      this.steuerung.enabled = false;
+      k.fov = BEGEHUNG.fov; k.near = BEGEHUNG.near; k.far = BEGEHUNG.far;
+    } else {
+      const b = this.begehen;
+      this.begehen = null;
+      k.fov = b.fov; k.near = b.near; k.far = b.far;
+      k.up.set(0, 1, 0);
+      this.steuerung.enabled = true;
+      if (this.figur) this.figur.visible = false;
+      if (zurueck) {
+        const fx = Math.cos(zurueck.richtung), fy = Math.sin(zurueck.richtung);
+        this.steuerung.target.set(zurueck.x, zurueck.h, -zurueck.y);
+        k.position.set(zurueck.x - fx * 14, zurueck.h + 12, -(zurueck.y - fy * 14));
+        this.steuerung.update();
+      }
+    }
+    k.updateProjectionMatrix();
+    this.aktualisiereDarstellung();
+  }
+
+  // Kamera der Begehung: von `von` nach `nach` blicken (je {x, y, h}: Gebäudekoordinaten + Welthöhe)
+  blicke(von, nach) {
+    const k = this.perspektive;
+    k.position.set(von.x, von.h, -von.y);
+    k.up.set(0, 1, 0);
+    k.lookAt(nach.x, nach.h, -nach.y);
+    k.updateMatrixWorld();
+    this.anfordern();
+  }
+
+  // Figur (1,75 m) an p = {x, y, h, richtung}; null = ausblenden. Blickrichtung als Keil vor der Brust.
+  zeigeFigur(p) {
+    if (!p) {
+      if (this.figur?.visible) { this.figur.visible = false; this.anfordern(); }
+      return;
+    }
+    if (!this.figur) { this.figur = baueFigur(); this.scene.add(this.figur); }
+    this.figur.visible = true;
+    // Kamera dicht dahinter (Wand im Rücken): Figur durchscheinend, sonst verdeckt sie das halbe Bild
+    const blass = !!p.blass;
+    for (const m of this.figur.userData.koerper) {
+      if (m.transparent === blass) continue;
+      m.transparent = blass; m.opacity = blass ? 0.35 : 1; m.depthWrite = !blass; m.needsUpdate = true;
+    }
+    this.figur.position.set(p.x, p.h, -p.y);
+    this.figur.rotation.y = p.richtung - Math.PI / 2;   // Modell blickt nach −z (= Norden) bei Drehung 0
+    this.anfordern();
+  }
+
   // --- Umrechnung Bildschirm <-> Gebäude ----------------------------------
 
   bodenPunkt(clientX, clientY, geschossId) {
@@ -937,6 +1018,7 @@ export class Viewer {
   }
 
   pixelJeMeter() {
+    if (this.begehen) return BEGEHUNG.pxm;
     if (this.modus === '2d') return PX_JE_M * this.ortho.zoom;
     const abstand = this.perspektive.position.distanceTo(this.steuerung.target);
     return this.hoehePx / (2 * abstand * Math.tan((this.perspektive.fov * Math.PI) / 360));
@@ -1063,4 +1145,29 @@ function bodenObjekt(bbox, material) {
   m.position.set((bbox[0] + bbox[2]) / 2, -0.01, -(bbox[1] + bbox[3]) / 2);
   m.renderOrder = -1;
   return m;
+}
+
+// Schlichte Figur: Rumpf (Kapsel) + Kopf, oben genau FIGUR.hoehe; Keil vor der Brust = Blickrichtung; Schatten am Boden
+function baueFigur() {
+  const g = new THREE.Group();
+  const kopfMitte = FIGUR.hoehe - FIGUR.kopf;
+  const rumpfOben = kopfMitte - FIGUR.kopf - 0.03;
+  const r = FIGUR.rumpf;
+  const rumpf = new THREE.Mesh(new THREE.CapsuleGeometry(r, rumpfOben - 2 * r, 6, 14),
+    new THREE.MeshLambertMaterial({ color: FIGUR.farbe }));
+  rumpf.position.y = rumpfOben / 2;
+  const kopf = new THREE.Mesh(new THREE.SphereGeometry(FIGUR.kopf, 16, 12), new THREE.MeshLambertMaterial({ color: FIGUR.kopfFarbe }));
+  kopf.position.y = kopfMitte;
+  const keilGeo = new THREE.ConeGeometry(0.08, 0.26, 12);
+  keilGeo.rotateX(-Math.PI / 2);                        // Spitze nach −z
+  const keil = new THREE.Mesh(keilGeo, new THREE.MeshLambertMaterial({ color: FIGUR.keil }));
+  keil.position.set(0, rumpfOben - 0.25, -(r + 0.1));
+  const schatten = new THREE.Mesh(new THREE.CircleGeometry(0.32, 24),
+    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.18, depthWrite: false }));
+  schatten.rotation.x = -Math.PI / 2;
+  schatten.position.y = 0.012;
+  g.add(rumpf, kopf, keil, schatten);
+  g.userData.koerper = [rumpf.material, kopf.material, keil.material];
+  g.visible = false;
+  return g;
 }
