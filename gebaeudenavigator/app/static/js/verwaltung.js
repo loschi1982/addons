@@ -15,6 +15,11 @@ const ARTEN = [['architektur', 'Architektur'], ['tga-san', 'TGA Sanitär (Wasser
   ['tga-msr', 'TGA Gebäudeautomation'], ['tga-hls', 'TGA Heizung/Lüftung/Sanitär'], ['deckenspiegel', 'Deckenspiegel (Höhen)'],
   ['sonstiges', 'Sonstiges']];
 const STATUS = { neu: ['wartet', 'laeuft'], laeuft: ['wird umgewandelt …', 'laeuft'], fertig: ['fertig', 'ok'], fehler: ['Fehler', 'fehler'] };
+// Umwandlungen laufen nacheinander (Warteschlange auf dem Server): „wartet (2 davor)“
+const statusText = (x) => {
+  const [text, klasse] = STATUS[x.status] || [x.status, ''];
+  return [x.status === 'neu' && x.vor > 0 ? `${text} (${x.vor} davor)` : text, klasse];
+};
 // Plansatz Laeiszhalle (Übersichtsgrundrisse UG 3 … DG); Höhen nur geschätzt
 const VORLAGE = [
   ['Untergeschoss 3', 'UG3', -12], ['Untergeschoss 2', 'UG2', -8], ['Untergeschoss 1', 'UG1', -4],
@@ -428,7 +433,7 @@ function legendenAbschnitt(legenden, ziel) {
   const darf = app.z.info?.darf_bearbeiten;
   const name = (s) => gewerkName(app.z.gewerke, s);
   const zeilen = legenden.map((l) => {
-    const [stText, stKlasse] = STATUS[l.status] || [l.status, ''];
+    const [stText, stKlasse] = statusText(l);
     const knoepfe = [];
     let form = null;
     if (l.status === 'fertig') knoepfe.push(knopf('Anzeigen', () => zeigeLegende([l], { titel: 'Legende' }), 'primaer'));
@@ -516,7 +521,8 @@ const NETZ_ZUSTAND = {
 
 function netzAbschnitt(st, ziel) {
   if (!st || st.zustand === 'keine_plaene') return null;
-  const [text, klasse] = NETZ_ZUSTAND[st.zustand] || [st.zustand, ''];
+  const [zText, klasse] = NETZ_ZUSTAND[st.zustand] || [st.zustand, ''];
+  const text = st.zustand === 'laeuft' && st.vor > 0 ? `wartet (${st.vor} davor)` : zText;
   const medien = Object.values(st.medien || {}).sort((a, b) => b.teile - a.teile);
   const neu = knopf('Jetzt neu berechnen', async () => mitSperre(neu, async () => {
     try {
@@ -587,7 +593,7 @@ const zusammenhangText = (z) => `${zahl(z.anzahl, 0)} zwischen ${zahl(z.bauteile
 const netzDa = (st) => !!st.erstellt;
 
 function planZeile(p, ziel) {
-  const [stText, stKlasse] = STATUS[p.status] || [p.status, ''];
+  const [stText, stKlasse] = statusText(p);
   const warnungen = p.warnungen || [];
   const knoepfe = [];
   if (p.status === 'fertig') {
@@ -1189,6 +1195,39 @@ async function zeigeEtiketten(ziel) {
 
 // --- Diagnose ----------------------------------------------------------------
 
+const gb = (mb) => `${zahl(mb / 1000, 1)} GB`;
+const groesse = (mb) => (mb >= 1000 ? gb(mb) : `${zahl(mb, mb < 10 ? 1 : 0)} MB`);
+const dauer = (s) => (s >= 90 ? `${zahl(s / 60, 0)} min` : `${zahl(s, 0)} s`);
+
+// Kerne, Arbeitsspeicher, Warteschlange und belegter Platz je Datenart (/api/diagnose/auslastung)
+function auslastungInhalt(a) {
+  const sp = a.speicher;
+  const w = a.warteschlange;
+  const auftrag = (x) => `${x.name}${x.laeuft_s != null ? ` – seit ${dauer(x.laeuft_s)}` : ` – wartet seit ${dauer(x.wartet_s)}`}`
+    + (x.wartet_auf_speicher ? ' (wartet auf freien Arbeitsspeicher)' : '');
+  const d = a.daten;
+  return [
+    el('p', { class: 'hinweistext', text: 'Umwandeln, Leitungsnetz und Ableiten laufen nacheinander und mit niedriger Priorität, damit '
+      + 'Home Assistant flüssig bleibt. Werte der Maschine, auf der das Add-on läuft (bei HA: die ganze VM).' }),
+    el('dl', { class: 'eigenschaften' },
+      el('dt', { text: 'Prozessorkerne' }), el('dd', { text: `${a.kerne ?? '–'}${a.last ? ` · Last ${a.last.map((x) => zahl(x, 1)).join(' / ')} (1/5/15 min)` : ''}` }),
+      el('dt', { text: 'Arbeitsspeicher' }), el('dd', { text: sp ? `${gb(sp.frei_mb)} frei von ${gb(sp.gesamt_mb)}` : '–' }),
+      el('dt', { text: 'Add-on belegt' }), el('dd', { text: a.prozess_mb != null ? groesse(a.prozess_mb) : '–' }),
+      el('dt', { text: 'Warteschlange' }), el('dd', {},
+        !w.aktiv && !w.wartend.length ? 'leer' : null,
+        w.aktiv ? el('div', { text: `läuft: ${auftrag(w.aktiv)}` }) : null,
+        ...w.wartend.map((x, i) => el('div', { text: `${i + 1}. ${auftrag(x)}` }))),
+      el('dt', { text: 'Platte' }), el('dd', { text: `${gb(d.platte_frei_mb)} frei von ${gb(d.platte_gesamt_mb)}` })),
+    el('div', { class: 'scroll-x' }, el('table', { class: 'tabelle' },
+      el('thead', {}, el('tr', {}, ['Daten des Add-ons', 'Größe', 'Dateien'].map((t) => el('th', { text: t })))),
+      el('tbody', {},
+        ...d.arten.map((x) => el('tr', {}, el('td', { text: x.name }), el('td', { class: 'zahl', text: groesse(x.mb) }),
+          el('td', { class: 'zahl', text: zahl(x.dateien, 0) }))),
+        el('tr', {}, el('td', {}, el('strong', { text: 'zusammen' })), el('td', { class: 'zahl' }, el('strong', { text: groesse(d.gesamt_mb) })),
+          el('td', {}))))),
+  ];
+}
+
 async function zeigeDiagnose(ziel) {
   const z = app.z;
   const ausgabe = el('pre', { class: 'diagnose', text: 'Lade …' });
@@ -1236,13 +1275,17 @@ async function zeigeDiagnose(ziel) {
     try { await navigator.clipboard.writeText(ausgabe.textContent); toast('Kopiert.'); } catch (_) { toast('Kopieren nicht möglich – Text markieren.', 'fehler'); }
   });
 
+  const auslastung = el('div', {}, el('p', { class: 'hinweistext', text: 'Lade …' }));
   setze(ziel,
+    abschnitt('Auslastung und Speicher', auslastung),
     abschnitt('Geräte-Test',
       el('p', { class: 'hinweistext', text: 'Auf jedem Diensthandy einmal öffnen: Kamera und (für Bearbeiter) Upload testen. Für den QR-Test ein Etikett scannen und danach hier nachsehen: bei qr_link_beim_start muss die Kennung stehen.' }),
       el('div', { class: 'knoepfe' }, kamera, kameraErg),
       z.info.darf_bearbeiten ? el('div', { class: 'knoepfe' }, mb, upload, uploadErg) : null),
     abschnitt('Technische Angaben', el('div', { class: 'knoepfe' }, kopieren), ausgabe));
 
+  api.get('/api/diagnose/auslastung').then((a) => setze(auslastung, ...auslastungInhalt(a)))
+    .catch((e) => setze(auslastung, el('p', { class: 'warnung', text: e.message })));
   try {
     const server = await api.get('/api/diagnose');
     ausgabe.textContent = JSON.stringify({ server, browser: client }, null, 2);

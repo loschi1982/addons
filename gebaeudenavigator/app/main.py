@@ -22,7 +22,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, db, fluss, jobs
+from . import __version__, anlagennetz, db, fluss, jobs
 from .auth import SCHREIBEND, absender_erlaubt, ermittle_benutzer
 from .config import get_settings
 from .routers import aks, anlagennamen, bauteile, em, etiketten, geraete, hoehen, huelle, legenden, netz, plaene, stamm, system, szene
@@ -42,6 +42,7 @@ async def lifespan(app: FastAPI):
     if db.vorher and db.vorher < 7 <= version:
         fluss.plane_gewerke()       # bestehende DB: Gewerke aus dem Netz einmal nachtragen (v6, Kälte v7)
     fluss.plane_regelstand()        # Update mit neuen Ableitungsregeln: Verknüpfungen einmal neu ableiten
+    anlagennetz.plane_vorrechnen()  # Fließrichtung + Anlagen im Voraus (sonst wartet der erste Aufruf ~1 min)
     yield
 
 

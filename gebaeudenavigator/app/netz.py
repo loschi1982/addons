@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import db, gewerke
+from . import auslastung, db, gewerke
 from .cad.aks import stufen
 from .cad.rohrnetz import ART_UNSICHER, REGELN, punkt_strecke as _punkt_strecke
 from .config import get_settings
@@ -128,6 +128,7 @@ def status(gebaeude_id: int) -> dict:
     ohne = [p["id"] for p in plaene if not (Path(p["ordner"]) / "netz.npz").exists()]
     return {
         "zustand": zustand, "fehler": job.get("fehler"), "geplant": bool(job.get("timer")),
+        "vor": auslastung.vor("netz", gebaeude_id) if job.get("laeuft") else None,
         "plaene": len(plaene), "ohne_netzdaten": ohne,
         "erstellt": i.get("erstellt") if i else None, "dauer_s": i.get("dauer_s") if i else None,
         "medien": {k: {kk: v[kk] for kk in ("name", "farbe", "teile", "unsicher")} for k, v in (i or {}).get("medien", {}).items()},
@@ -152,7 +153,8 @@ def starte_aufbau(gebaeude_id: int, synchron: bool = False) -> bool:
     if synchron:
         _baue(gebaeude_id)
     else:
-        threading.Thread(target=_baue, args=(gebaeude_id,), daemon=True, name=f"netz-{gebaeude_id}").start()
+        threading.Thread(target=auslastung.im_hintergrund, args=(_baue, gebaeude_id), daemon=True,
+                         name=f"netz-{gebaeude_id}").start()
     return True
 
 
@@ -189,16 +191,17 @@ def _faellig(gebaeude_id: int) -> None:
 def _baue(gebaeude_id: int) -> None:
     fehler = None
     try:
-        a = auftrag(gebaeude_id)
-        ziel = ordner(gebaeude_id)
-        ziel.parent.mkdir(parents=True, exist_ok=True)
-        datei = ziel.parent / f"auftrag-{gebaeude_id}.json"
-        datei.write_text(json.dumps(a, ensure_ascii=False), encoding="utf-8")
-        lauf = subprocess.run(
-            [sys.executable, "-m", "app.cad.rohrnetz", str(datei), str(ziel)],
-            cwd=str(APP_ORDNER), capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=max(600, get_settings().konvertierung_timeout * 3),
-        )
+        with auslastung.schwer("netz", gebaeude_id, "Leitungsnetz berechnen"):
+            a = auftrag(gebaeude_id)        # erst jetzt: der Stand, wenn es losgeht
+            ziel = ordner(gebaeude_id)
+            ziel.parent.mkdir(parents=True, exist_ok=True)
+            datei = ziel.parent / f"auftrag-{gebaeude_id}.json"
+            datei.write_text(json.dumps(a, ensure_ascii=False), encoding="utf-8")
+            lauf = subprocess.run(
+                [sys.executable, "-m", "app.cad.rohrnetz", str(datei), str(ziel)],
+                cwd=str(APP_ORDNER), capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=max(600, get_settings().konvertierung_timeout * 3),
+            )
         datei.unlink(missing_ok=True)
         if lauf.stderr:
             log.warning("Netz Gebäude %s: %s", gebaeude_id, lauf.stderr.strip()[-2000:])

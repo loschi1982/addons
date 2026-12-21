@@ -115,6 +115,8 @@ def selbsttest() -> str | None:
 
 
 def main(argv: list[str]) -> int:
+    from ..auslastung import als_hintergrund
+    als_hintergrund()           # niedrige Priorität, bei Speichernot zuerst beendet (nicht HA)
     if len(argv) > 1 and argv[1] == "--selbsttest":
         fehler = selbsttest()
         print(fehler or "Legenden-Selbsttest ok")

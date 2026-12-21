@@ -447,6 +447,8 @@ def probelauf() -> Iterator[sqlite3.Connection]:
 #: Schema-Version vor dem letzten ``init_db`` (0 = neue DB) – für einmalige Nacharbeiten
 vorher: int | None = None
 
+MIGRATIONS_KOPIEN = 3   # Datenbank-Kopien vor Migrationen, die behalten werden
+
 
 def init_db() -> int:
     """Legt Ordner an, setzt WAL und spielt fehlende Migrationen ein.
@@ -469,6 +471,9 @@ def init_db() -> int:
             sicherung = sqlite3.connect(ziel)
             conn.backup(sicherung)
             sicherung.close()
+            # nur die letzten Kopien behalten (je eine ganze Datenbank, landen sonst alle im HA-Backup)
+            for alt in sorted(s.backup_ordner.glob("vor-migration-v*.db"), key=lambda f: f.stat().st_mtime)[:-MIGRATIONS_KOPIEN]:
+                alt.unlink(missing_ok=True)
         for version in range(aktuell, len(skripte)):
             try:
                 conn.executescript(

@@ -116,7 +116,9 @@ daraus Anlagenstruktur und Bauteile:
 2. **Verwaltung → Geschosse & Pläne**: je Geschoss den TGA-Plan hochladen, Art z. B.
    **TGA Sanitär** (bei einem ganzen Plansatz bleibt die zuletzt gewählte Art stehen).
    TGA-Pläne müssen im selben Koordinatensystem wie die Architektur liegen; ihre Rohre
-   erscheinen als **Leitungen** (siehe unten). Pläne bitte **nacheinander** hochladen.
+   erscheinen als **Leitungen** (siehe unten). Ein ganzer Plansatz darf auf einmal
+   hochgeladen werden: umgewandelt wird nacheinander (Stand „wartet (3 davor)“, siehe
+   „Daten und Auslastung“).
 3. **Vorschau berechnen**: zeigt, was neu angelegt bzw. aktualisiert würde – je Plan die
    Anzahl Kennzeichnungen und Datenblöcke, die Anlagen und Hinweise (z. B. AKS doppelt im
    Plan, Kürzel nicht im Katalog). Die Vorschau ändert nichts.
@@ -724,6 +726,26 @@ Auswahl; alte Freitexte (z. B. „HLS“, „ELT“) wurden beim Update auf 0.11
 aus „Lüftung / Kälte“ beim Update auf 0.14, Fernmelde-Anlagen (Katalog-KG 45x) aus „Elektro“
 beim Update auf 0.16.
 
-## Daten
-Alles liegt im Add-on-Ordner `/data` (Datenbank, Pläne, Fotos) und ist damit im
-Home-Assistant-Backup enthalten.
+## Daten und Auslastung
+Alles liegt im Add-on-Ordner `/data` (Datenbank, Pläne, Fotos) und ist im
+Home-Assistant-Backup enthalten – **wenn** das Backup Add-ons einschließt (Einstellungen →
+System → Backups; automatische Backups am besten auf einen Netzwerkspeicher). Während des
+Backups hält Home Assistant das Add-on kurz an (sonst könnte die Datenbank mitten in einem
+Schreibvorgang kopiert werden); danach startet es von selbst wieder.
+
+Das Add-on teilt sich Prozessor und Arbeitsspeicher mit Home Assistant. Damit HA flüssig
+bleibt:
+- **Schwere Arbeiten laufen nacheinander**: Pläne und Legenden umwandeln, Leitungsnetz
+  berechnen, Verknüpfungen ableiten. Wartende Pläne stehen in der Verwaltung als
+  „wartet (n davor)“. Sie starten erst, wenn genug Arbeitsspeicher frei ist.
+- Sie laufen mit **niedriger Priorität**. Wird der Speicher knapp, beendet das System zuerst
+  eine Umwandlung, nicht Home Assistant.
+- Nach einem Start rechnet das Add-on nach etwa 2 Minuten die Fließrichtung und die Anlagen
+  mit ihren Leitungen **im Voraus** – „Anlage im Plan“ antwortet dann sofort.
+
+Was gerade jemand am Bildschirm abwartet (Karte, Bereich dahinter, „Jetzt ableiten“), rechnet
+weiter sofort.
+
+**Verwaltung → Diagnose → Auslastung und Speicher** zeigt Kerne, freien Arbeitsspeicher,
+die Warteschlange und wie viel Platz die Daten belegen (Original-Pläne, umgewandelte Pläne,
+Leitungsnetz, Fotos …).

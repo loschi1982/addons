@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from .. import db, gewerke, jobs
+from .. import auslastung, db, gewerke, jobs
 from ..auth import Benutzer, bearbeiter
 from ..config import get_settings
 from .plaene import _pruefe_format
@@ -44,6 +44,7 @@ def legende_kurz(row) -> dict:
     """Für die Szene und die Liste: ``stand`` ändert sich mit jeder neuen Umwandlung (Cache)."""
     d = {k: row[k] for k in ("id", "titel", "status", "fehlertext", "dateiname", "hochgeladen_von", "hochgeladen_am")}
     d["gewerke"] = json.loads(row["gewerke"] or "[]")
+    d["vor"] = auslastung.vor("legende", row["id"]) if row["status"] == "neu" else None   # wartet: so viele davor
     d["meta"] = json.loads(row["meta"] or "null")
     bild = jobs.legenden_ordner(row["id"]) / "legende.svg.gz"
     d["stand"] = format(bild.stat().st_mtime_ns, "x") if row["status"] == "fertig" and bild.exists() else None
@@ -126,8 +127,8 @@ def aendern(lid: int, daten: LegendeAenderung, _: Benutzer = Depends(bearbeiter)
 @router.post("/{lid}/konvertieren", status_code=202)
 def neu_umwandeln(lid: int, _: Benutzer = Depends(bearbeiter)):
     with db.verbindung() as conn:
-        if _zeile(conn, lid)["status"] == "laeuft":
-            raise HTTPException(409, "Umwandlung läuft bereits.")
+        if _zeile(conn, lid)["status"] in ("laeuft", "neu"):
+            raise HTTPException(409, "Umwandlung läuft bereits oder wartet.")
     jobs.starte_legende(lid)
     return {"id": lid, "status": "laeuft"}
 

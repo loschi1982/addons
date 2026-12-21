@@ -576,6 +576,8 @@ def baue_netz(auftrag: dict, ziel: Path) -> dict:
 
 
 def main(argv: list[str]) -> int:
+    from ..auslastung import als_hintergrund
+    als_hintergrund()           # niedrige Priorität, bei Speichernot zuerst beendet (nicht HA)
     auftrag = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
     ziel = Path(argv[2])
     neu = ziel.with_name(ziel.name + ".neu")

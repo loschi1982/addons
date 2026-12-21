@@ -40,7 +40,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import db, fluss, gewerke
+from . import auslastung, db, fluss, gewerke
 from .cad.aks import aus_kennzeichnung, aus_stlb, stufen
 from .cad.geometrie_format import Transformation
 from .cad.medien import MEDIEN
@@ -54,6 +54,7 @@ NACHBAR_M = 0.3           # m (3D): Teil so nah an einem zugeordneten Teil
 NACHBAR_RUNDEN = 3
 ZAEHLER_ANTEIL = 0.5      # oberste Anlage mit so viel Zählern unter ihren Bauteilen = Zähleranlage
 ZELLE_M = 1.0             # Raster der räumlichen Suche (mindestens; sonst 2 × Suchradius)
+VORRECHNEN_NACH_START_S = 120.0   # nach dem Start erst HA hochfahren lassen, dann im Voraus zuordnen
 _OHNE_LEITUNG = gewerke._OHNE_ROHR_GEWERK | {"msr"}   # Anlagen dieser Gewerke stimmen nicht ab
 _MEDIEN_RANG = {m: i for i, m in enumerate(MEDIEN)}
 
@@ -64,7 +65,7 @@ _KONDENSAT_GEWERKE = {"san", "klt", "rlt"}
 _sperre = threading.Lock()
 _cache: dict[int, tuple[object, tuple, "Zuordnung"]] = {}
 _stimmen_cache: dict[int, tuple[float, list]] = {}
-_hintergrund: dict[int, threading.Thread] = {}
+_hintergrund: dict[int, "threading.Thread | _Lauf"] = {}
 _fehler: dict[int, str] = {}
 
 
@@ -519,6 +520,68 @@ def _im_hintergrund(gebaeude_id: int) -> None:
             _fehler[gebaeude_id] = str(ex) or type(ex).__name__
 
 
+class _Lauf:
+    """Eintrag in ``_hintergrund`` für eine Zuordnung in einem fremden Thread (Vorrechnen): ``bereit`` sieht
+    sie als laufend, solange sie rechnet – nicht, solange der Thread danach noch anderes tut."""
+
+    def __init__(self):
+        self._fertig = threading.Event()
+
+    def is_alive(self) -> bool:
+        return not self._fertig.is_set()
+
+    def ende(self) -> None:
+        self._fertig.set()
+
+
+def vorrechnen_jetzt(gebaeude_id: int) -> None:
+    """Fließrichtung und Zuordnung im laufenden (Hintergrund-)Thread rechnen, damit der nächste Aufruf nicht
+    wartet. Rechnet gerade schon ein Lauf für den Browser, reicht der."""
+    lauf = _Lauf()
+    with _sperre:
+        t = _hintergrund.get(gebaeude_id)
+        if t is not None and t.is_alive():
+            return
+        _hintergrund[gebaeude_id] = lauf
+    try:
+        zuordnung(gebaeude_id)
+    except Exception:                        # nur melden – der nächste Aufruf aus dem Browser versucht es selbst
+        log.exception("Vorrechnen der Zuordnung für Gebäude %s fehlgeschlagen", gebaeude_id)
+    finally:
+        lauf.ende()
+
+
+def plane_vorrechnen(verzoegerung: float = VORRECHNEN_NACH_START_S) -> None:
+    """Nach dem Start: für jedes Gebäude mit Leitungsnetz im Voraus zuordnen (Warteschlange, niedrige
+    Priorität). Sonst rechnet der erste Aufruf nach einem Neustart auf HA rund eine Minute; danach belegt das
+    Add-on rund 200 MB mehr (EPH 2026-12: 60 → 250 MB)."""
+    from . import netz
+    daten = get_settings().daten_ordner
+    with db.verbindung() as conn:
+        ids = [r["id"] for r in conn.execute("SELECT id FROM gebaeude ORDER BY id")]
+    ids = [g for g in ids if netz.info(g) is not None]
+    if not ids:
+        return
+
+    def lauf():
+        auslastung.niedriger_thread()
+        for gid in ids:
+            if get_settings().daten_ordner != daten:      # anderer Datenordner (Tests)
+                return
+            if auslastung.wartet_schon("vorrechnen", gid) or auslastung.wartet_schon("abgleich", gid):
+                continue                                   # der Abgleich ordnet danach ohnehin zu
+            try:
+                with auslastung.schwer("vorrechnen", gid, "Anlagen zuordnen (im Voraus)", auslastung.MIN_FREI_KLEIN_MB):
+                    if netz.info(gid) is not None:
+                        vorrechnen_jetzt(gid)
+            except Exception:                              # Hintergrund: nie abstürzen
+                log.exception("Vorrechnen für Gebäude %s fehlgeschlagen", gid)
+
+    t = threading.Timer(verzoegerung, lauf)
+    t.daemon = True
+    t.start()
+
+
 def bereit(gebaeude_id: int) -> Zuordnung | None:
     """Zuordnung, wenn sie ohne langes Rechnen zu haben ist (Lage aktuell und schon einmal zugeordnet – dann
     höchstens die Anlagen neu, wenige Sekunden). Sonst im Hintergrund anstoßen und None: der erste Aufruf nach
@@ -532,7 +595,8 @@ def bereit(gebaeude_id: int) -> Zuordnung | None:
         fehler = None if laeuft else _fehler.pop(gebaeude_id, None)
         fertig = lage is not None and alt is not None and alt[0] is lage and not laeuft
         if not (fehler or fertig or laeuft):
-            t = threading.Thread(target=_im_hintergrund, args=(gebaeude_id,), daemon=True, name=f"anlagennetz-{gebaeude_id}")
+            t = threading.Thread(target=auslastung.im_hintergrund, args=(_im_hintergrund, gebaeude_id), daemon=True,
+                                 name=f"anlagennetz-{gebaeude_id}")
             _hintergrund[gebaeude_id] = t
             t.start()
     if fehler:
@@ -702,5 +766,5 @@ def anlage_von_bauteil(gebaeude_id: int, bauteil_id: int) -> int | None:
     return oberste_anlagen(anlagen).get(r["anlage_id"])
 
 
-__all__ = ["Zuordnung", "zuordnung", "bereit", "gewerk_passt", "fuer_anlage", "uebersicht", "Raster", "naechste", "stufe_sicher", "stufe_kennzeichnung",
+__all__ = ["Zuordnung", "zuordnung", "bereit", "vorrechnen_jetzt", "plane_vorrechnen", "gewerk_passt", "fuer_anlage", "uebersicht", "Raster", "naechste", "stufe_sicher", "stufe_kennzeichnung",
            "stufe_nachbar", "stimmt_fuer", "oberste_anlagen", "nachkommen", "luftart", "anlage_zur_aks"]

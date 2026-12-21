@@ -68,6 +68,8 @@ def verarbeite(eingabe: Path, ausgabe: Path, dwg2dxf: str | None) -> dict:
 
 
 def main(argv: list[str]) -> int:
+    from ..auslastung import als_hintergrund
+    als_hintergrund()           # niedrige Priorität, bei Speichernot zuerst beendet (nicht HA)
     eingabe, ausgabe = Path(argv[1]), Path(argv[2])
     dwg2dxf = argv[3] if len(argv) > 3 and argv[3] else None
     try:

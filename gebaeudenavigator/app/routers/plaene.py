@@ -12,7 +12,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
-from .. import db, jobs, models
+from .. import auslastung, db, jobs, models
 from ..auth import Benutzer, bearbeiter
 from ..config import get_settings
 
@@ -25,6 +25,7 @@ _ARTEN = {"architektur", "tga-san", "tga-hzg", "tga-klt", "tga-hls", "tga-elt", 
 
 def _plan_dict(row, mit_meta: bool = False) -> dict:
     d = dict(row)
+    d["vor"] = auslastung.vor("plan", row["id"]) if row["status"] == "neu" else None   # wartet: so viele davor
     meta = json.loads(d.pop("meta") or "null")
     config = json.loads(d.pop("layer_config") or "{}")
     if mit_meta and meta:
@@ -140,8 +141,8 @@ def plan_neu_umwandeln(pid: int, _: Benutzer = Depends(bearbeiter)):
         row = conn.execute("SELECT status FROM plaene WHERE id=?", (pid,)).fetchone()
     if row is None:
         raise HTTPException(404, "Plan nicht gefunden.")
-    if row["status"] == "laeuft":
-        raise HTTPException(409, "Umwandlung läuft bereits.")
+    if row["status"] in ("laeuft", "neu"):
+        raise HTTPException(409, "Umwandlung läuft bereits oder wartet.")
     jobs.starte_konvertierung(pid)
     return {"id": pid, "status": "laeuft"}
 

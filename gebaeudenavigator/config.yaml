@@ -1,5 +1,5 @@
 name: Gebäudenavigator
-version: "0.26.1"
+version: "0.27.0"
 slug: gebaeudenavigator
 description: Schieber, Verteilungen und andere Bauteile im 2,5D-Gebäudemodell aus DWG-Plänen finden
 url: https://github.com/loschi1982/addons
@@ -12,6 +12,9 @@ ingress_port: 8099
 # Uploads als Strom durchreichen: sonst puffert der Supervisor den ganzen Request und
 # lehnt alles über 16 MB mit 413 ab (EPH-OG13-DWG hat 17 MB)
 ingress_stream: true
+# Backup nur bei angehaltenem Add-on: sonst kann die SQLite-Datenbank (WAL) mitten in einem Schreibvorgang
+# kopiert werden. Danach startet es wieder und rechnet die Anlagen-Zuordnung im Voraus (~2 min).
+backup: cold
 panel_icon: mdi:office-building-marker-outline
 panel_title: Gebäudenavigator
 panel_admin: false

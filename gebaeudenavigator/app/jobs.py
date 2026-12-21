@@ -1,8 +1,9 @@
 """Plan-Konvertierung im Hintergrund und Aufbau der Ansichtsdatei.
 
-Ablauf: Upload -> ``starte_konvertierung`` setzt Status ``laeuft`` und startet
-einen Thread, der nur auf den Worker-Prozess wartet (der GIL bleibt frei).
-Danach schreibt der Thread das Ergebnis in die DB und baut die Ansicht.
+Ablauf: Upload -> ``starte_konvertierung`` setzt Status ``neu`` (wartet) und startet
+einen Thread. Der stellt sich in die Warteschlange (``auslastung.schwer`` – immer nur
+eine schwere Arbeit zur Zeit), setzt dann ``laeuft`` und wartet auf den Worker-Prozess
+(der GIL bleibt frei). Danach schreibt er das Ergebnis in die DB und baut die Ansicht.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import db
+from . import auslastung, db
 from .cad.geometrie_format import (
     Transformation, baue_ansicht, lade_meta, schreibe_ansicht, ursprung_vorschlag,
 )
@@ -65,18 +66,28 @@ def starte_legende(legende_id: int, synchron: bool = False) -> None:
             return
         _legenden_laufend.add(legende_id)
     with db.verbindung() as conn:
-        conn.execute("UPDATE legenden SET status='laeuft', fehlertext=NULL WHERE id=?", (legende_id,))
+        conn.execute("UPDATE legenden SET status='neu', fehlertext=NULL WHERE id=?", (legende_id,))
     if synchron:
         _legende(legende_id)
     else:
-        threading.Thread(target=_legende, args=(legende_id,), daemon=True, name=f"legende-{legende_id}").start()
+        threading.Thread(target=auslastung.im_hintergrund, args=(_legende, legende_id), daemon=True,
+                         name=f"legende-{legende_id}").start()
 
 
 def _legende(legende_id: int) -> None:
+    with auslastung.schwer("legende", legende_id, f"Legende {legende_id} umwandeln"):
+        _legende_jetzt(legende_id)
+
+
+def _legende_jetzt(legende_id: int) -> None:
     s = get_settings()
     ordner = legenden_ordner(legende_id)
     status, fehler, meta = "fehler", None, None
     try:
+        with db.verbindung() as conn:
+            n = conn.execute("UPDATE legenden SET status='laeuft' WHERE id=?", (legende_id,)).rowcount
+        if not n:                       # gelöscht, während sie wartete
+            return
         quelle = next(iter(ordner.glob("quelle.*")), None)
         if quelle is None:
             raise RuntimeError("Quelldatei fehlt.")
@@ -113,15 +124,28 @@ def starte_konvertierung(plan_id: int, synchron: bool = False) -> None:
             return
         _laufend.add(plan_id)
     with db.verbindung() as conn:
-        conn.execute("UPDATE plaene SET status='laeuft', fehlertext=NULL WHERE id=?", (plan_id,))
+        conn.execute("UPDATE plaene SET status='neu', fehlertext=NULL WHERE id=?", (plan_id,))
     if synchron:
         _konvertiere(plan_id)
     else:
-        threading.Thread(target=_konvertiere, args=(plan_id,), daemon=True, name=f"plan-{plan_id}").start()
+        threading.Thread(target=auslastung.im_hintergrund, args=(_konvertiere, plan_id), daemon=True,
+                         name=f"plan-{plan_id}").start()
 
 
 def _konvertiere(plan_id: int) -> None:
+    try:
+        with auslastung.schwer("plan", plan_id, f"Plan {plan_id} umwandeln"):
+            _konvertiere_jetzt(plan_id)
+    finally:
+        with _sperre:
+            _laufend.discard(plan_id)
+
+
+def _konvertiere_jetzt(plan_id: int) -> None:
     s = get_settings()
+    with db.verbindung() as conn:
+        if not conn.execute("UPDATE plaene SET status='laeuft' WHERE id=?", (plan_id,)).rowcount:
+            return                      # gelöscht, während er wartete
     try:
         quelle = quelldatei(plan_id)
         if quelle is None:
@@ -177,9 +201,6 @@ def _konvertiere(plan_id: int) -> None:
     except Exception as ex:  # nie einen Job hängen lassen
         log.exception("Konvertierung Plan %s fehlgeschlagen", plan_id)
         _fehler(plan_id, f"{type(ex).__name__}: {ex}")
-    finally:
-        with _sperre:
-            _laufend.discard(plan_id)
 
 
 def _fehler(plan_id: int, text: str) -> None:

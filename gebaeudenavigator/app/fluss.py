@@ -741,13 +741,15 @@ def gewerke_aus_netz(gebaeude_id: int) -> int:
 def plane_gewerke(verzoegerung: float = 30.0) -> None:
     """Einmal im Hintergrund für alle Gebäude mit Netz ``gewerke_aus_netz`` (nach dem Update auf v6)."""
     def lauf():
-        from . import netz
+        from . import auslastung, netz
+        auslastung.niedriger_thread()
         with db.verbindung() as conn:
             ids = [r["id"] for r in conn.execute("SELECT id FROM gebaeude ORDER BY id")]
         for gid in ids:
             try:
                 if netz.info(gid) is not None:
-                    gewerke_aus_netz(gid)
+                    with auslastung.schwer("gewerke", gid, "Gewerke aus dem Netz", auslastung.MIN_FREI_KLEIN_MB):
+                        gewerke_aus_netz(gid)
             except Exception:  # Hintergrund: nie abstürzen
                 log.exception("Gewerke aus dem Netz für Gebäude %s fehlgeschlagen", gid)
     t = threading.Timer(verzoegerung, lauf)
@@ -788,13 +790,22 @@ def plane_abgleich(gebaeude_id: int, verzoegerung: float = WARTEZEIT_S) -> None:
 
 
 def _abgleich_faellig(gebaeude_id: int) -> None:
-    from . import netz
+    """Abgleich im Hintergrund (Timer-Thread) – in der Warteschlange, danach gleich die Anlagen zuordnen
+    (die Lage ist dann frisch, so wartet der nächste Aufruf nicht)."""
+    from . import anlagennetz, auslastung, netz
+    auslastung.niedriger_thread()
     with _sperre:
         _abgleich.setdefault(gebaeude_id, {})["timer"] = None
+    if auslastung.wartet_schon("abgleich", gebaeude_id):
+        return                          # der wartende liest beim Start den dann aktuellen Stand
     try:
         if netz.info(gebaeude_id) is None:
             return
-        abgleich_jetzt(gebaeude_id)
+        with auslastung.schwer("abgleich", gebaeude_id, "Verknüpfungen ableiten", auslastung.MIN_FREI_KLEIN_MB):
+            if netz.info(gebaeude_id) is None:
+                return
+            abgleich_jetzt(gebaeude_id)
+            anlagennetz.vorrechnen_jetzt(gebaeude_id)
     except Exception:  # Hintergrund: nie abstürzen
         log.exception("Abgleich der Verknüpfungen für Gebäude %s fehlgeschlagen", gebaeude_id)
 

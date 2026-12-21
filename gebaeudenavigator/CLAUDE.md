@@ -32,6 +32,7 @@ gebaeudenavigator/
 │   ├── db.py models.py kennung.py jobs.py aks_katalog.py aks_import.py netz.py
 │   ├── fluss.py       # Fließrichtung, automatische „versorgt“-Verknüpfungen, Zählerbereiche
 │   ├── anlagennetz.py # Anlagen mit ihren Leitungen: Netzteil → Anlage (sicher/vermutet), Übersicht je Gewerk
+│   ├── auslastung.py  # Warteschlange für schwere Arbeiten, Priorität/OOM der Unterprozesse, Speicher, Datengrößen
 │   ├── zusammenhaenge.py # regelt/überwacht/misst … aus der Kennzeichnung (Etiketten-Stapel, Nummer, Zone, Register)
 │   ├── em.py          # Energiemanager-Client (Login, Zählerbaum, Zeitreihen, Cache)
 │   ├── lastgang.py    # Lastgang aus Stundenwerten: Ortszeit (eigene Sommerzeitregel), Tageswerte, Datenqualität, Sprünge
@@ -783,6 +784,25 @@ gebaeudenavigator/
     Leitung antippen wählt die Anlage), Knopf **Anlagen** im Gewerk-Kopf (Gewerke mit TGA-Plänen außer `KG_GEWERKE`), Bauteilkarte
     **Anlage im Plan** (oberste Anlage).
 
+42. **Auslastung** (0.27.0, keine Migration, Rico: „bitte das HA-Addon absichern“). HA-VM gemessen (2026-12-21): 2 Kerne,
+    5,9 GB (2,9 frei), Platte 58 GB (13,4 frei); Add-on im Leerlauf 60 MB, nach Lage + Zuordnung 250 MB. Vorher startete jeder
+    Upload sofort einen eigenen Worker (bis ~1,1 GB). `auslastung.schwer(art, schluessel, name, min_frei_mb)`: **eine**
+    Warteschlange (FIFO, `threading.Condition`) für Plan- und Legenden-Umwandlung, Netzaufbau, Abgleich im Hintergrund,
+    Gewerke nach Migration und Vorrechnen; geschachtelt im selben Thread läuft die innere sofort. Vor dem Start warten, bis
+    `MemAvailable` ≥ `MIN_FREI_MB` 1500 (Unterprozesse) bzw. `MIN_FREI_KLEIN_MB` 500 (Hauptprozess), höchstens 20 min, dann mit
+    Warnung trotzdem. Anfragen aus dem Browser (Karte, Bereich, „Jetzt ableiten“, Zuordnung nach 202) stehen **nicht** an.
+    Status: Pläne/Legenden `neu` = wartet (`vor` = Arbeiten davor, Verwaltung „wartet (n davor)“), `laeuft` erst mit dem Platz;
+    gelöscht, während er wartete → nichts tun. Netz: `status.vor`. `wartet_schon`: Abgleich/Vorrechnen nicht doppelt anstellen.
+    **Priorität**: Unterprozesse (`worker`, `rohrnetz`, `legende`) rufen als Erstes `als_hintergrund()` – nice 10 und
+    `oom_score_adj` 800 (bei Speichernot zuerst beendet, nicht HA; vererbt sich auf dwg2dxf). Eigene Hintergrund-Threads
+    `niedriger_thread()` (Linux: nice je Thread) – **nie** in Threads aus dem Pool von uvicorn, die werden wiederverwendet und
+    ohne Rechte lässt sich nice nicht zurücksetzen. **Vorrechnen**: `anlagennetz.plane_vorrechnen` 120 s nach dem Start (nur
+    Gebäude mit Netz) und `vorrechnen_jetzt` nach jedem Abgleich im Hintergrund; trägt sich als `_Lauf` in `_hintergrund` ein,
+    damit `bereit` nicht doppelt rechnet; Fehler nur ins Log. **Diagnose**: `/api/diagnose/auslastung` (Kerne, Last,
+    Speicher, Prozess, Warteschlange, Datengrößen je Art: Datenbank, Original-Pläne, Rohdaten, Ansichten, Netz, Anhänge …).
+    Migrationskopien: nur die letzten 3. **Backup**: `backup: cold` (SQLite mit WAL nicht im Lauf kopieren; danach
+    Neustart + Vorrechnen). Was davon ins Backup muss, nach der Messung auf HA entscheiden (`backup_exclude`).
+
 ## Entwicklung (lokal, Windows)
 ```bash
 PY=/c/Users/rico.loschwitz/tools/gn-venv/Scripts/python.exe
@@ -916,5 +936,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.25.0 auf HA (101f79b), Lastgang mit echten EM-Daten genutzt (Mehrverbrauch eingegrenzt)
 - [x] 0.26.0 Anlagen mit ihren Leitungen (Netzteil → Anlage sicher/vermutet, Anlage allein in 3D, Übersicht je Gewerk);
       lokal mit HA-Daten geprüft (PC + Handy); auf HA (41fbc09): erster Aufruf 69 s, danach 0,2–0,5 s; fremde Gewerke nahmen Stränge
-- [x] 0.26.1 nur Leitungen des eigenen Gewerks, erster Aufruf rechnet im Hintergrund (202 + Nachfragen)
+- [x] 0.26.1 nur Leitungen des eigenen Gewerks, erster Aufruf rechnet im Hintergrund (202 + Nachfragen); auf HA (4204fc3):
+      erster Aufruf 65 s mit Hinweis, Gewerk-Regel greift (Kondensat bleibt bei Kälte-/Lüftungsanlagen – gewollt)
+- [x] 0.27.0 Absichern: Warteschlange für schwere Arbeiten, niedrige Priorität, Vorrechnen nach dem Start, Auslastung in der
+      Diagnose, Backup bei angehaltenem Add-on
 - [ ] Danach: HA-Live-Werte, Offline

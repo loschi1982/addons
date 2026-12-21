@@ -8,7 +8,7 @@ import subprocess
 
 from fastapi import APIRouter, Depends, Request, UploadFile, File
 
-from .. import __version__, db
+from .. import __version__, auslastung, db
 from ..auth import Benutzer, bearbeiter, benutzer
 from ..config import get_settings
 
@@ -66,7 +66,14 @@ def diagnose(request: Request, b: Benutzer = Depends(benutzer)):
         },
         "datenbank": {"schema": schema, **zahlen},
         "speicher_frei_mb": round(frei / 1e6),
+        "maschine": auslastung.maschine(),
     }
+
+
+@router.get("/diagnose/auslastung")
+def diagnose_auslastung(_: Benutzer = Depends(benutzer)):
+    """Kerne, Arbeitsspeicher, Warteschlange und belegter Platz je Datenart (für die Verwaltung)."""
+    return {**auslastung.maschine(), "daten": auslastung.datengroessen(get_settings().daten_ordner)}
 
 
 @router.post("/diagnose/upload")

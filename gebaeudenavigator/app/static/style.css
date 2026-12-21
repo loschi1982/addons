@@ -403,7 +403,7 @@ table.tabelle { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tabelle td { border-bottom: 1px solid #eef0f3; padding: 6px; vertical-align: top; }
 .tabelle input, .tabelle select { padding: 5px 7px; border: 1px solid var(--rand); border-radius: 6px; width: 100%; min-width: 60px; }
 .tabelle input[type=number] { max-width: 90px; }
-.tabelle .zahl { text-align: right; font-variant-numeric: tabular-nums; color: var(--grau); }
+.tabelle .zahl { text-align: right; font-variant-numeric: tabular-nums; color: var(--grau); white-space: nowrap; }
 .tabelle .vorschlag { color: var(--primaer); font-weight: 600; white-space: nowrap; }
 .tabelle td.mitte { text-align: center; }
 .tabelle input[type=checkbox] { width: auto; min-width: 0; }
