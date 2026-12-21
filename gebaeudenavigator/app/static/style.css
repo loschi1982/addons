@@ -331,6 +331,7 @@ dl.eigenschaften dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap;
   display: inline-flex; align-items: center; gap: 6px;
 }
 .knopf:hover { border-color: var(--primaer); }
+a.knopf { color: inherit; text-decoration: none; }
 .knopf.primaer { background: var(--primaer); border-color: var(--primaer); color: #fff; }
 .knopf.gefahr { color: var(--fehler); border-color: #f0c4c0; }
 .knopf.kette { color: #8a3a00; border-color: #ffc89a; background: #fff6ee; }
@@ -529,7 +530,7 @@ nav.pfad { color: var(--grau); font-size: 13px; margin: -4px 0 6px; }
 .badge.vermutlich { background: var(--warn-hell); color: #6b3a00; font-size: 11px; padding: 0 7px; }
 .zusammenhaenge h4 { margin: 10px 0 0; font-size: 13px; font-weight: 600; color: var(--grau); }
 .zusammenhaenge .liste { margin-top: 0; }
-.zusammenhaenge .liste .neben { white-space: normal; }
+.zusammenhaenge .liste .neben, .kopien .liste .neben { white-space: normal; }
 .zusammenhaenge .knoepfe { margin-top: 8px; }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .knopf.klein { padding: 3px 10px; font-size: 13px; min-height: 0; }

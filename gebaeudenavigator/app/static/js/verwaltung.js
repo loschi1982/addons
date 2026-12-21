@@ -1228,6 +1228,55 @@ function auslastungInhalt(a) {
   ];
 }
 
+// Kopien der Datenbank (/api/sicherung): jede Nacht, von Hand, vor Updates, vor dem Zurücksetzen
+const KOPIE_ART = { nacht: 'Nacht', hand: 'von Hand', 'vor-migration': 'vor Update', 'vor-ruecksetzen': 'vor dem Zurücksetzen' };
+
+async function zeigeSicherung(ziel) {
+  const s = await api.get('/api/sicherung');
+  const neuLaden = () => zeigeSicherung(ziel).catch((e) => setze(ziel, el('p', { class: 'warnung', text: e.message })));
+  const jetzt = knopf('Jetzt eine Kopie anlegen', () => mitSperre(jetzt, async () => {
+    try { const r = await api.post('/api/sicherung'); toast(`Kopie angelegt (${r.name}).`); neuLaden(); } catch (e) { fehler(e); }
+  }));
+  const titel = (k) => `${KOPIE_ART[k.art] || k.art} · ${datum(k.zeit)}`;
+  const zeilen = s.kopien.map((k) => {
+    const knoepfe = [el('a', { class: 'knopf', href: api.url(`/api/sicherung/${encodeURIComponent(k.name)}`), download: k.name }, 'Herunterladen')];
+    if (k.zuruecksetzbar) {
+      const zurueck = knopf('Auf diesen Stand zurücksetzen', () => mitSperre(zurueck, async () => {
+        if (!confirm(`Datenbank auf die Kopie „${titel(k)}“ zurücksetzen?\n\n`
+          + `Bauteile, Anlagen, Verknüpfungen und Felder bekommen den Stand der Kopie${k.stand ? ` (letzte Bauteil-Änderung ${datum(k.stand)})` : ''}. `
+          + 'Was seitdem geändert wurde, geht verloren. Pläne, Fotos und Legenden bleiben, wie sie sind.\n\n'
+          + 'Der jetzige Stand wird vorher als Kopie abgelegt – damit lässt sich das Zurücksetzen rückgängig machen.')) return;
+        try {
+          const r = await api.post(`/api/sicherung/${encodeURIComponent(k.name)}/zuruecksetzen`);
+          geaendert = true;
+          const hinweise = [
+            r.plaene_ohne_dateien ? `${r.plaene_ohne_dateien} Pläne ohne Dateien` : '',
+            r.legenden_ohne_dateien ? `${r.legenden_ohne_dateien} Legenden ohne Dateien` : '',
+            r.unterbrochen ? `${r.unterbrochen} Umwandlungen neu starten` : '',
+            r.anhaenge_ohne_datei ? `${r.anhaenge_ohne_datei} Anhänge ohne Datei` : ''].filter(Boolean);
+          toast(`Zurückgesetzt.${hinweise.length ? ` ${hinweise.join(', ')} – siehe Pläne.` : ''}`, 'info', 8000);
+          neuLaden();
+        } catch (e) { fehler(e); }
+      }), 'gefahr');
+      knoepfe.push(zurueck);
+    }
+    return el('li', { class: 'plan-zeile' }, el('div', { class: 'haupt' },
+      el('div', {}, titel(k), ' ', k.zuruecksetzbar ? null : el('span', { class: 'badge', text: `andere Version (v${k.schema ?? '?'})` })),
+      el('div', { class: 'neben', text: [k.bauteile != null ? `${zahl(k.bauteile, 0)} Bauteile` : '',
+        k.stand ? `letzte Bauteil-Änderung ${datum(k.stand)}` : '', groesse(k.mb)].filter(Boolean).join(' · ') }),
+      el('div', { class: 'knoepfe' }, knoepfe)));
+  });
+  const z = s.zurueckgesetzt;
+  setze(ziel,
+    el('p', { class: 'hinweistext', text: `Jede Nacht ab ${s.nacht_stunde} Uhr legt das Add-on eine Kopie der Datenbank ab (die letzten `
+      + `${s.behalten.nacht} bleiben). Damit lässt sich ein Bedienfehler – etwa ein falscher Import – auf den Stand einer Kopie zurücksetzen. `
+      + 'Pläne, Fotos und Legenden sind Dateien und werden dabei nicht zurückgesetzt.' }),
+    z ? el('p', { class: 'hinweistext', text: `Zuletzt zurückgesetzt am ${datum(z.zeit)} von ${z.benutzer || '?'} auf „${z.kopie}“ `
+      + `(der Stand davor liegt als „${z.sicherung}“ bereit).` }) : null,
+    el('div', { class: 'knoepfe' }, jetzt),
+    zeilen.length ? el('div', { class: 'kopien' }, el('ul', { class: 'liste' }, zeilen)) : el('p', { class: 'hinweistext', text: 'Noch keine Kopie.' }));
+}
+
 async function zeigeDiagnose(ziel) {
   const z = app.z;
   const ausgabe = el('pre', { class: 'diagnose', text: 'Lade …' });
@@ -1276,8 +1325,10 @@ async function zeigeDiagnose(ziel) {
   });
 
   const auslastung = el('div', {}, el('p', { class: 'hinweistext', text: 'Lade …' }));
+  const kopien = z.info.darf_bearbeiten ? el('div', {}, el('p', { class: 'hinweistext', text: 'Lade …' })) : null;
   setze(ziel,
     abschnitt('Auslastung und Speicher', auslastung),
+    kopien ? abschnitt('Kopien der Datenbank', kopien) : null,
     abschnitt('Geräte-Test',
       el('p', { class: 'hinweistext', text: 'Auf jedem Diensthandy einmal öffnen: Kamera und (für Bearbeiter) Upload testen. Für den QR-Test ein Etikett scannen und danach hier nachsehen: bei qr_link_beim_start muss die Kennung stehen.' }),
       el('div', { class: 'knoepfe' }, kamera, kameraErg),
@@ -1286,6 +1337,7 @@ async function zeigeDiagnose(ziel) {
 
   api.get('/api/diagnose/auslastung').then((a) => setze(auslastung, ...auslastungInhalt(a)))
     .catch((e) => setze(auslastung, el('p', { class: 'warnung', text: e.message })));
+  if (kopien) zeigeSicherung(kopien).catch((e) => setze(kopien, el('p', { class: 'warnung', text: e.message })));
   try {
     const server = await api.get('/api/diagnose');
     ausgabe.textContent = JSON.stringify({ server, browser: client }, null, 2);

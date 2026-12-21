@@ -127,6 +127,7 @@ async def plan_hochladen(
             )
             pid = cur.lastrowid
         ordner = jobs.plan_ordner(pid)
+        shutil.rmtree(ordner, ignore_errors=True)    # verwaist (Datenbank zurückgesetzt): nichts davon übernehmen
         ordner.mkdir(parents=True, exist_ok=True)
         shutil.move(str(tmp), ordner / f"quelle{endung}")
     finally:

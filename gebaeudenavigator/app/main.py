@@ -22,10 +22,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, anlagennetz, db, fluss, jobs
+from . import __version__, anlagennetz, db, fluss, jobs, sicherung
 from .auth import SCHREIBEND, absender_erlaubt, ermittle_benutzer
 from .config import get_settings
-from .routers import aks, anlagennamen, bauteile, em, etiketten, geraete, hoehen, huelle, legenden, netz, plaene, stamm, system, szene
+from .routers import aks, anlagennamen, bauteile, em, etiketten, geraete, hoehen, huelle, legenden, netz, plaene, sicherung as sicherung_api, stamm, system, szene
 
 STATIC_DIR = Path(__file__).parent / "static"
 log = logging.getLogger("gebaeudenavigator")
@@ -43,6 +43,7 @@ async def lifespan(app: FastAPI):
         fluss.plane_gewerke()       # bestehende DB: Gewerke aus dem Netz einmal nachtragen (v6, Kälte v7)
     fluss.plane_regelstand()        # Update mit neuen Ableitungsregeln: Verknüpfungen einmal neu ableiten
     anlagennetz.plane_vorrechnen()  # Fließrichtung + Anlagen im Voraus (sonst wartet der erste Aufruf ~1 min)
+    sicherung.plane_nachts()        # Kopie der Datenbank jede Nacht (die letzten 7 bleiben)
     yield
 
 
@@ -81,7 +82,8 @@ async def schutz(request: Request, call_next):
 
 
 for r in (system.router, stamm.router, plaene.router, legenden.router, bauteile.router, szene.router,
-          etiketten.router, aks.router, netz.router, em.router, hoehen.router, geraete.router, huelle.router, anlagennamen.router):
+          etiketten.router, aks.router, netz.router, em.router, hoehen.router, geraete.router, huelle.router, anlagennamen.router,
+          sicherung_api.router):
     app.include_router(r)
 
 

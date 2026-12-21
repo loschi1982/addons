@@ -33,6 +33,7 @@ gebaeudenavigator/
 │   ├── fluss.py       # Fließrichtung, automatische „versorgt“-Verknüpfungen, Zählerbereiche
 │   ├── anlagennetz.py # Anlagen mit ihren Leitungen: Netzteil → Anlage (sicher/vermutet), Übersicht je Gewerk
 │   ├── auslastung.py  # Warteschlange für schwere Arbeiten, Priorität/OOM der Unterprozesse, Speicher, Datengrößen
+│   ├── sicherung.py   # Kopien der Datenbank (nachts, von Hand, vor Migration/Zurücksetzen), Zurücksetzen im Betrieb
 │   ├── zusammenhaenge.py # regelt/überwacht/misst … aus der Kennzeichnung (Etiketten-Stapel, Nummer, Zone, Register)
 │   ├── em.py          # Energiemanager-Client (Login, Zählerbaum, Zeitreihen, Cache)
 │   ├── lastgang.py    # Lastgang aus Stundenwerten: Ortszeit (eigene Sommerzeitregel), Tageswerte, Datenqualität, Sprünge
@@ -45,7 +46,7 @@ gebaeudenavigator/
 │   ├── huelle.py      # Außenhaut: Prüfung gn-huelle-1, Delaunay-Dachfläche, Höhenpunkte, Speicher je Gebäude
 │   ├── cad/           # dxf_lesen (Rekursion, Einheiten, Räume), layer_vorschlag, aks, medien,
 │   │                  # koten (Höhenkoten), geraete (Elektrogeräte), geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz, legende (Unterprozesse)
-│   ├── routers/       # system stamm plaene legenden hoehen geraete huelle bauteile szene etiketten aks netz em anlagennamen
+│   ├── routers/       # system stamm plaene legenden hoehen geraete huelle bauteile szene etiketten aks netz em anlagennamen sicherung
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
 │                      #   panel,anlagen,anlagennetz,schema,verwaltung,scanner,foto,druck,em,zaehlerschema,lastgang,legende,huelle}.js vendor/
 └── tests/             # conftest baut synthetische DXF (UTM-Versatz, Bulges, Blöcke, Raumstempel, XREF)
@@ -800,8 +801,26 @@ gebaeudenavigator/
     Gebäude mit Netz) und `vorrechnen_jetzt` nach jedem Abgleich im Hintergrund; trägt sich als `_Lauf` in `_hintergrund` ein,
     damit `bereit` nicht doppelt rechnet; Fehler nur ins Log. **Diagnose**: `/api/diagnose/auslastung` (Kerne, Last,
     Speicher, Prozess, Warteschlange, Datengrößen je Art: Datenbank, Original-Pläne, Rohdaten, Ansichten, Netz, Anhänge …).
-    Migrationskopien: nur die letzten 3. **Backup**: `backup: cold` (SQLite mit WAL nicht im Lauf kopieren; danach
-    Neustart + Vorrechnen). Was davon ins Backup muss, nach der Messung auf HA entscheiden (`backup_exclude`).
+    Migrationskopien: nur die letzten 3 (aufgeräumt erst seit 0.28.0 bei jedem Start). **Backup**: `backup: cold` (SQLite
+    mit WAL nicht im Lauf kopieren; danach Neustart + Vorrechnen); `backup_exclude` nicht gesetzt.
+
+43. **Kopien der Datenbank** (0.28.0, keine Migration, Rico: Bedienfehler ohne Wiederherstellung der ganzen VM rückgängig
+    machen). `sicherung.py`: Kopie mit der Backup-API von SQLite in eine `.tmp`, `journal_mode = DELETE` (eine Datei),
+    `quick_check`, erst dann `os.replace` auf den Namen. Arten und Anzahl (`BEHALTEN`, neueste nach mtime): `nacht-JJJJ-MM-TT`
+    7, `hand-…` 3, `vor-migration-…` 3, `vor-ruecksetzen-…` 3; `aufraeumen` bei jedem Start (`db.init_db`) und nach jeder
+    Kopie, halbe Kopien > 1 h weg, fremde Dateien bleiben. **Nachts**: Thread prüft alle 10 min (erste Prüfung 5 min nach dem
+    Start), fällig ab 3 Uhr **Ortszeit** (`lastgang.utc_versatz`, kein tzdata), wenn die Kopie des Tages fehlt – war das
+    Add-on nachts aus, kommt sie beim nächsten Prüfen. Thread endet, wenn der Datenordner wechselt (Tests).
+    **Zurücksetzen** (`POST /api/sicherung/{name}/zuruecksetzen`, nur Bearbeiter): nur gleiches Schema (`user_version`,
+    Migrationskopien also nicht) und leere Warteschlange (sonst 409), hält währenddessen den Platz der Warteschlange;
+    erst `vor-ruecksetzen`-Kopie, dann Backup-API **in die laufende Datenbank** (Probe: andere Verbindungen sehen sofort den
+    alten Stand, WAL bleibt) – kein Neustart. Danach Zwischenspeicher weg (`fluss.vergiss`, `anlagennetz.vergiss`; die
+    Schlüssel ändern sich ohnehin), Pläne/Legenden mit `laeuft`/`neu` → Fehler, ohne Ordner → Fehler „Dateien fehlen“ (nicht
+    nach `quelle*` fragen: umgewandelt ohne Original ist ein Plan nutzbar – lokale HA-Kopie hatte 86 solche), Ordner ohne Eintrag und Anhänge ohne Datei nur gezählt; `einstellungen sicherung:zurueckgesetzt`;
+    `plane_regelstand` + Vorrechnen. **Falle**: Plan-/Legenden-Ids sind `INTEGER PRIMARY KEY` ohne AUTOINCREMENT → nach dem
+    Zurücksetzen bekommt ein neuer Plan die Nummer eines verwaisten Ordners → Upload leert den Ordner zuerst.
+    Liste liest Kopien mit `mode=ro&immutable=1` (Schema, Bauteile, letzte Bauteil-Änderung). Download als
+    `application/octet-stream` + `attachment`. Verwaltung → Diagnose → „Kopien der Datenbank“ (nur Bearbeiter).
 
 ## Entwicklung (lokal, Windows)
 ```bash
@@ -939,5 +958,8 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.26.1 nur Leitungen des eigenen Gewerks, erster Aufruf rechnet im Hintergrund (202 + Nachfragen); auf HA (4204fc3):
       erster Aufruf 65 s mit Hinweis, Gewerk-Regel greift (Kondensat bleibt bei Kälte-/Lüftungsanlagen – gewollt)
 - [x] 0.27.0 Absichern: Warteschlange für schwere Arbeiten, niedrige Priorität, Vorrechnen nach dem Start, Auslastung in der
-      Diagnose, Backup bei angehaltenem Add-on
+      Diagnose, Backup bei angehaltenem Add-on; auf HA (33d7bfe): Vorrechnen 2 min nach dem Start (~75 s, 60 → 250 MB),
+      Anlagen-Übersicht danach 0,6 s; Daten 3,6 GB (Original-DWG 2,3 GB, Rohdaten 0,95 GB, Beiwerk 0,1 GB, DB 42 MB)
+- [x] 0.28.0 Kopien der Datenbank jede Nacht (7 Tage), von Hand, Herunterladen, Zurücksetzen im Betrieb (mit Kopie davor);
+      alte Migrationskopien bei jedem Start aufgeräumt
 - [ ] Danach: HA-Live-Werte, Offline

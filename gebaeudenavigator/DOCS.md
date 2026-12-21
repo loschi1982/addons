@@ -727,11 +727,27 @@ aus „Lüftung / Kälte“ beim Update auf 0.14, Fernmelde-Anlagen (Katalog-KG 
 beim Update auf 0.16.
 
 ## Daten und Auslastung
-Alles liegt im Add-on-Ordner `/data` (Datenbank, Pläne, Fotos) und ist im
-Home-Assistant-Backup enthalten – **wenn** das Backup Add-ons einschließt (Einstellungen →
-System → Backups; automatische Backups am besten auf einen Netzwerkspeicher). Während des
-Backups hält Home Assistant das Add-on kurz an (sonst könnte die Datenbank mitten in einem
-Schreibvorgang kopiert werden); danach startet es von selbst wieder.
+Alles liegt im Add-on-Ordner `/data` (Datenbank, Pläne, Fotos). Gesichert wird es mit der
+ganzen virtuellen Maschine oder im Home-Assistant-Backup – dort nur, **wenn** das Backup
+Add-ons einschließt (Einstellungen → System → Backups). Während eines HA-Backups hält Home
+Assistant das Add-on kurz an (sonst könnte die Datenbank mitten in einem Schreibvorgang
+kopiert werden); danach startet es von selbst wieder.
+
+### Kopien der Datenbank
+Jede Nacht ab 3 Uhr legt das Add-on eine Kopie der Datenbank ab; die letzten 7 bleiben
+(war das Add-on nachts aus, kommt sie beim nächsten Start). **Verwaltung → Diagnose →
+Kopien der Datenbank** (nur Bearbeiter):
+- **Jetzt eine Kopie anlegen** – etwa vor einem großen Import.
+- **Herunterladen** – die Kopie als Datei.
+- **Auf diesen Stand zurücksetzen** – Bauteile, Anlagen, Verknüpfungen und Felder bekommen den
+  Stand der Kopie, was seitdem geändert wurde, geht verloren. Vorher legt das Add-on eine Kopie
+  des jetzigen Stands an („vor dem Zurücksetzen“), damit lässt sich das Zurücksetzen
+  rückgängig machen. Geht nur, wenn gerade nichts umgewandelt oder berechnet wird.
+
+Pläne, Fotos und Legenden sind Dateien und werden nicht zurückgesetzt: Ein Plan, der nach der
+Kopie gelöscht wurde, steht danach mit „Dateien fehlen“ in der Liste und muss neu hochgeladen
+werden; ein Plan, der nach der Kopie hochgeladen wurde, fehlt in der Liste. Kopien vor einem
+Update der Datenbank („vor Update“) lassen sich nur herunterladen.
 
 Das Add-on teilt sich Prozessor und Arbeitsspeicher mit Home Assistant. Damit HA flüssig
 bleibt:

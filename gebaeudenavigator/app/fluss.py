@@ -418,6 +418,12 @@ def lage_bereit(gebaeude_id: int) -> Lage | None:
     return alt[1] if alt and alt[0] == schl else None
 
 
+def vergiss() -> None:
+    """Zwischengespeicherte Lagen verwerfen (nach dem Zurücksetzen der Datenbank)."""
+    with _sperre:
+        _lagen.clear()
+
+
 def ermittle(gebaeude_id: int) -> Lage:
     """Andocken, Bäume und abgeleitete Kanten aller Medien (zwischengespeichert, bis sich
     Netz, Bauteile oder Einspeisungen ändern). ``netz.NetzFehlt`` ohne Netz."""

@@ -99,6 +99,7 @@ async def hochladen(
                 (gebaeude_id, titel.strip(), json.dumps(gew), name, b.kurz, db.jetzt()),
             ).lastrowid
         ordner = jobs.legenden_ordner(lid)
+        shutil.rmtree(ordner, ignore_errors=True)    # verwaist (Datenbank zurückgesetzt)
         ordner.mkdir(parents=True, exist_ok=True)
         shutil.move(str(tmp), ordner / f"quelle{endung}")
     finally:

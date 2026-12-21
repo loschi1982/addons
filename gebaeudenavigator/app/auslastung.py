@@ -226,7 +226,7 @@ DATEI_ARTEN = (
     ("netz", "Leitungsnetz (neu berechenbar)"),
     ("anhaenge", "Fotos und Anhänge"),
     ("legenden", "Legenden"),
-    ("sicherungen", "Datenbank-Kopien vor Updates"),
+    ("sicherungen", "Datenbank-Kopien (nachts, vor Updates)"),
     ("sonst", "Sonstiges"),
 )
 

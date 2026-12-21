@@ -551,6 +551,13 @@ def vorrechnen_jetzt(gebaeude_id: int) -> None:
         lauf.ende()
 
 
+def vergiss() -> None:
+    """Zwischengespeicherte Zuordnungen verwerfen (nach dem Zurücksetzen der Datenbank)."""
+    with _sperre:
+        _cache.clear()
+        _fehler.clear()
+
+
 def plane_vorrechnen(verzoegerung: float = VORRECHNEN_NACH_START_S) -> None:
     """Nach dem Start: für jedes Gebäude mit Leitungsnetz im Voraus zuordnen (Warteschlange, niedrige
     Priorität). Sonst rechnet der erste Aufruf nach einem Neustart auf HA rund eine Minute; danach belegt das
@@ -766,5 +773,5 @@ def anlage_von_bauteil(gebaeude_id: int, bauteil_id: int) -> int | None:
     return oberste_anlagen(anlagen).get(r["anlage_id"])
 
 
-__all__ = ["Zuordnung", "zuordnung", "bereit", "vorrechnen_jetzt", "plane_vorrechnen", "gewerk_passt", "fuer_anlage", "uebersicht", "Raster", "naechste", "stufe_sicher", "stufe_kennzeichnung",
+__all__ = ["Zuordnung", "zuordnung", "bereit", "vorrechnen_jetzt", "plane_vorrechnen", "vergiss", "gewerk_passt", "fuer_anlage", "uebersicht", "Raster", "naechste", "stufe_sicher", "stufe_kennzeichnung",
            "stufe_nachbar", "stimmt_fuer", "oberste_anlagen", "nachkommen", "luftart", "anlage_zur_aks"]

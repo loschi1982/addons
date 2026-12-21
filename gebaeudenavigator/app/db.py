@@ -447,14 +447,12 @@ def probelauf() -> Iterator[sqlite3.Connection]:
 #: Schema-Version vor dem letzten ``init_db`` (0 = neue DB) – für einmalige Nacharbeiten
 vorher: int | None = None
 
-MIGRATIONS_KOPIEN = 3   # Datenbank-Kopien vor Migrationen, die behalten werden
-
-
 def init_db() -> int:
     """Legt Ordner an, setzt WAL und spielt fehlende Migrationen ein.
 
     Gibt die erreichte Schema-Version zurück.
     """
+    from . import sicherung        # sicherung importiert db
     s = get_settings()
     for ordner in (s.daten_ordner, s.plan_ordner, s.anhang_ordner, s.backup_ordner, s.legenden_ordner):
         ordner.mkdir(parents=True, exist_ok=True)
@@ -467,13 +465,7 @@ def init_db() -> int:
         vorher = aktuell
         skripte = migrationen()
         if aktuell < len(skripte) and aktuell > 0:
-            ziel = s.backup_ordner / f"vor-migration-v{aktuell}-{datetime.now():%Y%m%d-%H%M%S}.db"
-            sicherung = sqlite3.connect(ziel)
-            conn.backup(sicherung)
-            sicherung.close()
-            # nur die letzten Kopien behalten (je eine ganze Datenbank, landen sonst alle im HA-Backup)
-            for alt in sorted(s.backup_ordner.glob("vor-migration-v*.db"), key=lambda f: f.stat().st_mtime)[:-MIGRATIONS_KOPIEN]:
-                alt.unlink(missing_ok=True)
+            sicherung.kopiere(conn, s.backup_ordner / f"vor-migration-v{aktuell}-{datetime.now():%Y%m%d-%H%M%S}.db")
         for version in range(aktuell, len(skripte)):
             try:
                 conn.executescript(
@@ -487,6 +479,7 @@ def init_db() -> int:
         return conn.execute("PRAGMA user_version").fetchone()[0]
     finally:
         conn.close()
+        sicherung.aufraeumen()      # je Art nur die neuesten Kopien (auch ohne Migration, seit 0.28.0)
 
 
 def zeile(row: sqlite3.Row | None) -> dict | None:
