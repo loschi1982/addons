@@ -73,7 +73,8 @@ export class Viewer {
     // TGA-Leitungen: Schalter, ausgeblendete Medien und Gewerke, 3D alle sichtbaren Geschosse
     this.leitungen = { an: true, aus: new Set(), gewerkeAus: new Set(), alle: true };
     this.gebaeude = { waende: true, grundriss: true, details: true, huelle: true };   // Ebene „Gebäude“
-    this.netz = { da: false, an: true };   // Netzbereich geladen / eingeschaltet
+    // Netzbereich geladen / eingeschaltet; allein = übrige TGA-Leitungen aus (Anlage), blass = doch blass zeigen
+    this.netz = { da: false, an: true, allein: false, blass: false };
     this.aktiv = null;
     this.bbox = null;                      // [minx, miny, maxx, maxy] in Gebäudekoordinaten
     this._angefordert = false;
@@ -611,6 +612,7 @@ export class Viewer {
   setzeNetz(daten) {
     for (const e of this.ebenen.values()) this._entsorgeNetz(e);
     this.netz.da = false;
+    this.netz.allein = false;
     for (const [gid, arten] of daten || []) {
       const e = this.ebenen.get(gid);
       if (!e) continue;
@@ -648,34 +650,61 @@ export class Viewer {
   // Zählerbereiche: daten = Map(geschoss_id -> {seg: Float32Array (6 je Linie), zaehler: Uint16Array
   // (Index in farben je Linie)}), farben = ['#rrggbb', …]. Belegt dieselbe Ebene wie der Netzbereich.
   setzeZaehlerNetz(daten, farben) {
+    const umgesetzt = new Map();
+    for (const [gid, { seg, zaehler }] of daten || []) umgesetzt.set(gid, { seg, index: zaehler });
+    this.setzeFarbNetz(umgesetzt, farben);
+  }
+
+  // Netz mit einer Farbe je Index (Zählerbereich, Anlage, Medium): daten = Map(geschoss_id -> {seg: Float32Array
+  // (6 je Linie), index: Uint8/16Array (Index in farben je Linie), vermutet: Uint8Array | null}). Vermutete
+  // Linien gestrichelt. Belegt dieselbe Ebene wie der Netzbereich.
+  setzeFarbNetz(daten, farben) {
     for (const e of this.ebenen.values()) this._entsorgeNetz(e);
     this.netz.da = false;
+    this.netz.allein = false;            // „nur die Anlage“ setzt der Aufrufer danach (setzeNetzAllein)
     this._zaehlerFarben = farben.map((f) => new THREE.Color(f));
-    for (const [gid, { seg, zaehler }] of daten || []) {
+    for (const [gid, { seg, index, vermutet }] of daten || []) {
       const e = this.ebenen.get(gid);
       if (!e || !seg?.length) continue;
-      const pos = new Float32Array(seg.length);
-      for (let i = 0; i < seg.length; i += 6) {
-        pos[i] = seg[i]; pos[i + 1] = seg[i + 4]; pos[i + 2] = -seg[i + 1];
-        pos[i + 3] = seg[i + 2]; pos[i + 4] = seg[i + 5]; pos[i + 5] = -seg[i + 3];
-      }
-      const geo = new LineSegmentsGeometry();
-      geo.setPositions(pos);
-      const material = new LineMaterial({ color: 0xffffff, vertexColors: true, linewidth: 4, depthTest: false, depthWrite: false, transparent: true });
-      material.resolution.set(this.breite, this.hoehePx);
-      const o = new LineSegments2(geo, material);
-      o.renderOrder = 20;
-      o.userData.zaehler = zaehler;
+      const n = seg.length / 6;
       const gruppe = new THREE.Group();
-      gruppe.add(o);
+      const objekte = [];
+      for (const strich of [false, true]) {
+        const wahl = [];
+        for (let i = 0; i < n; i++) if (!!(vermutet && vermutet[i]) === strich) wahl.push(i);
+        if (!wahl.length) continue;
+        const pos = new Float32Array(wahl.length * 6);
+        const idx = new Uint16Array(wahl.length);
+        wahl.forEach((i, j) => {
+          const s = i * 6, p = j * 6;
+          pos[p] = seg[s]; pos[p + 1] = seg[s + 4]; pos[p + 2] = -seg[s + 1];
+          pos[p + 3] = seg[s + 2]; pos[p + 4] = seg[s + 5]; pos[p + 5] = -seg[s + 3];
+          idx[j] = index[i];
+        });
+        const geo = new LineSegmentsGeometry();
+        geo.setPositions(pos);
+        const material = new LineMaterial({
+          color: 0xffffff, vertexColors: true, linewidth: strich ? 3.5 : 4, depthTest: false, depthWrite: false,
+          transparent: true, dashed: strich, dashSize: 0.4, gapSize: 0.3,
+        });
+        material.resolution.set(this.breite, this.hoehePx);
+        const o = new LineSegments2(geo, material);
+        if (strich) o.computeLineDistances();
+        o.renderOrder = 20;
+        o.userData.zaehler = idx;
+        o.userData.pos = pos;
+        gruppe.add(o);
+        objekte.push(o);
+      }
+      if (!objekte.length) continue;
       e.gruppe.add(gruppe);
-      e.netz = { gruppe, objekte: [o] };
+      e.netz = { gruppe, objekte };
       this.netz.da = true;
     }
     this.hebeZaehlerHervor(null);
   }
 
-  // Zähler hervorheben (Index oder Menge von Indizes – ein Bereich samt Bereichen dahinter),
+  // Index (Zähler, Anlage …) hervorheben – Index oder Menge von Indizes (ein Bereich samt Bereichen dahinter),
   // die anderen grau; null = alle farbig
   hebeZaehlerHervor(index) {
     const grau = new THREE.Color('#b0b7c0');
@@ -695,8 +724,45 @@ export class Viewer {
     this.aktualisiereDarstellung();
   }
 
+  // Index der Farbnetz-Linie unter dem Finger (≤ max px, sichtbare Geschosse), sonst null
+  netzIndexBei(clientX, clientY, max = 8) {
+    if (!this.netz.da || !this.netz.an) return null;
+    const r = this.canvas.getBoundingClientRect();
+    const px = clientX - r.left, py = clientY - r.top;
+    const a = new THREE.Vector3(), b = new THREE.Vector3();
+    let best = max * max, treffer = null;
+    for (const [gid, e] of this.ebenen) {
+      if (!e.netz || !this.istSichtbar(gid) || (this.modus === '2d' && gid !== this.aktiv)) continue;
+      e.netz.gruppe.updateWorldMatrix(true, false);
+      for (const o of e.netz.objekte) {
+        const { pos, zaehler: idx } = o.userData;
+        if (!pos) continue;
+        const m = o.matrixWorld;
+        for (let i = 0, j = 0; i < pos.length; i += 6, j++) {
+          a.set(pos[i], pos[i + 1], pos[i + 2]).applyMatrix4(m).project(this.kamera);
+          b.set(pos[i + 3], pos[i + 4], pos[i + 5]).applyMatrix4(m).project(this.kamera);
+          if (a.z > 1 || b.z > 1) continue;
+          const ax = (a.x + 1) / 2 * this.breite, ay = (1 - a.y) / 2 * this.hoehePx;
+          const bx = (b.x + 1) / 2 * this.breite, by = (1 - b.y) / 2 * this.hoehePx;
+          const vx = bx - ax, vy = by - ay, ll = vx * vx + vy * vy;
+          const t = ll > 0 ? Math.max(0, Math.min(1, ((px - ax) * vx + (py - ay) * vy) / ll)) : 0;
+          const dx = ax + t * vx - px, dy = ay + t * vy - py, d = dx * dx + dy * dy;
+          if (d < best) { best = d; treffer = idx[j]; }
+        }
+      }
+    }
+    return treffer;
+  }
+
   setzeNetzAn(an) {
     this.netz.an = !!an;
+    this.aktualisiereDarstellung();
+  }
+
+  // Nur das Netz zeigen (Anlage): übrige TGA-Leitungen aus, oder mit `blass` nur zurückgenommen
+  setzeNetzAllein(allein, blass = false) {
+    this.netz.allein = !!allein;
+    this.netz.blass = !!blass;
     this.aktualisiereDarstellung();
   }
 
@@ -741,14 +807,15 @@ export class Viewer {
       // Ist ein Netzbereich zu sehen, treten die übrigen Leitungen zurück.
       const leitungen = this.zeigtLeitungen(g.id);
       const netzAn = this.netz.da && this.netz.an;
+      const allein = netzAn && this.netz.allein && !this.netz.blass;    // nur das Netz, übrige Leitungen aus
       let sichtbar = false;
       const { aus, gewerkeAus } = this.leitungen;
       for (const tga of e.tga.values()) {
-        tga.gruppe.visible = leitungen;
+        tga.gruppe.visible = leitungen && !allein;
         tga.gruppe.scale.y = dreiD ? 1 : FLACH;
         tga.gruppe.position.y = dreiD ? 0 : HOEHE_LEITUNG;
         for (const { o, medium, gewerk } of tga.objekte) {
-          o.visible = !gewerkeAus.has(gewerk) && (medium ? !aus.has(medium) : istAktiv);
+          o.visible = !allein && !gewerkeAus.has(gewerk) && (medium ? !aus.has(medium) : istAktiv);
           if (istAktiv && leitungen && o.visible && medium) sichtbar = true;
           const deck = netzAn ? DECKKRAFT_LEITUNG_NETZ : 1;
           if (o.material.opacity !== deck) {

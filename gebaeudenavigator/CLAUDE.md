@@ -31,6 +31,7 @@ gebaeudenavigator/
 │   ├── auth.py        # Benutzer aus X-Remote-User-*; bearbeiter-Liste (leer = alle)
 │   ├── db.py models.py kennung.py jobs.py aks_katalog.py aks_import.py netz.py
 │   ├── fluss.py       # Fließrichtung, automatische „versorgt“-Verknüpfungen, Zählerbereiche
+│   ├── anlagennetz.py # Anlagen mit ihren Leitungen: Netzteil → Anlage (sicher/vermutet), Übersicht je Gewerk
 │   ├── zusammenhaenge.py # regelt/überwacht/misst … aus der Kennzeichnung (Etiketten-Stapel, Nummer, Zone, Register)
 │   ├── em.py          # Energiemanager-Client (Login, Zählerbaum, Zeitreihen, Cache)
 │   ├── lastgang.py    # Lastgang aus Stundenwerten: Ortszeit (eigene Sommerzeitregel), Tageswerte, Datenqualität, Sprünge
@@ -45,7 +46,7 @@ gebaeudenavigator/
 │   │                  # koten (Höhenkoten), geraete (Elektrogeräte), geometrie_format (roh.npz, netz.npz, GNV1-Ansicht), worker, rohrnetz, legende (Unterprozesse)
 │   ├── routers/       # system stamm plaene legenden hoehen geraete huelle bauteile szene etiketten aks netz em anlagennamen
 │   └── static/        # index.html style.css js/{main,api,dom,geometrie,viewer,overlay,
-│                      #   panel,anlagen,schema,verwaltung,scanner,foto,druck,em,zaehlerschema,lastgang,legende,huelle}.js vendor/
+│                      #   panel,anlagen,anlagennetz,schema,verwaltung,scanner,foto,druck,em,zaehlerschema,lastgang,legende,huelle}.js vendor/
 └── tests/             # conftest baut synthetische DXF (UTM-Versatz, Bulges, Blöcke, Raumstempel, XREF)
 ```
 
@@ -748,6 +749,32 @@ gebaeudenavigator/
     `∿` im Zählerschema (auch `em:`-Knoten), Eltern/Kinder-Chips im Lastgang (← zurück führt den Weg zurück).
     localStorage `lastgang` (Größe, Zeitraum, Vorjahr); Grundlast fast immer 0 → Mittel (nur für diesen Zähler).
 
+41. **Anlagen mit ihren Leitungen** (0.26.0, keine Migration, Rico: „einzelne Anlagen im 3D-Modell darstellen, bei RLT-Anlagen
+    nur die zugehörigen Kanäle“). `anlagennetz.zuordnung` rechnet aus `fluss.ermittle` (Lage) je Medium Anlage (feinste) und
+    `vermutet` je Netzteil; **nichts gespeichert**, Zwischenspeicher hängt an der Lage (Identität) + Anlagenfeldern + mtime der
+    `aks.json`. **Saat** = angedockte Bauteile mit Anlage (`am_knoten`, erstes passende), **ohne Zähler** und ohne
+    **Zähleranlagen** (oberste Anlage mit ≥ `ZAEHLER_ANTEIL` = 50 % Zählern – am Namen nicht erkennbar, die Zähleranlage heißt
+    wie ihre AKS). **Stufe 1 sicher**: stromauf entlang `baum.ordnung` (wie `rep` in `fluss.ableiten`), sonst Breitensuche zur
+    nächsten Saat; **Mehrheit** je Teilnetz (`komp`): oberste Anlage mit ≥ `MEHRHEIT` = 80 % der Saat bekommt das ganze
+    Teilnetz (feinste aus der nächsten eigenen Saat). **Stufe 2 vermutet** (Teilnetze ohne Saat): (a) Kennzeichnungen + Datenblöcke
+    der aktiven TGA-Pläne (Lage wie `aks_import`), Anlage = längster vorhandener AKS-Präfix, stimmen für das Teilnetz des
+    **nächsten** Teils ≤ `KENNZ_M` = 1,5 m (Draufsicht, alle Teile – liegt ein zugeordnetes näher, zählt die Stimme nicht),
+    `stimmt_fuer`: keine Anlagen ohne Leitungen (Elektro/MSR …), am Luftnetz nur passende Luftart (`luftart` aus den Namen), am
+    Rohr keine Luft-Komponenten (`LUFT_TYP`); dazu Datenblöcke direkt am Teil (`netz.anlage`); ab 80 %. (b) **Nachbarstück**:
+    Enden freier Teile ≤ `NACHBAR_M` = 0,3 m (3D) an zugeordneten Teilen, alle Treffer eines Teilnetzes nennen dieselbe oberste
+    Anlage, bis 3 Runden. Räumliche Suche `Raster` (numpy, Zelle ≥ 2 r, kein scipy). EPH lokal (HA-Kopie): Zu-/Abluft 78–79 %
+    der Teile zugeordnet (63 % sicher), Heizung 93–95 %, Kälte 96–98 %, Kältemittel 80 %, Außen-/Fortluft/Entrauchung 26–37 %,
+    Kondensat 61 % (nur vermutet); Rechenzeit nach `ermittle` ~4 s, danach 0,1 s.
+    API `GET /api/netz/anlage?anlage_id|bauteil_id` (samt Teilanlagen: Medien mit Farbe/Teile/vermutet/Länge, Geschosse,
+    Geometrie je Geschoss `seg` + `farbe` <u1 Index in `medien` + `vermutet`, Bauteile, Hinweise) und `/api/netz/anlagen?gewerk`
+    (Übersicht: oberste Anlagen nach Teilen, `fluss.FARBEN` reihum, `anlage` <u2); ohne Netz 202 + Aufbau wie `/bereich`.
+    Client: `viewer.setzeFarbNetz` (ersetzt `setzeZaehlerNetz`, je Geschoss durchgezogen + gestrichelt mit vertexColors,
+    `hebeZaehlerHervor` für beide), `setzeNetzAllein` (übrige TGA-Leitungen aus, „blass“ = localStorage `anlage_rest`),
+    `netzIndexBei` (nächste Netzlinie ≤ 8 px am Bildschirm). `app.zeigeAnlageImPlan` lädt die Leitungen (ohne Netz/ohne Leitung wie
+    früher nur Pins; „Strang verbinden“ ohne), `z.netz.art` = `anlage` | `anlagen`; Übersicht `anlagennetz.js` (Panel `.breit`, Suche,
+    Leitung antippen wählt die Anlage), Knopf **Anlagen** im Gewerk-Kopf (Gewerke mit TGA-Plänen außer `KG_GEWERKE`), Bauteilkarte
+    **Anlage im Plan** (oberste Anlage).
+
 ## Entwicklung (lokal, Windows)
 ```bash
 PY=/c/Users/rico.loschwitz/tools/gn-venv/Scripts/python.exe
@@ -878,4 +905,7 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.24.0 auf HA (2026-12-18, cca70ee): Abgleich lief von selbst (65 s), 237 Bauteile mit Stromkreis, 219 mit Verteiler
       (lokal 228/210 – alle gleich, HA hat 9 mehr: Symbole, die in der lokalen Kopie fehlen); Szene, Absperrkette, EM-Vorschläge unverändert
 - [x] 0.25.0 Lastgang je EM-Zähler (Stundenwerte zwei Jahre, Tageswerte, Teppich, Sprünge, Datenqualität); lokal mit Fake-EM geprüft (PC + Handy)
+- [x] 0.25.0 auf HA (101f79b), Lastgang mit echten EM-Daten genutzt (Mehrverbrauch eingegrenzt)
+- [x] 0.26.0 Anlagen mit ihren Leitungen (Netzteil → Anlage sicher/vermutet, Anlage allein in 3D, Übersicht je Gewerk);
+      lokal mit HA-Daten geprüft (PC + Handy)
 - [ ] Danach: HA-Live-Werte, Offline

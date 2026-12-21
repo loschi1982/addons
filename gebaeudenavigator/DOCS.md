@@ -74,7 +74,8 @@ Anlagen sind gegliedert – Anlage → Teilanlage → … (bis 8 Ebenen), z. B.:
 - **Anlagen-Symbol** oben: Übersicht aller Anlagen. Eine Anlage antippen → Karte mit
   Pfad, Beschreibung und **Aufbau** (Bauteile und Teilanlagen darunter).
 - **Im Plan zeigen** hebt alle Bauteile der Anlage samt Teilanlagen hervor; liegen sie auf
-  mehreren Geschossen, zeigt die 3D-Ansicht genau diese Geschosse.
+  mehreren Geschossen, zeigt die 3D-Ansicht genau diese Geschosse. Mit Leitungsnetz aus den
+  TGA-Plänen kommen die **Leitungen der Anlage** dazu (siehe „Anlagen mit ihren Leitungen“).
 - **+ Bauteil** setzt ein neues Bauteil direkt in diese (Teil-)Anlage, **+ Teilanlage**
   legt eine Ebene darunter an, **Bearbeiten** ändert Name, Gewerk, Farbe oder „Gehört zu“
   (umhängen).
@@ -468,6 +469,39 @@ nächsten Zähler – in einer eigenen Farbe, über alle Geschosse.
   (vom Verteiler aus gesehen). Wer unter wem hängt, ergibt sich ohne Energiemanager nur
   innerhalb von Vor- bzw. Rücklauf.
 - Netzteile vor dem ersten Zähler (oder in Netzen ohne Zähler) bleiben ungefärbt.
+
+## Anlagen mit ihren Leitungen
+Kanäle und Rohre tragen in den TGA-Plänen keine Kennzeichnung – die Bauteile daran schon. Aus dem Leitungsnetz
+und den Bauteilen, die daran hängen, ordnet der Gebäudenavigator jedes Kanal- und Rohrstück einer Anlage zu. So
+lässt sich z. B. eine Lüftungsanlage mit nur ihren Kanälen zeigen.
+
+- **Anlage → Im Plan zeigen** (oder in der Bauteil-Karte neben der Anlage **Anlage im Plan**, das zeigt die
+  oberste Anlage): die Leitungen der Anlage samt Teilanlagen, je Medium in seiner Farbe (Zuluft, Abluft,
+  Heizung …), dazu ihre Bauteile. Die übrigen Leitungen und Pins sind ausgeblendet, in 3D stehen nur die
+  Geschosse der Anlage. **Ebenen → Übrige Leitungen blass zeigen** holt den Rest blass dazu (bleibt gemerkt).
+- **durchgezogen** = sicher: an diesem Stück hängt ein Bauteil der Anlage, oder es liegt im selben
+  Leitungsabschnitt dahinter.
+- **gestrichelt** = vermutet: kein Bauteil der Anlage daran, aber eine Kennzeichnung der Anlage steht daneben
+  oder das Stück schließt dicht an eine Leitung der Anlage an.
+- Das Fenster **Ebenen** zeigt je Medium Teile, davon vermutet, und die ungefähre Länge.
+- **Übersicht**: Im Fenster **Ebenen** im Kopf eines Gewerks (Lüftung, Heizung, Kälte, Sanitär) **Anlagen**
+  antippen – alle Leitungen des Gewerks werden nach Anlage gefärbt, rechts (am Handy unten) die Liste mit
+  Teilen, Geschossen und Anteil „vermutet“. Eine Zeile antippen hebt die Anlage hervor (die anderen grau),
+  **Nur diese zeigen** öffnet sie allein. **Eine Leitung im Modell antippen** wählt ihre Anlage in der Liste.
+- Regeln:
+  - Jedes Stück gehört der Anlage des nächsten Bauteils **stromauf** (in Fließrichtung): der Heizkreis eines
+    Lufterhitzers ab seinem ersten eigenen Ventil zur Lüftungsanlage, der Strang davor zur Verteilung.
+  - Gehören mindestens **80 %** der Bauteile an einem zusammenhängenden Leitungsabschnitt zu einer Anlage,
+    gehört ihr der ganze Abschnitt – eine einzelne fremde Klappe schneidet nichts heraus.
+  - **Zähler** teilen nichts ab (sie gehören meist zu einer Zähleranlage).
+  - Abschnitte ganz ohne Bauteile: Kennzeichnungen der Anlage bis 1,5 m daneben (nur, wenn die Luftart passt –
+    eine Zuluft-Kennzeichnung zählt nicht am Abluftkanal) oder ein Anschluss bis 0,3 m an genau eine Anlage
+    → vermutet.
+- Nichts davon wird gespeichert: Die Zuordnung wird aus dem aktuellen Netz und den Bauteilen gerechnet (beim
+  ersten Aufruf einige Sekunden) und ändert sich mit, wenn Bauteile, Anlagen oder Pläne sich ändern.
+- Grenzen: Außen- und Fortluftkanäle, Entrauchung und Kondensat haben oft keine Bauteile mit Kennzeichnung –
+  dort bleibt vieles ohne Anlage oder ist nur vermutet. Wie beim Bereich hinter einem Bauteil gilt: eine Hilfe
+  zum Finden, kein Nachweis.
 
 ## Energiemanager
 Mit `em_url`, `em_benutzer` und `em_passwort` (siehe Konfiguration) holt der

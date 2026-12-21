@@ -13,6 +13,7 @@ import { oeffneSchema } from './schema.js';
 import { kurzEm } from './em.js';
 import { zeigeZaehlerschema } from './zaehlerschema.js';
 import { zeigeLastgang } from './lastgang.js';
+import { zeigeAnlagenUebersicht } from './anlagennetz.js';
 import { zeigeLegende, schliesseLegende } from './legende.js';
 import { Huelle } from './huelle.js';
 
@@ -487,7 +488,7 @@ const app = {
   // Strang verbinden: Bauteile in Fließrichtung antippen, je zwei nacheinander
   // getippte werden mit „versorgt“ verbunden. „Neuer Abzweig“ beginnt neu.
   starteStrang(anlageId) {
-    app.zeigeAnlageImPlan(anlageId, { stillBeiLeer: true });
+    app.zeigeAnlageImPlan(anlageId, { stillBeiLeer: true, leitungen: false });
     if (istHandy()) panel.verstecke();
     setzeAktion({ art: 'strang', anlageId, folge: [], neu: [] });
     strangHinweis();
@@ -546,10 +547,24 @@ const app = {
     panel.zeigeAnlage(id);
   },
 
-  // Alle Bauteile der Anlage samt Teilanlagen hervorheben und ins Bild holen
-  zeigeAnlageImPlan(id, { stillBeiLeer = false } = {}) {
+  // Anlage samt Teilanlagen im Plan: ihre Leitungen aus dem Leitungsnetz (nur diese, gestrichelt = vermutet)
+  // und ihre Bauteile; ohne Netz oder ohne zugeordnete Leitung wie früher nur die Bauteile hervorheben.
+  // leitungen: false = nur Bauteile (Strang verbinden)
+  async zeigeAnlageImPlan(id, { stillBeiLeer = false, leitungen = true } = {}) {
     const ids = anlagenBaum(z.anlagen).nachkommen(id);
     const liste = [...z.bauteile.values()].filter((b) => ids.has(b.anlage_id));
+    if (leitungen && z.geschosse.some((g) => g.tga?.length)) {
+      let d = null;
+      try {
+        d = await api.get(`/api/netz/anlage${api.qs({ gebaeude_id: z.gebaeude.id, anlage_id: id })}`);
+      } catch (e) {
+        if (e.status !== 404) fehler(e);
+      }
+      if (d?.zustand) toast('Das Leitungsnetz wird noch berechnet – die Leitungen der Anlage gleich noch einmal zeigen.');
+      else if (d?.medien?.length) { app.zeigeAnlagenLeitungen(d, liste); return; }
+      else if (d && liste.length && !stillBeiLeer) toast('Dieser Anlage ist keine Leitung zugeordnet – nur ihre Bauteile.');
+    }
+    if (z.netz || z.zaehler) app.netzAus();
     z.kette = null;
     z.auswahl = null;
     z.hervorgehoben = new Set(liste.map((b) => b.id));
@@ -619,26 +634,67 @@ const app = {
     viewer.setzeNetzAn(true);
     z.hervorgehoben = new Set(e.geschosse.flatMap((g) => g.bauteile));
     $('#overlay-linien').style.setProperty('--anlage', NETZ_STIL.verbunden.farbe);
-    const geschosse = e.geschosse.map((g) => g.geschoss_id);
-    if (fliegen && geschosse.length) {
-      if (geschosse.length > 1) {
-        setzeModus('3d');
-        if (!geschosse.includes(z.aktivGeschoss)) {
-          app.waehleGeschoss(geschosse.includes(e.bauteil.geschoss_id) ? e.bauteil.geschoss_id : geschosse[0]);
-        }
-        setzeStapel({ stapel: 'eigene', ausgeblendet: new Set(z.geschosse.map((g) => g.id).filter((g) => !geschosse.includes(g))) });
-      } else if (geschosse[0] !== z.aktivGeschoss) {
-        app.waehleGeschoss(geschosse[0]);
-      }
-      if (e.box) {
-        const hs = geschosse.map((g) => viewer.hoehe(g));
-        const unten = Math.min(...hs), oben = Math.max(...hs) + 3;
-        const naheM = Math.max(e.box[2] - e.box[0], e.box[3] - e.box[1], viewer.modus === '3d' ? oben - unten : 0) * 1.15 + 8;
-        viewer.fliegeZu((e.box[0] + e.box[2]) / 2, (e.box[1] + e.box[3]) / 2, (unten + oben) / 2, { naheM, exakt: true });
-      }
-    }
+    if (fliegen) zeigeGeschosseUndBox(e.geschosse.map((g) => g.geschoss_id), e.box, e.bauteil.geschoss_id);
     zeichneEbenen();
     overlay.aktualisiere();
+  },
+
+  // --- Anlagen mit ihren Leitungen (0.26) -------------------------------------
+
+  // eine Anlage (/api/netz/anlage): Farbe je Medium, übrige Leitungen aus (Schalter „blass zeigen“),
+  // nur ihre Geschosse, Kamera auf Leitungen + Bauteile. liste = Bauteile der Anlage (Client)
+  zeigeAnlagenLeitungen(d, liste = []) {
+    app.geraeteAus();
+    z.netz = { ...d, art: 'anlage' };
+    z.zaehler = null;
+    z.kette = null;
+    z.auswahl = null;
+    const geo = new Map(Object.entries(d.geometrie).map(([gid, g]) => [Number(gid),
+      { seg: f32(g.seg), index: u8(g.farbe), vermutet: u8(g.vermutet) }]));
+    viewer.setzeFarbNetz(geo, d.medien.map((m) => m.farbe));
+    viewer.setzeNetzAn(true);
+    viewer.setzeNetzAllein(true, speicher('anlage_rest') === '1');
+    z.hervorgehoben = new Set([...d.bauteile, ...liste.map((b) => b.id)]);
+    $('#overlay-linien').style.setProperty('--anlage', d.anlage.farbe || '#1b5e7b');
+    const teile = new Map(d.geschosse.map((g) => [g.geschoss_id, g.teile]));
+    let box = d.box ? [...d.box] : null;
+    for (const b of liste) {
+      if (!teile.has(b.geschoss_id)) teile.set(b.geschoss_id, 0);
+      box = box ? [Math.min(box[0], b.x), Math.min(box[1], b.y), Math.max(box[2], b.x), Math.max(box[3], b.y)] : [b.x, b.y, b.x, b.y];
+    }
+    const meiste = [...teile].reduce((a, b) => (b[1] > a[1] ? b : a), [null, -1])[0];
+    zeigeGeschosseUndBox([...teile.keys()], box, meiste);
+    zeichneEbenen();
+    overlay.aktualisiere();
+  },
+
+  ladeAnlagenNetz(gewerk = null) {
+    return api.get(`/api/netz/anlagen${api.qs({ gebaeude_id: z.gebaeude.id, gewerk })}`);
+  },
+
+  // Übersicht: Leitungen eines Gewerks nach Anlage gefärbt, Liste im breiten Panel. Ansicht und Geschosse
+  // bleiben (wie bei den Zählerbereichen), übrige Leitungen treten zurück.
+  async zeigeAnlagenNetz(gewerk = null) {
+    const d = await app.ladeAnlagenNetz(gewerk);
+    if (d.zustand) { toast('Das Leitungsnetz wird noch berechnet – bitte gleich noch einmal.'); return false; }
+    if (!d.anlagen.length) { toast('Den Leitungen dieses Gewerks ist keine Anlage zugeordnet.'); return false; }
+    app.geraeteAus();
+    z.netz = { ...d, art: 'anlagen' };
+    z.zaehler = null;
+    z.kette = null;
+    z.hervorgehoben = null;
+    const geo = new Map(Object.entries(d.geometrie).map(([gid, g]) => [Number(gid),
+      { seg: f32(g.seg), index: u16(g.anlage), vermutet: u8(g.vermutet) }]));
+    viewer.setzeFarbNetz(geo, d.anlagen.map((a) => a.farbe));
+    viewer.setzeNetzAn(true);
+    z.netz.waehle = zeigeAnlagenUebersicht(panel, d);
+    zeichneEbenen();
+    overlay.aktualisiere();
+    return true;
+  },
+
+  hebeNetzHervor(index) {
+    if (z.netz?.art === 'anlagen') viewer.hebeZaehlerHervor(index);
   },
 
   netzAus() {
@@ -962,6 +1018,25 @@ function bytes(b64) {
 }
 const f32 = (b64) => new Float32Array(bytes(b64));
 const u16 = (b64) => new Uint16Array(bytes(b64));
+const u8 = (b64) => new Uint8Array(bytes(b64));
+
+// Netz über mehrere Geschosse: 3D mit genau diesen Geschossen (sonst verdecken die übrigen alles), das bevorzugte
+// wählen, wenn das gewählte nicht dabei ist; Kamera auf box [minx, miny, maxx, maxy]
+function zeigeGeschosseUndBox(geschosse, box, bevorzugt = null) {
+  if (!geschosse.length) return;
+  if (geschosse.length > 1) {
+    setzeModus('3d');
+    if (!geschosse.includes(z.aktivGeschoss)) app.waehleGeschoss(geschosse.includes(bevorzugt) ? bevorzugt : geschosse[0]);
+    setzeStapel({ stapel: 'eigene', ausgeblendet: new Set(z.geschosse.map((g) => g.id).filter((g) => !geschosse.includes(g))) });
+  } else if (geschosse[0] !== z.aktivGeschoss) {
+    app.waehleGeschoss(geschosse[0]);
+  }
+  if (!box) return;
+  const hs = geschosse.map((g) => viewer.hoehe(g));
+  const unten = Math.min(...hs), oben = Math.max(...hs) + 3;
+  const naheM = Math.max(box[2] - box[0], box[3] - box[1], viewer.modus === '3d' ? oben - unten : 0) * 1.15 + 8;
+  viewer.fliegeZu((box[0] + box[2]) / 2, (box[1] + box[3]) / 2, (unten + oben) / 2, { naheM, exakt: true });
+}
 
 // Netzbereich im Fenster „Ebenen“: Schalter, Legende, ausblenden
 function netzAbschnitt() {
@@ -975,6 +1050,8 @@ function netzAbschnitt() {
   if (z.zaehler) return zaehlerAbschnitt();
   const e = z.netz;
   if (!e) return null;
+  if (e.art === 'anlage') return anlageAbschnitt(e);
+  if (e.art === 'anlagen') return anlagenAbschnitt(e);
   const an = el('input', { type: 'checkbox', checked: viewer.netz.an });
   an.addEventListener('change', () => viewer.setzeNetzAn(an.checked));
   const titel = { auto: 'Bereich hinter', umgekehrt: 'Bereich vor', ganz: 'Netz an' }[e.richtung] || 'Bereich an';
@@ -998,6 +1075,60 @@ function zaehlerAbschnitt() {
     el('div', { class: 'knoepfe' },
       el('button', { class: 'knopf', type: 'button', onclick: () => app.zeigeZaehlerschema({ medium: d.medium }).catch(fehler) }, 'Zählerschema'),
       el('button', { class: 'knopf', type: 'button', onclick: () => app.netzAus() }, 'Ausblenden')));
+}
+
+// Anlage mit ihren Leitungen: Legende je Medium, übrige Leitungen blass, Karte, ausblenden
+function anlageAbschnitt(e) {
+  const an = el('input', { type: 'checkbox', checked: viewer.netz.an });
+  an.addEventListener('change', () => viewer.setzeNetzAn(an.checked));
+  const rest = el('input', { type: 'checkbox', checked: viewer.netz.blass });
+  rest.addEventListener('change', () => {
+    speicher('anlage_rest', rest.checked ? '1' : '0');
+    viewer.setzeNetzAllein(true, rest.checked);
+  });
+  const vermutet = e.medien.some((m) => m.vermutet);
+  return el('div', { class: 'netz-abschnitt' },
+    el('label', { class: 'ebene' }, an, el('strong', { text: `Anlage ${e.anlage.name}` })),
+    el('div', { class: 'ebenen-liste' }, e.medien.map((m) => el('div', { class: 'ebene medium' },
+      el('i', { class: 'netz-linie', style: { '--farbe': m.farbe }, 'aria-hidden': 'true' }),
+      el('span', { text: `${m.name}: ${m.teile} Teile${m.vermutet ? `, ${m.vermutet} vermutet` : ''}${m.laenge_m ? `, ca. ${Math.round(m.laenge_m)} m` : ''}` }))),
+    vermutet ? el('div', { class: 'ebene medium' },
+      el('i', { class: 'netz-linie gestrichelt', style: { '--farbe': '#5b6878' }, 'aria-hidden': 'true' }),
+      el('span', { text: 'gestrichelt = vermutet' })) : null),
+    vermutet ? el('p', { class: 'hinweistext', text: e.hinweise.find((h) => h.startsWith('Gestrichelt')) || '' }) : null,
+    el('label', { class: 'ebene', title: 'Sonst sind nur die Leitungen dieser Anlage zu sehen' }, rest,
+      el('span', { class: 'ebene-text', text: 'Übrige Leitungen blass zeigen' })),
+    el('div', { class: 'knoepfe' },
+      el('button', { class: 'knopf', type: 'button', onclick: () => app.zeigeAnlage(e.anlage.id) }, 'Karte'),
+      el('button', { class: 'knopf', type: 'button', onclick: () => app.netzAus() }, 'Ausblenden')));
+}
+
+// Übersicht „Leitungen nach Anlage“: Schalter, Liste wieder öffnen, ausblenden
+function anlagenAbschnitt(e) {
+  const an = el('input', { type: 'checkbox', checked: viewer.netz.an });
+  an.addEventListener('change', () => viewer.setzeNetzAn(an.checked));
+  const name = e.gewerke.find((g) => g.gewerk === e.gewerk)?.name || e.gewerk;
+  return el('div', { class: 'netz-abschnitt' },
+    el('label', { class: 'ebene' }, an, el('strong', { text: `${name}: Leitungen nach Anlage (${e.anlagen.length})` })),
+    el('p', { class: 'hinweistext', text: 'Leitung antippen wählt die Anlage, gestrichelt = vermutet.' }),
+    el('div', { class: 'knoepfe' },
+      el('button', { class: 'knopf', type: 'button', onclick: () => app.zeigeAnlagenNetz(e.gewerk).catch(fehler) }, 'Liste'),
+      el('button', { class: 'knopf', type: 'button', onclick: () => app.netzAus() }, 'Ausblenden')));
+}
+
+// Knopf „Anlagen“ im Gewerk-Kopf: Leitungen nach Anlage färben (nur Gewerke mit Leitungsnetz)
+function anlagenKnopf(i) {
+  const s = i.schluessel;
+  if (KG_GEWERKE.has(s) || !z.geschosse.some((g) => (g.tga || []).some((p) => planGewerke(p).includes(s)))) return null;
+  const knopf = el('button', { class: 'gewerk-legende', type: 'button', title: 'Leitungen nach Anlage färben – eine Leitung antippen wählt die Anlage' },
+    'Anlagen');
+  knopf.addEventListener('click', async () => {
+    knopf.disabled = true;
+    try {
+      if (await app.zeigeAnlagenNetz(s) && istHandy()) zeigeEbenenFenster(false);   // Liste steht jetzt im Panel
+    } catch (e) { fehler(e); } finally { knopf.disabled = false; }
+  });
+  return knopf;
 }
 
 function netzLegende(e) {
@@ -1286,6 +1417,7 @@ function zeichneEbenen() {
         el('label', { class: 'ebene', title: `${i.name}${i.kg ? ` (KG ${i.kg})` : ''}` }, cb,
           el('i', { class: 'gewerk-punkt', style: { '--farbe': i.farbe }, 'aria-hidden': 'true' }),
           el('strong', { text: i.name })),
+        anlagenKnopf(i),
         legendenKnopf(i),
         el('button', {
           class: 'gewerk-auf', type: 'button', 'aria-expanded': String(offen), 'aria-label': `${i.name} ${offen ? 'zuklappen' : 'aufklappen'}`,
@@ -1378,6 +1510,11 @@ function naechsterRaum(geschossId, x, y, maxM = 12) {
 async function tippen(cx, cy) {
   const a = z.aktion;
   if (!a) {
+    // Übersicht „Leitungen nach Anlage“: Leitung angetippt → Anlage wählen
+    if (z.netz?.art === 'anlagen' && z.netz.waehle) {
+      const i = viewer.netzIndexBei(cx, cy);
+      if (i !== null) { z.netz.waehle(i, { vonPlan: true }); return; }
+    }
     // Fassadenelement der Außenhaut angetippt (nur 3D, Hülle sichtbar)
     const i = viewer.elementBei(cx, cy);
     if (i !== null) { app.zeigeFassadenelement(i); return; }

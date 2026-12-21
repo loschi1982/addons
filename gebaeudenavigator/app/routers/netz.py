@@ -1,5 +1,5 @@
 """Leitungsnetz aus den TGA-Plänen: Status, Neuberechnung, Bereich hinter einem Bauteil,
-abgeleitete Verknüpfungen, Einspeisungen und Zählerbereiche."""
+abgeleitete Verknüpfungen, Einspeisungen, Zählerbereiche und Anlagen mit ihren Leitungen."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from .. import db, fluss, netz, zusammenhaenge
+from .. import anlagennetz, db, fluss, netz, zusammenhaenge
 from ..auth import Benutzer, bearbeiter
 
 router = APIRouter(prefix="/api/netz")
@@ -128,3 +128,51 @@ def bereich(gebaeude_id: int = Query(...), bauteil_id: int = Query(...), medium:
         erg["einspeisung"] = bauteil_id in fluss.einspeisungen(conn, gebaeude_id)
     erg["zaehler"] = fluss.zaehler_von(gebaeude_id, bauteil_id)
     return erg
+
+
+def _netz_bereit(gebaeude_id: int) -> JSONResponse | None:
+    """Wie bei ``/bereich``: ohne Netz Aufbau anstoßen und 202 antworten; veraltet = altes Netz + Neubau."""
+    st = _status(gebaeude_id)
+    z = st["zustand"]
+    if z == "keine_plaene":
+        raise HTTPException(404, "Für dieses Gebäude gibt es keine umgewandelten TGA-Pläne.")
+    if z == "veraltet" and not st["geplant"]:
+        netz.starte_aufbau(gebaeude_id)
+    if netz.info(gebaeude_id) is None:
+        if z == "fehler":
+            raise HTTPException(409, f"Leitungsnetz konnte nicht berechnet werden: {st['fehler']}")
+        if z == "fehlt":
+            netz.starte_aufbau(gebaeude_id)
+        return JSONResponse({"zustand": "laeuft"}, status_code=202)
+    return None
+
+
+@router.get("/anlage")
+def anlage(gebaeude_id: int = Query(...), anlage_id: int | None = Query(None), bauteil_id: int | None = Query(None)):
+    """Leitungen einer Anlage samt Teilanlagen (sicher/vermutet je Medium und Geschoss).
+    Mit ``bauteil_id`` statt ``anlage_id``: die oberste Anlage des Bauteils."""
+    if anlage_id is None:
+        if bauteil_id is None:
+            raise HTTPException(422, "anlage_id oder bauteil_id angeben.")
+        anlage_id = anlagennetz.anlage_von_bauteil(gebaeude_id, bauteil_id)
+        if anlage_id is None:
+            raise HTTPException(404, "Das Bauteil gehört zu keiner Anlage.")
+    warten = _netz_bereit(gebaeude_id)
+    if warten is not None:
+        return warten
+    try:
+        return anlagennetz.fuer_anlage(gebaeude_id, anlage_id)
+    except (netz.NetzFehlt, LookupError) as ex:
+        raise HTTPException(404, str(ex)) from ex
+
+
+@router.get("/anlagen")
+def anlagen(gebaeude_id: int = Query(...), gewerk: str | None = Query(None, max_length=20)):
+    """Alle Anlagen eines Gewerks mit ihren Leitungen, je Anlage eine Farbe."""
+    warten = _netz_bereit(gebaeude_id)
+    if warten is not None:
+        return warten
+    try:
+        return anlagennetz.uebersicht(gebaeude_id, gewerk)
+    except netz.NetzFehlt as ex:
+        raise HTTPException(404, str(ex)) from ex

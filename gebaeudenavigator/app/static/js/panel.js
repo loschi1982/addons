@@ -164,8 +164,14 @@ export class Panel {
     const typ = this.typ(b.typ_id);
     const baum = this.app.anlagenBaum();
     const anlage = baum.nachId.get(b.anlage_id);
-    const anlageLink = anlage ? el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); this.app.zeigeAnlage(anlage.id); } },
-      `${baum.nummer(anlage.id)} ${baum.pfad(anlage.id).map((x) => x.name).join(' › ')}`) : '–';
+    const oberste = anlage ? baum.pfad(anlage.id)[0] : null;
+    const anlageLink = anlage ? el('span', { class: 'anlage-wert' },
+      el('a', { href: '#', onclick: (ev) => { ev.preventDefault(); this.app.zeigeAnlage(anlage.id); } },
+        `${baum.nummer(anlage.id)} ${baum.pfad(anlage.id).map((x) => x.name).join(' › ')}`),
+      el('button', {
+        class: 'knopf klein', type: 'button', title: `${oberste.name}: Bauteile und Leitungen der Anlage im Plan`,
+        onclick: () => this.app.zeigeAnlageImPlan(oberste.id),
+      }, 'Anlage im Plan')) : '–';
     const g = this.z.geschossNachId(b.geschoss_id);
     const raum = this.z.raeume.find((r) => r.nummer === b.raum && r.geschoss_id === b.geschoss_id);
     const eig = [
@@ -853,8 +859,10 @@ export class Panel {
         pfad.slice(0, -1).map((x) => [' › ', link(x)])),
       a.beschreibung ? el('p', { class: 'beschreibung', text: a.beschreibung }) : null,
       el('div', { class: 'knoepfe' },
-        el('button', { class: 'knopf primaer', type: 'button', disabled: !gesamt, onclick: () => this.app.zeigeAnlageImPlan(id) },
-          'Im Plan zeigen'),
+        el('button', {
+          class: 'knopf primaer', type: 'button', disabled: !gesamt && !this.z.geschosse.some((g) => g.tga?.length),
+          title: 'Bauteile und Leitungen der Anlage im Plan', onclick: () => this.app.zeigeAnlageImPlan(id),
+        }, 'Im Plan zeigen'),
         el('button', { class: 'knopf', type: 'button', disabled: !gesamt, onclick: () => this.app.oeffneSchema(id) }, 'Schema'),
         this.darf && gesamt ? el('button', { class: 'knopf', type: 'button', onclick: () => this.app.starteStrang(id),
           title: 'Bauteile im Plan in Fließrichtung nacheinander antippen' }, 'Strang verbinden') : null,
