@@ -12,7 +12,9 @@ kommt deshalb aus dem Leitungsnetz (``netz``) und den angedockten Bauteilen (``f
    eine fremde, zufällig angedockte Klappe schneidet dann nichts heraus.
 
 Zähler säen nicht (sie gehören zur Zähleranlage und schnitten den Kreis sonst ab), ebenso keine
-Anlage, deren Bauteile überwiegend Zähler sind.
+Anlage, deren Bauteile überwiegend Zähler sind. **Gewerk**: eine Anlage säet und stimmt nur an Medien ihres
+Gewerks (``gewerk_passt``) – Lüftungsanlagen auch an Heizung/Kälte (Erhitzer, Kühler) und Kondensat. Sonst nahm
+ein einzelnes fremd angedocktes Bauteil (Kälteanlage am Regenwasser) einen ganzen Strang.
 
 **Stufe 2 – vermutet** (Teilnetze ganz ohne Saat):
 
@@ -55,9 +57,15 @@ ZELLE_M = 1.0             # Raster der räumlichen Suche (mindestens; sonst 2 ×
 _OHNE_LEITUNG = gewerke._OHNE_ROHR_GEWERK | {"msr"}   # Anlagen dieser Gewerke stimmen nicht ab
 _MEDIEN_RANG = {m: i for i, m in enumerate(MEDIEN)}
 
+#: Gewerk des Mediums -> Gewerke, deren Anlagen dort Leitungen haben (Lüftungsanlage: Erhitzer-/Kühlerkreis)
+_GEWERK_PASST = {"san": {"san"}, "hzg": {"hzg", "rlt"}, "klt": {"klt", "rlt"}, "rlt": {"rlt"}}
+_KONDENSAT_GEWERKE = {"san", "klt", "rlt"}
+
 _sperre = threading.Lock()
 _cache: dict[int, tuple[object, tuple, "Zuordnung"]] = {}
 _stimmen_cache: dict[int, tuple[float, list]] = {}
+_hintergrund: dict[int, threading.Thread] = {}
+_fehler: dict[int, str] = {}
 
 
 @dataclass
@@ -394,12 +402,24 @@ def _komponente(aks: str) -> str:
     return st[2][:3] if len(st) >= 3 else ""
 
 
+def gewerk_passt(medium: str, gewerk: str | None) -> bool:
+    """Darf eine Anlage dieses Gewerks Leitungen des Mediums haben? Ohne Gewerk: ja."""
+    if not gewerk or gewerk == "sonst":
+        return True
+    if gewerk in _OHNE_LEITUNG:
+        return False
+    if medium == "kondensat":
+        return gewerk in _KONDENSAT_GEWERKE
+    g = gewerke.MEDIUM_GEWERK.get(medium)
+    return g is None or gewerk in _GEWERK_PASST.get(g, {g})
+
+
 def stimmt_fuer(medium: str, komponente: str, gewerk: str | None, la: str | None) -> bool:
-    """Passt eine Kennzeichnung zum Medium? Keine Anlagen ohne Leitungen (Elektro, MSR …); an Luftnetzen
-    nur die passende Luftart; an Rohren keine reinen Luft-Kennzeichnungen (Kanal, Klappe einer Luftart).
+    """Passt eine Kennzeichnung zum Medium? Nur Anlagen, deren Gewerk dort Leitungen hat (``gewerk_passt``); an
+    Luftnetzen nur die passende Luftart; an Rohren keine reinen Luft-Kennzeichnungen (Kanal, Klappe einer Luftart).
     ``komponente`` = Kürzel der dritten AKS-Stufe (leer = Kennzeichnung einer (Teil-)Anlage),
     ``la`` = Luftart der Anlage (``luftart``)."""
-    if gewerk in _OHNE_LEITUNG:
+    if not gewerk_passt(medium, gewerk):
         return False
     if gewerke.ist_luftnetz(medium):
         return la in (None, medium)
@@ -459,7 +479,7 @@ def zuordnung(gebaeude_id: int) -> Zuordnung:
         for k, bids in e.am_knoten.items():
             for b in bids:
                 s = saat_von(b)
-                if s >= 0:
+                if s >= 0 and gewerk_passt(m, ag.get(s)):
                     saat[k] = s
                     break
         anlage = stufe_sicher(n, e.baum, saat, oberste)
@@ -475,8 +495,10 @@ def zuordnung(gebaeude_id: int) -> Zuordnung:
         kn = np.full(n.n, -1, dtype=np.int64)
         namen = n.namen.get("anlagen", [])
         if len(namen) and (n.anlage >= 0).any():
-            abb = np.array([index.get(x, -1) if oberste.get(index.get(x, -1)) not in zaehleranlagen else -1
-                            for x in namen], dtype=np.int64)
+            def am_teil(x: str) -> int:
+                a = index.get(x, -1)
+                return a if a >= 0 and oberste.get(a) not in zaehleranlagen and gewerk_passt(m, ag.get(a)) else -1
+            abb = np.array([am_teil(x) for x in namen], dtype=np.int64)
             mit = n.anlage >= 0
             kn[mit] = abb[n.anlage[mit]]
         stufe_kennzeichnung(n, anlage, vermutet, st, oberste, kn)
@@ -486,6 +508,36 @@ def zuordnung(gebaeude_id: int) -> Zuordnung:
     with _sperre:
         _cache[gebaeude_id] = (lage, stand, zu)
     return zu
+
+
+def _im_hintergrund(gebaeude_id: int) -> None:
+    try:
+        zuordnung(gebaeude_id)
+    except Exception as ex:                      # noqa: BLE001 – wird beim nächsten Abruf gemeldet
+        log.exception("Zuordnung Leitungen → Anlagen für Gebäude %s fehlgeschlagen", gebaeude_id)
+        with _sperre:
+            _fehler[gebaeude_id] = str(ex) or type(ex).__name__
+
+
+def bereit(gebaeude_id: int) -> Zuordnung | None:
+    """Zuordnung, wenn sie ohne langes Rechnen zu haben ist (Lage aktuell und schon einmal zugeordnet – dann
+    höchstens die Anlagen neu, wenige Sekunden). Sonst im Hintergrund anstoßen und None: der erste Aufruf nach
+    einem Neustart rechnet auf HA rund eine Minute (Andocken aller Medien), so lange antwortet die API 202.
+    Ist der letzte Lauf im Hintergrund gescheitert: ``RuntimeError``."""
+    lage = fluss.lage_bereit(gebaeude_id)
+    with _sperre:
+        alt = _cache.get(gebaeude_id)
+        t = _hintergrund.get(gebaeude_id)
+        laeuft = t is not None and t.is_alive()
+        fehler = None if laeuft else _fehler.pop(gebaeude_id, None)
+        fertig = lage is not None and alt is not None and alt[0] is lage and not laeuft
+        if not (fehler or fertig or laeuft):
+            t = threading.Thread(target=_im_hintergrund, args=(gebaeude_id,), daemon=True, name=f"anlagennetz-{gebaeude_id}")
+            _hintergrund[gebaeude_id] = t
+            t.start()
+    if fehler:
+        raise RuntimeError(fehler)
+    return zuordnung(gebaeude_id) if fertig else None
 
 
 # ---------------------------------------------------------------------------
@@ -650,5 +702,5 @@ def anlage_von_bauteil(gebaeude_id: int, bauteil_id: int) -> int | None:
     return oberste_anlagen(anlagen).get(r["anlage_id"])
 
 
-__all__ = ["Zuordnung", "zuordnung", "fuer_anlage", "uebersicht", "Raster", "naechste", "stufe_sicher", "stufe_kennzeichnung",
+__all__ = ["Zuordnung", "zuordnung", "bereit", "gewerk_passt", "fuer_anlage", "uebersicht", "Raster", "naechste", "stufe_sicher", "stufe_kennzeichnung",
            "stufe_nachbar", "stimmt_fuer", "oberste_anlagen", "nachkommen", "luftart", "anlage_zur_aks"]

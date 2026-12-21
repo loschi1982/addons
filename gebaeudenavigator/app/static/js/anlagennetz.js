@@ -45,7 +45,10 @@ export function zeigeAnlagenUebersicht(panel, d) {
         a.vermutet ? el('small', { text: `${anteil(a)} % vermutet` }) : null),
       el('span', { class: 'an-geschosse', text: geschosseText(a.geschosse) })),
       aktiv ? el('div', { class: 'knoepfe an-knoepfe' },
-        el('button', { class: 'knopf', type: 'button', onclick: () => app.zeigeAnlageImPlan(a.id) }, 'Nur diese zeigen'),
+        el('button', {
+          class: 'knopf', type: 'button',
+          onclick: async () => { await app.zeigeAnlageImPlan(a.id); app.zeigeAnlage(a.id); },   // Karte statt der Liste
+        }, 'Nur diese zeigen'),
         el('button', { class: 'knopf', type: 'button', onclick: () => app.zeigeAnlage(a.id) }, 'Karte')) : null);
   };
 

@@ -404,6 +404,20 @@ def _stand_db(conn, gebaeude_id: int) -> tuple:
     return tuple(r) + tuple(a) + (tuple(einspeisungen(conn, gebaeude_id)),)
 
 
+def lage_bereit(gebaeude_id: int) -> Lage | None:
+    """Die zwischengespeicherte Lage, wenn sie zum aktuellen Stand passt – ohne zu rechnen; sonst None.
+    ``netz.NetzFehlt`` ohne Netz."""
+    from . import netz
+    i = netz.info(gebaeude_id)
+    if i is None:
+        raise netz.NetzFehlt("Für dieses Gebäude ist noch kein Leitungsnetz berechnet.")
+    with db.verbindung() as conn:
+        schl = (i.get("erstellt"), i.get("stand")) + _stand_db(conn, gebaeude_id)
+    with _sperre:
+        alt = _lagen.get(gebaeude_id)
+    return alt[1] if alt and alt[0] == schl else None
+
+
 def ermittle(gebaeude_id: int) -> Lage:
     """Andocken, Bäume und abgeleitete Kanten aller Medien (zwischengespeichert, bis sich
     Netz, Bauteile oder Einspeisungen ändern). ``netz.NetzFehlt`` ohne Netz."""

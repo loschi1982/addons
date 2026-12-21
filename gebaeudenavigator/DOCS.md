@@ -494,11 +494,17 @@ lässt sich z. B. eine Lüftungsanlage mit nur ihren Kanälen zeigen.
   - Gehören mindestens **80 %** der Bauteile an einem zusammenhängenden Leitungsabschnitt zu einer Anlage,
     gehört ihr der ganze Abschnitt – eine einzelne fremde Klappe schneidet nichts heraus.
   - **Zähler** teilen nichts ab (sie gehören meist zu einer Zähleranlage).
+  - Eine Anlage bekommt nur Leitungen **ihres Gewerks**: Sanitäranlagen Wasser und Abwasser, Heizungsanlagen die
+    Heizung, Kälteanlagen die Kälte. Lüftungsanlagen bekommen außer den Kanälen auch ihre Erhitzer- und
+    Kühlerkreise, Kondensat gehört zu Sanitär, Kälte oder Lüftung. Ein einzelnes fachfremdes Bauteil an einer
+    Leitung zählt dort nicht. Anlagen ohne Gewerk zählen überall – das Gewerk lässt sich an der Anlage einstellen.
   - Abschnitte ganz ohne Bauteile: Kennzeichnungen der Anlage bis 1,5 m daneben (nur, wenn die Luftart passt –
     eine Zuluft-Kennzeichnung zählt nicht am Abluftkanal) oder ein Anschluss bis 0,3 m an genau eine Anlage
     → vermutet.
-- Nichts davon wird gespeichert: Die Zuordnung wird aus dem aktuellen Netz und den Bauteilen gerechnet (beim
-  ersten Aufruf einige Sekunden) und ändert sich mit, wenn Bauteile, Anlagen oder Pläne sich ändern.
+- Nichts davon wird gespeichert: Die Zuordnung wird aus dem aktuellen Netz und den Bauteilen gerechnet und
+  ändert sich mit, wenn Bauteile, Anlagen oder Pläne sich ändern. Der **erste Aufruf** nach einem Neustart des
+  Add-ons rechnet im Hintergrund (etwa eine Minute, es erscheint ein Hinweis), danach geht es in Bruchteilen
+  einer Sekunde.
 - Grenzen: Außen- und Fortluftkanäle, Entrauchung und Kondensat haben oft keine Bauteile mit Kennzeichnung –
   dort bleibt vieles ohne Anlage oder ist nur vermutet. Wie beim Bereich hinter einem Bauteil gilt: eine Hilfe
   zum Finden, kein Nachweis.

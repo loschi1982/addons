@@ -556,13 +556,13 @@ const app = {
     if (leitungen && z.geschosse.some((g) => g.tga?.length)) {
       let d = null;
       try {
-        d = await api.get(`/api/netz/anlage${api.qs({ gebaeude_id: z.gebaeude.id, anlage_id: id })}`);
+        d = await holeMitWarten(`/api/netz/anlage${api.qs({ gebaeude_id: z.gebaeude.id, anlage_id: id })}`);
       } catch (e) {
         if (e.status !== 404) fehler(e);
       }
-      if (d?.zustand) toast('Das Leitungsnetz wird noch berechnet – die Leitungen der Anlage gleich noch einmal zeigen.');
-      else if (d?.medien?.length) { app.zeigeAnlagenLeitungen(d, liste); return; }
-      else if (d && liste.length && !stillBeiLeer) toast('Dieser Anlage ist keine Leitung zugeordnet – nur ihre Bauteile.');
+      if (d === undefined) return;                       // inzwischen etwas anderes angefordert
+      if (d?.medien?.length) { app.zeigeAnlagenLeitungen(d, liste); return; }
+      if (d && liste.length && !stillBeiLeer) toast('Dieser Anlage ist keine Leitung zugeordnet – nur ihre Bauteile.');
     }
     if (z.netz || z.zaehler) app.netzAus();
     z.kette = null;
@@ -668,15 +668,12 @@ const app = {
     overlay.aktualisiere();
   },
 
-  ladeAnlagenNetz(gewerk = null) {
-    return api.get(`/api/netz/anlagen${api.qs({ gebaeude_id: z.gebaeude.id, gewerk })}`);
-  },
-
   // Übersicht: Leitungen eines Gewerks nach Anlage gefärbt, Liste im breiten Panel. Ansicht und Geschosse
   // bleiben (wie bei den Zählerbereichen), übrige Leitungen treten zurück.
   async zeigeAnlagenNetz(gewerk = null) {
-    const d = await app.ladeAnlagenNetz(gewerk);
-    if (d.zustand) { toast('Das Leitungsnetz wird noch berechnet – bitte gleich noch einmal.'); return false; }
+    const d = await holeMitWarten(`/api/netz/anlagen${api.qs({ gebaeude_id: z.gebaeude.id, gewerk })}`);
+    if (d === undefined) return false;
+    if (d === null) { toast('Die Zuordnung dauert ungewöhnlich lange – bitte später noch einmal.', 'fehler'); return false; }
     if (!d.anlagen.length) { toast('Den Leitungen dieses Gewerks ist keine Anlage zugeordnet.'); return false; }
     app.geraeteAus();
     z.netz = { ...d, art: 'anlagen' };
@@ -1019,6 +1016,28 @@ function bytes(b64) {
 const f32 = (b64) => new Float32Array(bytes(b64));
 const u16 = (b64) => new Uint16Array(bytes(b64));
 const u8 = (b64) => new Uint8Array(bytes(b64));
+
+// GET für Anlagen-Leitungen: 202 (Netz bzw. Zuordnung wird gerechnet – nach einem Neustart rund eine Minute) →
+// alle 3 s nachfragen, Hinweis einmal. undefined = inzwischen neu angefordert, null = zu lange gewartet.
+let netzAnfrage = 0;
+async function holeMitWarten(url, maxS = 300) {
+  const nr = ++netzAnfrage;
+  const ende = Date.now() + maxS * 1000;
+  let gemeldet = false;
+  while (Date.now() < ende) {
+    const d = await api.get(url);
+    if (nr !== netzAnfrage) return undefined;
+    if (!d?.zustand) return d;
+    if (!gemeldet) {
+      toast(d.zustand === 'rechnet' ? 'Leitungen werden den Anlagen zugeordnet – beim ersten Mal nach einem Neustart rund eine Minute …'
+        : 'Das Leitungsnetz wird berechnet – bitte etwas Geduld …', 'info', 8000);
+      gemeldet = true;
+    }
+    await new Promise((r) => setTimeout(r, 3000));
+    if (nr !== netzAnfrage) return undefined;
+  }
+  return null;
+}
 
 // Netz über mehrere Geschosse: 3D mit genau diesen Geschossen (sonst verdecken die übrigen alles), das bevorzugte
 // wählen, wenn das gewählte nicht dabei ist; Kamera auf box [minx, miny, maxx, maxy]

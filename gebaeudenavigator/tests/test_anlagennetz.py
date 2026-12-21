@@ -8,6 +8,7 @@ OG01: K ─ L über einen versetzten Schachtübergang).
 from __future__ import annotations
 
 import base64
+import time
 from collections import deque
 from types import SimpleNamespace
 
@@ -204,6 +205,15 @@ def test_oberste_nachkommen_luftart():
     assert an.anlage_zur_aks("XYZ001", {"ABC001": 1}) is None
 
 
+def test_gewerk_passt():
+    assert an.gewerk_passt("twk", "san") and an.gewerk_passt("twk", None) and an.gewerk_passt("twk", "sonst")
+    assert not an.gewerk_passt("rw", "klt") and not an.gewerk_passt("twk", "rlt")
+    assert an.gewerk_passt("hzg_vl", "rlt") and an.gewerk_passt("kaelte_rl", "rlt")      # Erhitzer, Kühler
+    assert not an.gewerk_passt("zuluft", "hzg") and not an.gewerk_passt("hzg_vl", "klt")
+    assert an.gewerk_passt("kondensat", "klt") and not an.gewerk_passt("kondensat", "hzg")
+    assert not an.gewerk_passt("hzg_vl", "elt")
+
+
 def test_stimmt_fuer():
     assert not an.stimmt_fuer("zuluft", "", "elt", None)                 # Elektro hat keine Leitungen
     assert an.stimmt_fuer("zuluft", "BSK", "rlt", "zuluft")
@@ -229,6 +239,16 @@ def _in_anlage(client, bid, aid):
     assert r.status_code == 200, r.text
 
 
+def _hole(client, pfad, params, max_s=60):
+    """GET, solange 202 (Netz bzw. Zuordnung wird im Hintergrund gerechnet)."""
+    ende = time.time() + max_s
+    while True:
+        r = client.get(pfad, params=params)
+        if r.status_code != 202 or time.time() > ende:
+            return r
+        time.sleep(0.1)
+
+
 def _geo(antwort, gid, feld, typ):
     return np.frombuffer(base64.b64decode(antwort["geometrie"][str(gid)][feld]), dtype=typ)
 
@@ -246,18 +266,24 @@ def test_api_anlage_und_uebersicht(client, ohne_timer):
     _in_anlage(client, _schieber(client, gs[1], 4.5, 0.0, "Schieber E"), kreis)       # Rohr E
     _in_anlage(client, _schieber(client, gs[2], 7.0, 0.0, "Schieber L"), teil)        # Rohr L (OG01)
     _in_anlage(client, zaehler, kreis)                                                 # Zähler säet nicht
+    kuehl = _anlage(client, gid, "Kühlung")
+    assert client.patch(f"/api/anlagen/{kuehl}", json={"gewerk": "klt"}).status_code == 200
+    _in_anlage(client, _schieber(client, gs[0], 2.4, 0.0, "Schieber B Kälte"), kuehl)  # fremdes Gewerk am Trinkwasser
 
     r = client.get("/api/netz/anlage", params={"gebaeude_id": gid, "anlage_id": vert})
     assert r.status_code == 202 and r.json()["zustand"] == "laeuft"
     assert _warte_netz(client, gid)["zustand"] == "aktuell"
+    # Zuordnung rechnet im Hintergrund (Lage noch nicht ermittelt)
+    r = client.get("/api/netz/anlage", params={"gebaeude_id": gid, "anlage_id": vert})
+    assert r.status_code == 202 and r.json()["zustand"] == "rechnet"
 
-    d = client.get("/api/netz/anlage", params={"gebaeude_id": gid, "anlage_id": vert}).json()
+    d = _hole(client, "/api/netz/anlage", {"gebaeude_id": gid, "anlage_id": vert}).json()
     # Verteiler, A, Zähler, B, C (UG) und D (EG): bis zum ersten Ventil des Kreises
     assert [(m["medium"], m["teile"], m["vermutet"]) for m in d["medien"]] == [("twk", 6, 0)]
     assert [(g["kurz"], g["teile"]) for g in d["geschosse"]] == [("UG", 5), ("EG", 1)]
     assert d["anlage"]["name"] == "Verteilung" and d["box"] and not d["hinweise"]
 
-    d = client.get("/api/netz/anlage", params={"gebaeude_id": gid, "anlage_id": kreis}).json()
+    d = _hole(client, "/api/netz/anlage", {"gebaeude_id": gid, "anlage_id": kreis}).json()
     assert d["medien"][0]["teile"] == 4                         # E, J, K, L (mit Teilanlage)
     assert [g["kurz"] for g in d["geschosse"]] == ["EG", "OG01"]
     assert zaehler in d["bauteile"] and len(d["bauteile"]) == 3
@@ -266,37 +292,39 @@ def test_api_anlage_und_uebersicht(client, ohne_timer):
     seg = _geo(d, gs[1], "seg", "<f4").reshape(-1, 6)
     assert len(seg) == len(farbe) and (farbe == 0).all()
 
-    d = client.get("/api/netz/anlage", params={"gebaeude_id": gid, "anlage_id": teil}).json()
+    d = _hole(client, "/api/netz/anlage", {"gebaeude_id": gid, "anlage_id": kuehl}).json()
+    assert d["medien"] == []                                    # Kälteanlage nimmt kein Trinkwasser
+    d = _hole(client, "/api/netz/anlage", {"gebaeude_id": gid, "anlage_id": teil}).json()
     assert d["medien"][0]["teile"] == 1 and [g["kurz"] for g in d["geschosse"]] == ["OG01"]     # L
 
     # über ein Bauteil: oberste Anlage
-    d = client.get("/api/netz/anlage", params={"gebaeude_id": gid, "bauteil_id": zaehler}).json()
+    d = _hole(client, "/api/netz/anlage", {"gebaeude_id": gid, "bauteil_id": zaehler}).json()
     assert d["anlage"]["id"] == kreis
 
     # F trägt nur einen Datenblock der Anlage WSA001 → vermutet
-    d = client.get("/api/netz/anlage", params={"gebaeude_id": gid, "anlage_id": wsa}).json()
+    d = _hole(client, "/api/netz/anlage", {"gebaeude_id": gid, "anlage_id": wsa}).json()
     assert [(m["teile"], m["vermutet"]) for m in d["medien"]] == [(1, 1)]
     assert d["hinweise"] and _geo(d, gs[1], "vermutet", "<u1").tolist() == [1]
 
-    u = client.get("/api/netz/anlagen", params={"gebaeude_id": gid}).json()
+    u = _hole(client, "/api/netz/anlagen", {"gebaeude_id": gid}).json()
     assert u["gewerk"] == "san" and u["gewerke"][0]["gewerk"] == "san"
     assert [(a["id"], a["teile"], a["vermutet"]) for a in u["anlagen"]] == [(vert, 6, 0), (kreis, 4, 0), (wsa, 1, 1)]
     assert u["anlagen"][1]["geschosse"] == ["EG", "OG01"] and u["anlagen"][0]["farbe"] != u["anlagen"][1]["farbe"]
     idx = _geo(u, gs[1], "anlage", "<u2")
     assert sorted(idx.tolist()) == [0, 1, 1, 2]                 # D (Verteilung), E + J (Kreis), F (Wasser)
-    assert client.get("/api/netz/anlagen", params={"gebaeude_id": gid, "gewerk": "rlt"}).json()["anlagen"] == []
+    assert _hole(client, "/api/netz/anlagen", {"gebaeude_id": gid, "gewerk": "rlt"}).json()["anlagen"] == []
 
-    assert client.get("/api/netz/anlage", params={"gebaeude_id": gid, "anlage_id": 99999}).status_code == 404
-    assert client.get("/api/netz/anlage", params={"gebaeude_id": gid}).status_code == 422
+    assert _hole(client, "/api/netz/anlage", {"gebaeude_id": gid, "anlage_id": 99999}).status_code == 404
+    assert _hole(client, "/api/netz/anlage", {"gebaeude_id": gid}).status_code == 422
     ohne = _schieber(client, gs[0], 30.0, 30.0, "ohne Anlage")
-    assert client.get("/api/netz/anlage", params={"gebaeude_id": gid, "bauteil_id": ohne}).status_code == 404
+    assert _hole(client, "/api/netz/anlage", {"gebaeude_id": gid, "bauteil_id": ohne}).status_code == 404
     # ohne Anlage am Netz: Hinweis statt Leitungen
     leer = _anlage(client, gid, "Leer")
-    d = client.get("/api/netz/anlage", params={"gebaeude_id": gid, "anlage_id": leer}).json()
+    d = _hole(client, "/api/netz/anlage", {"gebaeude_id": gid, "anlage_id": leer}).json()
     assert d["medien"] == [] and d["geometrie"] == {} and "keine Leitung" in d["hinweise"][0]
 
 
 def test_api_ohne_tga(client):
     lh = client.get("/api/gebaeude").json()[0]["id"]
-    assert client.get("/api/netz/anlagen", params={"gebaeude_id": lh}).status_code == 404
-    assert client.get("/api/netz/anlagen", params={"gebaeude_id": 999}).status_code == 404
+    assert _hole(client, "/api/netz/anlagen", {"gebaeude_id": lh}).status_code == 404
+    assert _hole(client, "/api/netz/anlagen", {"gebaeude_id": 999}).status_code == 404

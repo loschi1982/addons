@@ -762,9 +762,17 @@ gebaeudenavigator/
     `stimmt_fuer`: keine Anlagen ohne Leitungen (Elektro/MSR …), am Luftnetz nur passende Luftart (`luftart` aus den Namen), am
     Rohr keine Luft-Komponenten (`LUFT_TYP`); dazu Datenblöcke direkt am Teil (`netz.anlage`); ab 80 %. (b) **Nachbarstück**:
     Enden freier Teile ≤ `NACHBAR_M` = 0,3 m (3D) an zugeordneten Teilen, alle Treffer eines Teilnetzes nennen dieselbe oberste
-    Anlage, bis 3 Runden. Räumliche Suche `Raster` (numpy, Zelle ≥ 2 r, kein scipy). EPH lokal (HA-Kopie): Zu-/Abluft 78–79 %
-    der Teile zugeordnet (63 % sicher), Heizung 93–95 %, Kälte 96–98 %, Kältemittel 80 %, Außen-/Fortluft/Entrauchung 26–37 %,
-    Kondensat 61 % (nur vermutet); Rechenzeit nach `ermittle` ~4 s, danach 0,1 s.
+    Anlage, bis 3 Runden. Räumliche Suche `Raster` (numpy, Zelle ≥ 2 r, kein scipy).
+    **Gewerk** (0.26.1, Befund auf HA mit 0.26.0: die Kälteanlage bekam 2084 Regenwasser-Teile, eine Lüftungsanlage 434 TW-Teile,
+    die Wärmeversorgung vermutete Zu-/Fortluft – ein fremd angedocktes bzw. beschriftetes Bauteil nahm über Breitensuche und
+    stromauf den ganzen Strang): `gewerk_passt(medium, anlagen_gewerk)` für Saat, Kennzeichnungen und Datenblöcke –
+    `san` nur san, `hzg`/`klt` auch rlt (Erhitzer/Kühler), Luft nur rlt, Kondensat san/klt/rlt, ohne Gewerk überall.
+    EPH lokal (HA-Kopie, mit Gewerk): Zu-/Abluft 77 % der Teile (63 % sicher), Heizung 95 %, Kälte 98–99 %, Kältemittel 82 %,
+    Außen-/Fortluft/Entrauchung 21–27 %, Kondensat 68 % (nur vermutet); Lüftungs-Übersicht nur noch Lüftungsanlagen.
+    Rechenzeit nach `ermittle` ~2,5 s, danach 0,1 s. **Erster Aufruf** (0.26.1): `ermittle` dauert auf HA nach einem Neustart
+    ~65 s (alle Medien andocken) – der Browser wartete ohne Rückmeldung. Jetzt `anlagennetz.bereit`: ist die Lage aktuell
+    (`fluss.lage_bereit`, ohne zu rechnen) und schon zugeordnet → sofort, sonst Hintergrund-Thread und 202 `{zustand: rechnet}`;
+    Client `holeMitWarten` fragt alle 3 s nach (Hinweis einmal, neuere Anfrage bricht ältere ab).
     API `GET /api/netz/anlage?anlage_id|bauteil_id` (samt Teilanlagen: Medien mit Farbe/Teile/vermutet/Länge, Geschosse,
     Geometrie je Geschoss `seg` + `farbe` <u1 Index in `medien` + `vermutet`, Bauteile, Hinweise) und `/api/netz/anlagen?gewerk`
     (Übersicht: oberste Anlagen nach Teilen, `fluss.FARBEN` reihum, `anlage` <u2); ohne Netz 202 + Aufbau wie `/bereich`.
@@ -907,5 +915,6 @@ GitHub-Action `.github/workflows/gebaeudenavigator.yml`: pytest + Docker-Build (
 - [x] 0.25.0 Lastgang je EM-Zähler (Stundenwerte zwei Jahre, Tageswerte, Teppich, Sprünge, Datenqualität); lokal mit Fake-EM geprüft (PC + Handy)
 - [x] 0.25.0 auf HA (101f79b), Lastgang mit echten EM-Daten genutzt (Mehrverbrauch eingegrenzt)
 - [x] 0.26.0 Anlagen mit ihren Leitungen (Netzteil → Anlage sicher/vermutet, Anlage allein in 3D, Übersicht je Gewerk);
-      lokal mit HA-Daten geprüft (PC + Handy)
+      lokal mit HA-Daten geprüft (PC + Handy); auf HA (41fbc09): erster Aufruf 69 s, danach 0,2–0,5 s; fremde Gewerke nahmen Stränge
+- [x] 0.26.1 nur Leitungen des eigenen Gewerks, erster Aufruf rechnet im Hintergrund (202 + Nachfragen)
 - [ ] Danach: HA-Live-Werte, Offline

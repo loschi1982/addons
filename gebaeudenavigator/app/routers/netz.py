@@ -147,6 +147,21 @@ def _netz_bereit(gebaeude_id: int) -> JSONResponse | None:
     return None
 
 
+def _zuordnung_bereit(gebaeude_id: int) -> JSONResponse | None:
+    """Netz da und Leitungen den Anlagen zugeordnet? Sonst 202 (Netz bzw. Zuordnung wird im Hintergrund gerechnet)."""
+    warten = _netz_bereit(gebaeude_id)
+    if warten is not None:
+        return warten
+    try:
+        if anlagennetz.bereit(gebaeude_id) is None:
+            return JSONResponse({"zustand": "rechnet"}, status_code=202)
+    except netz.NetzFehlt as ex:
+        raise HTTPException(404, str(ex)) from ex
+    except RuntimeError as ex:
+        raise HTTPException(409, f"Leitungen konnten den Anlagen nicht zugeordnet werden: {ex}") from ex
+    return None
+
+
 @router.get("/anlage")
 def anlage(gebaeude_id: int = Query(...), anlage_id: int | None = Query(None), bauteil_id: int | None = Query(None)):
     """Leitungen einer Anlage samt Teilanlagen (sicher/vermutet je Medium und Geschoss).
@@ -157,7 +172,7 @@ def anlage(gebaeude_id: int = Query(...), anlage_id: int | None = Query(None), b
         anlage_id = anlagennetz.anlage_von_bauteil(gebaeude_id, bauteil_id)
         if anlage_id is None:
             raise HTTPException(404, "Das Bauteil gehört zu keiner Anlage.")
-    warten = _netz_bereit(gebaeude_id)
+    warten = _zuordnung_bereit(gebaeude_id)
     if warten is not None:
         return warten
     try:
@@ -169,7 +184,7 @@ def anlage(gebaeude_id: int = Query(...), anlage_id: int | None = Query(None), b
 @router.get("/anlagen")
 def anlagen(gebaeude_id: int = Query(...), gewerk: str | None = Query(None, max_length=20)):
     """Alle Anlagen eines Gewerks mit ihren Leitungen, je Anlage eine Farbe."""
-    warten = _netz_bereit(gebaeude_id)
+    warten = _zuordnung_bereit(gebaeude_id)
     if warten is not None:
         return warten
     try:
